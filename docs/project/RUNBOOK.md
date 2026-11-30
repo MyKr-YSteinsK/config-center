@@ -35,6 +35,22 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 
 直接运行 JAR 由 `SERVER_ADDRESS` 控制监听，默认 `127.0.0.1`。持久 Compose 的 `0.0.0.0` 只在容器内监听，主机侧由 `SERVER_BIND_ADDRESS` 控制并默认为 loopback。Swagger、H2 Console、Actuator 以及实验用 API key 在这个边界内使用。
 
+## Config-Plan13 V5 备份恢复与写入回执重放
+
+在仓库根使用 JDK 17、Maven Wrapper、Python 3.11+ 及 PATH 上同版本的 `mysqld`、`mysql`、`mysqladmin`、`mysqldump`。夹具自行启动两套仅监听 loopback 的 `config_center_it`，每套使用新数据目录和单独生成凭证的非 root 账号。
+
+```powershell
+.\mvnw.cmd -q -B clean verify
+if ($LASTEXITCODE -ne 0) { throw 'Build or regression tests failed' }
+python -B config-center-server/src/test/fixtures/write_receipt_restore.py
+```
+
+夹具先把实包复制到本次运行目录，A 和 B 都使用该副本。A 经 HTTP 写入 v1、带编号的 v2 和普通写入的 v3。停掉 A 的写入服务后，使用 `mysqldump --single-transaction` 导出包含六张业务和回执表及 Flyway 元数据的完整逻辑备份。夹具核对 B 的端口、数据目录和 MySQL UUID 与 A 不同，并确认 B 在导入前没有表。
+
+B 导入后先比较 SQL 备份点与恢复内容。启动 JAR 时从 Flyway 日志核对实际连接的 B 端口、校验通过且无需迁移，再确认框架完成 Hibernate schema 校验。以同一个编号和请求体重放，预期响应为 `200` 和 `Idempotency-Replayed: true`，原 v2 的 `data` 字节保持一致，独立 GET 读到 v3。比较重放前后的六张表及 Flyway 元数据，定位有无新增或改写。
+
+实包、备份、SQL 快照、HTTP 原始响应及进程日志位于 `docs/delete/Config-Plan13/receipt-restore-*/`。若失败，按 A 的备份点、B 的导入、B 的启动及重放前后 SQL 快照定位阶段。此演练的结论适用于完整备份中已保存的回执。 [实测验收](CURRENT_STATE.md#config-plan13--2026-12-01)
+
 ## Config-Plan12 Watch 异步回包与限流
 
 在仓库根使用 JDK 17、Maven Wrapper 和 Python 3.11+。夹具各启动一个仅监听 loopback 的 H2 实包，使用合成配置。两个场景分别使用 1 和 2 个令牌、零补充和 1 个 Watch 等待位。启动参数临时开启 Spring MVC 的 dispatch 日志。夹具同时核对真实 HTTP、等待位和两个拒绝计数。

@@ -1,5 +1,33 @@
 # 当前状态
 
+## Config-Plan13 · 2026-12-01
+
+把含成功回执的 V5 备份恢复到另一套 MySQL 后，重发原编号取得了当时的 v2。独立 GET 仍读到后来写入的 v3。重放前后的当前行、历史、revision 和回执均无新增或改写。 [Issue #12](https://github.com/MyKr-YSteinsK/config-center/issues/12) · [实包复跑命令](RUNBOOK.md#config-plan13-v5-备份恢复与写入回执重放)
+
+Windows 上以 JDK 17.0.12、Maven Wrapper 3.9.16 从审查基线 `25bd55924bb44adfab28c7dec31f926c65e693cd` 构建两端共用的 JAR。JAR SHA-256 为 `f2a0f17e27979577ffea753aee450ad102a7d6022ece50930123afe2e2370c6c`。夹具使用 Python 3.14.6 和原生 MySQL 8.0.46。两库均为 loopback 的 `config_center_it`，使用各自新生成凭证的 `it_app@127.0.0.1`。独立 SQL 核对了实例身份及各自的空起点。
+
+| 本次实例 | MySQL 端口 | @@server_uuid | 夹具内数据目录 |
+| --- | ---: | --- | --- |
+| A 源库 | 14285 | `62576eb5-ecdd-11f1-bc25-bc6ee265846a` | `source-mysql/data` |
+| B 恢复库 | 9594 | `70e71abc-ecdd-11f1-9264-bc6ee265846a` | `target-mysql/data` |
+
+A 对 `Plan13-restore/dev/recovery-key` 连续写入 `seed-v1`、带原编号的 `numbered-v2` 和普通写入 `overwrite-v3`。v2 请求省略 `expectedVersion`，首次返回 200、`Idempotency-Replayed: false`，头和 body 使用 `plan13-first`。停写后导出的单事务备份为 11,093 字节，SHA-256 为 `d303658c84ae3adbdb4f3413194a5136ce1baed4b937d9938da52ef92f71ea84`。导出中确认有六张业务和回执表以及 `flyway_schema_history`。
+
+B 从同一文件导入后，独立 SQL 与 A 的备份点一致。B 的 JAR 日志确认 JDBC 连到端口 9594、Flyway 校验 5 项且无需迁移，Hibernate schema 校验完成。重放使用同一 API key、编号和请求体，trace 换为 `plan13-replay`。响应为 200、`Idempotency-Replayed: true`，头和 body 均使用新 trace。原始 v2 的 `data` 逐字节相同，包括时间字段，SHA-256 为 `b46daaa3b84edabd456fd0a94e11401adf2be4c73ea04bc7893c97d939044df8`。独立 GET 返回 v3 和 `overwrite-v3`。
+
+| SQL 核验项 | A 备份点、B 导入后、B 启动后、B 重放并 GET 后 |
+| --- | --- |
+| `config_item` | 1 行，当前 v3，`overwrite-v3` |
+| `config_item_history` | 3 行，按同一 owner 归属，版本 v1/v2/v3 |
+| `config_namespace_revision` | 1 行，revision 3 |
+| `write_receipt` | 1 行，原编号的 `CONFIG_UPSERT`，intent 和 snapshot 版本均为 1，原摘要、时间和 v2 结果保持 |
+| 旗标及旗标历史 | 均为 0 行 |
+| Flyway 与表结构 | V1 至 V5 的 5 条完整成功记录一致，列和索引一致 |
+
+四个 SQL 快照文件逐字节相同，SHA-256 为 `4391f243ce761cb0873e6e59d68e9514c98e81c0669ca6989584d5cf8c659366`。两套 MySQL 均有正常关闭日志，各自的数据库及 JVM PID 已退出。原始实包、SQL、备份和 HTTP 明细留在本机忽略目录 `docs/delete/Config-Plan13/receipt-restore-*/`。结论覆盖该构建、环境和备份点内的这次成功配置保存。
+
+本机 `clean verify` 通过服务端 H2 109 项、客户端 82 项，零失败、零错误和零跳过。常规 MySQL 回归使用同一交付 SHA 的 `mysql-integration` CI。 [CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml)
+
 ## Config-Plan12 · 2026-12-01
 
 基线实包中，一条已准入的 Watch 在异步回包时被再次判定，结果被普通限流的 429 覆盖。候选在首次扣减成功后给当前 HTTP 请求加标记，仅在有该标记的 `ASYNC` 回包阶段跳过再次限流。新请求即便复用 traceId，仍执行原限流。 [Issue #11](https://github.com/MyKr-YSteinsK/config-center/issues/11) · [复跑命令](RUNBOOK.md#config-plan12-watch-异步回包与限流)
