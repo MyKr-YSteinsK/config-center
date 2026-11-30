@@ -1,5 +1,7 @@
 package com.example.configcenter;
 
+import com.example.configcenter.config.TraceIdFilter;
+import com.example.configcenter.service.ConfigWatchNotifier;
 import com.example.configcenter.web.RateLimitInterceptor;
 import io.micrometer.core.instrument.FunctionCounter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -8,12 +10,16 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {
@@ -33,6 +39,42 @@ class RateLimitIntegrationTest {
 
     @Autowired
     private RateLimitInterceptor rateLimitInterceptor;
+
+    @Autowired
+    private ConfigWatchNotifier watchNotifier;
+
+    @Test
+    void redispatchDoesNotSpendAnotherTokenButNewRequestWithSameTraceIsLimited() throws Exception {
+        String trace = "limited-watch";
+        long before = rateLimitInterceptor.getBlockedCount();
+        MvcResult pending = mockMvc.perform(get("/api/configs/watch")
+                        .param("app", "limited-watch")
+                        .param("env", "dev")
+                        .param("sinceVersion", "0")
+                        .header(TraceIdFilter.HEADER, trace)
+                        .with(remoteAddress("192.0.2.3")))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+
+        watchNotifier.notifyChanged("limited-watch", "dev", 1);
+        mockMvc.perform(asyncDispatch(pending))
+                .andExpect(status().isOk())
+                .andExpect(header().string(TraceIdFilter.HEADER, trace))
+                .andExpect(jsonPath("$.traceId").value(trace))
+                .andExpect(jsonPath("$.data.changed").value(true))
+                .andExpect(jsonPath("$.data.latestVersion").value(1));
+        assertEquals(before, rateLimitInterceptor.getBlockedCount());
+
+        mockMvc.perform(get("/api/configs/watch")
+                        .param("app", "limited-watch")
+                        .param("env", "dev")
+                        .param("sinceVersion", "0")
+                        .header(TraceIdFilter.HEADER, trace)
+                        .with(remoteAddress("192.0.2.3")))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value(4290));
+        assertEquals(before + 1, rateLimitInterceptor.getBlockedCount());
+    }
 
     @Test
     void blockedRequest_returns429AndIncrementsInstanceMetric() throws Exception {

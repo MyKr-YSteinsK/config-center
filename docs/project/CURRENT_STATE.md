@@ -1,5 +1,20 @@
 # 当前状态
 
+## Config-Plan12 · 2026-12-01
+
+基线实包中，一条已准入的 Watch 在异步回包时被再次判定，结果被普通限流的 429 覆盖。候选在首次扣减成功后给当前 HTTP 请求加标记，仅在有该标记的 `ASYNC` 回包阶段跳过再次限流。新请求即便复用 traceId，仍执行原限流。 [Issue #11](https://github.com/MyKr-YSteinsK/config-center/issues/11) · [复跑命令](RUNBOOK.md#config-plan12-watch-异步回包与限流)
+
+| 隔离实包场景 | 基线 | 候选 |
+| --- | --- | --- |
+| 自然超时，1 个令牌且零补充 | 首次请求占到 1 个等待位。回包日志出现 `ASYNC`，期间只有这一条 Watch。返回 429/4290，普通拒绝 +1、容量拒绝 +0 | 仍经历 `ASYNC`。返回 200、`changed=false`、revision 0，响应头与 body 保有原 trace，两个拒绝计数均 +0 |
+| 超时后发起同 traceId 的新 Watch | 429/4290，仅普通拒绝 +1 | 429/4290，仅普通拒绝 +1，等待位保持为 0 |
+| 等待位满，2 个令牌且零补充 | 第二个 Watch 触发容量拒绝。`ASYNC` 回包后为 429/4290，普通拒绝和容量拒绝各 +1 | 429/4290，保持原 trace。仅容量拒绝 +1，已有等待位仍为 1 |
+| 写入提交后唤醒首个 Watch | `ASYNC` 回包被普通限流覆盖，429/4290。仅普通拒绝再 +1 | 200、`changed=true`、revision 1，保持原 trace，两个拒绝计数均 +0 |
+
+两组实包的等待位和等待命名空间数在结束后均归零。取证使用现有 Spring MVC dispatch 日志、HTTP 与 Actuator 计数，复现的是回包时的二次拒绝判定。两份实包由 Windows 上的 JDK 17.0.12、Maven Wrapper 3.9.16 构建，使用 loopback H2 和合成数据。基线为 `d7788ff70d5de728673ff9ac3dbf0b200bdcecf8`，JAR SHA-256 为 `27f47ce90a25df53f54e93ac3ad796f403a81081714bd017806419b2be9739ba`。候选 JAR SHA-256 为 `d2e24b8de9fe3d7304859b692c8ea326ed239a8caacbc901fa6ad7ea2dac740d`。4 个实包 JVM 均已退出，日志位于本机忽略目录 `docs/delete/Config-Plan12/`。
+
+本地 `clean verify` 通过服务端 H2 109 项和客户端 82 项，零失败、错误和跳过。新增的 MVC 回归验证单令牌下回包成功、相同 traceId 的新请求仍被限流。现有用例覆盖 Watch 等待位容量及回收、通知与 CLI 的 429 终止、恢复和取消。实包取证覆盖 H2 loopback，MySQL 回归按本轮交付 SHA 查现行 CI。 [CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml)
+
 ## Config-Plan11 · 2026-11-25
 
 8 个 worker 写入不同 key 时，本次把写入分散到 8 个命名空间的做法，在四对测试里都更快。每对的成功吞吐约为集中组的 3.4–4.1 倍，四对共 12,800 次计时写入成功。每轮的当前版本、历史和 revision 均按真实 MySQL 读回核对。端到端差异尚未拆解到各段等待和开销。 [Issue #10](https://github.com/MyKr-YSteinsK/config-center/issues/10) · [逐轮数据、设置与限制](MYSQL_WRITE_BASELINE.md)

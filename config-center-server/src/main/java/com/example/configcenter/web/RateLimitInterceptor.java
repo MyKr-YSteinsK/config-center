@@ -2,6 +2,7 @@ package com.example.configcenter.web;
 
 import com.example.configcenter.exception.BizException;
 import com.example.configcenter.exception.ErrorCode;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.web.servlet.HandlerInterceptor;
@@ -19,6 +20,8 @@ import java.util.concurrent.atomic.LongAdder;
  */
 @Component
 public class RateLimitInterceptor implements HandlerInterceptor {
+
+    private static final String ADMITTED_ATTRIBUTE = RateLimitInterceptor.class.getName() + ".admitted";
 
     private final RateLimitProperties props;
     private final LongAdder blockedCount = new LongAdder();
@@ -40,6 +43,12 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         // 只限 /api/**，Swagger 和 H2 控制台先放行，不然调试会很烦。
         if (!uri.startsWith("/api/")) return true;
 
+        // A resumed response belongs to the HTTP request that consumed the token.
+        if (request.getDispatcherType() == DispatcherType.ASYNC
+                && Boolean.TRUE.equals(request.getAttribute(ADMITTED_ATTRIBUTE))) {
+            return true;
+        }
+
         String method = request.getMethod();
         String ip = request.getRemoteAddr();
         String key = ip + "|" + method + "|" + routePattern(request);
@@ -51,6 +60,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
             throw new BizException(ErrorCode.RATE_LIMIT, "请求过于频繁，请稍后再试");
         }
 
+        request.setAttribute(ADMITTED_ATTRIBUTE, true);
         return true;
     }
 

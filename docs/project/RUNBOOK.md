@@ -35,6 +35,31 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 
 直接运行 JAR 由 `SERVER_ADDRESS` 控制监听，默认 `127.0.0.1`。持久 Compose 的 `0.0.0.0` 只在容器内监听，主机侧由 `SERVER_BIND_ADDRESS` 控制并默认为 loopback。Swagger、H2 Console、Actuator 以及实验用 API key 在这个边界内使用。
 
+## Config-Plan12 Watch 异步回包与限流
+
+在仓库根使用 JDK 17、Maven Wrapper 和 Python 3.11+。夹具各启动一个仅监听 loopback 的 H2 实包，使用合成配置。两个场景分别使用 1 和 2 个令牌、零补充和 1 个 Watch 等待位。启动参数临时开启 Spring MVC 的 dispatch 日志。夹具同时核对真实 HTTP、等待位和两个拒绝计数。
+
+从交付提交复跑时，先从审查基线构建对照包。下面的 PowerShell 命令把旧源码和产物放在忽略目录。等每个命令结束再运行下一条。
+
+```powershell
+$old = (New-Item -ItemType Directory -Force "docs/delete/Config-Plan12/baseline-$([guid]::NewGuid())").FullName
+git archive --format=zip -o "$old/source.zip" d7788ff70d5de728673ff9ac3dbf0b200bdcecf8 -- .mvn mvnw mvnw.cmd pom.xml config-center-server config-center-client
+if ($LASTEXITCODE -ne 0) { throw 'Could not archive the baseline' }
+Expand-Archive -LiteralPath "$old/source.zip" -DestinationPath "$old/source"
+Push-Location "$old/source"
+try {
+    .\mvnw.cmd -q -B -DskipTests clean package
+    if ($LASTEXITCODE -ne 0) { throw 'Baseline build failed' }
+} finally { Pop-Location }
+python -B config-center-server/src/test/fixtures/watch_rate_limit.py --baseline --jar "$old/source/config-center-server/target/config-center-server-1.0.0.jar"
+if ($LASTEXITCODE -ne 0) { throw 'Baseline evidence did not match expectations' }
+.\mvnw.cmd -q -B clean verify
+if ($LASTEXITCODE -ne 0) { throw 'Candidate build or tests failed' }
+python -B config-center-server/src/test/fixtures/watch_rate_limit.py
+```
+
+查看 `docs/delete/Config-Plan12/watch-limit-*/` 中的 JVM 日志。夹具输出 JAR 指纹、dispatch、HTTP 状态、trace 和现有指标。前一个 Watch 的等待位证明首次进入已准入，同一条请求回包前后的普通拒绝计数用于判断实际副作用。提交后通知和容量拒绝在同一实包中分别核对。 [验收记录](CURRENT_STATE.md#config-plan12--2026-12-01)
+
 ## Config-Plan11 MySQL 配置并发写入基线
 
 在仓库根使用 JDK 17、Maven Wrapper、Python 3.11+ 和 PATH 上同版本的 `mysqld`、`mysql`、`mysqladmin`、`mysqldump`。下面的夹具自建随机 loopback 端口的 `config_center_it`、数据目录和专用非 root 测试账户，再启动测量用的 JAR。服务只在这次进程中关闭限流。预跑和正式跑均使用隔离的合成数据。
