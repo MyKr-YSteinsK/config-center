@@ -1,5 +1,25 @@
 # 当前状态
 
+## Config-Plan14 · 2026-12-01
+
+从空测试卷启动现行 Compose 路径后，编号写入返回 v1。保留测试卷重建 MySQL 和服务端两个容器，再读仍为同一条配置和一条 v1 历史。原编号重放返回初次响应的 `data`，独立 SQL 核对六表、revision 和 Flyway 记录。 [Issue #13](https://github.com/MyKr-YSteinsK/config-center/issues/13) · [从空卷到重放的复跑路径](../../README.md#verify-a-numbered-write-across-a-volume-preserving-rebuild)
+
+实跑使用 Docker Desktop 4.90.0、Linux Engine 29.7.2、Compose v5.5.1、MySQL 8.4.10。从 `5615eec14bd1dba32f06cc5e9b7ea2605a772667` 的干净归档和仓库 Dockerfile 构建。项目为 `config-center-plan14-363196f360`，服务端仅发布到 `127.0.0.1:8696`，MySQL 没有主机端口。独立环境文件和合成凭证在本机忽略目录生成。
+
+| 验收点 | 实测 |
+| --- | --- |
+| 空卷与上线 | 预检确认项目资源和目标卷尚不存在。两服务达健康状态，HTTP health 为 UP。服务端使用 MySQL profile。SQL 确认库为 `config_center_it`，Flyway V1–V5 均成功，Hibernate 初始化完成。 |
+| 首次写入 | HTTP 200，v1，`Idempotency-Replayed: false`。当前配置和历史均读到 v1。 |
+| 保卷重建 | MySQL 容器 `ada4e61369f3` → `b4b792f7f6c4`，服务端容器 `f5551cf82d76` → `4ba88b2f683b`。两次镜像 ID 相同。挂载卷 `config-center-plan14-363196f360_mysql-data` 的创建时间和挂载位置相同，MySQL UUID 保持 `1ea4bfaa-ece3-11f1-9f6f-026bc9763b16`。两服务恢复健康，Flyway 报无需迁移。 |
+| 原编号重放 | 独立 GET 和历史在重放前均为 v1。重放返回 HTTP 200、`Idempotency-Replayed: true`，原 `data` 逐字节相同。重放后仍为 1 条当前记录、1 条 v1 历史、revision 1 和 1 条回执。六表及完整 Flyway 记录逐行一致。 |
+| 收尾 | 本轮容器及网络已移除，测试卷保留。实际卷清单仍包含原有 `config-center_mysql-data`。 |
+
+服务端镜像 ID 为 `sha256:e3ef710acb78c69c1f4a51b71b4c6f4690ea4eac4cc574d41bec2687ef38d5ed`，MySQL 镜像 ID 为 `sha256:c592c15aaf4a1961e15d82eb31ea5987dda862d1c4b1e93424438c0e91dc1f8d`。两次容器内 JAR SHA-256 均为 `c5aa8ed2708c24517e26d5563af260e5f7401c3a7a9dda097fb77cdb53825942`。初次响应和重放响应的 `data` SHA-256 均为 `da2e239b7aeea9697faf663877cc65403a6db24308d3946495abb854870913a6`，本机 `evidence.json` 中回执的 `result_json` 也核对为同一摘要。原始日志与证据在 `docs/delete/Config-Plan14/`。结论覆盖本次本地单实例、合成数据和保卷重建场景。
+
+首次归档受 Windows Git 换行设置影响，容器执行 `mvnw` 时退出 127，发生在创建任何测试卷之前。夹具用单次 `git -c core.autocrlf=false -c core.eol=lf archive` 保留 Linux shell wrapper 的 LF，重新验证后完成实跑。
+
+本机 `clean verify` 通过服务端 H2 109 项和客户端 82 项，零失败、错误和跳过。常规 MySQL 回归按同一交付 SHA 查询 CI。 [CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml)
+
 ## Config-Plan13 · 2026-12-01
 
 把含成功回执的 V5 备份恢复到另一套 MySQL 后，重发原编号取得了当时的 v2。独立 GET 仍读到后来写入的 v3。重放前后的当前行、历史、revision 和回执均无新增或改写。 [Issue #12](https://github.com/MyKr-YSteinsK/config-center/issues/12) · [实包复跑命令](RUNBOOK.md#config-plan13-v5-备份恢复与写入回执重放)

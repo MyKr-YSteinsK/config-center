@@ -88,7 +88,7 @@ The default port is `8080`. Important local endpoints:
 Create a local environment file and replace every `replace-with-...` value with project-only development credentials. Do not reuse production passwords or API Keys; `.env` is ignored by Git.
 
 ```powershell
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 docker compose up -d --build
 docker compose ps
 ```
@@ -103,6 +103,16 @@ docker compose logs --no-color mysql
 ```
 
 `docker compose down` removes containers and the network but preserves MySQL data. `docker compose down -v` also deletes the named volume. Use it only for an authorized reset of development data. A fresh volume applies Flyway V1 through V5.
+
+### Verify a numbered write across a volume-preserving rebuild
+
+From the repository root, with Python 3.11+ and a running local Linux Docker Engine with Compose:
+
+```powershell
+python -B config-center-server/src/test/fixtures/compose_receipt_rebuild.py
+```
+
+The rehearsal archives committed HEAD, creates an isolated Compose project with a fresh volume and a private fixture environment file, then runs `up -d --build --wait`. Expect V1–V5, two healthy services, and an HTTP 200 v1 write with `Idempotency-Replayed: false`. It runs `down` and `up -d --no-build --wait` with the same project and volume. Expect two new containers, the original configuration and one history entry, and an HTTP 200 replay with the original `data` and `Idempotency-Replayed: true`. Final teardown removes the rehearsal containers and network and leaves its named test volume. The fixture publishes only the server on loopback. [Measured evidence and build identity](docs/project/CURRENT_STATE.md#config-plan14--2026-12-01)
 
 For an existing V3 volume, stop all writers before applying V4. Back up the database, verify a restore on a separate instance, and run the read-only preflight with the effective write grants. If names have ambiguous owners, the check reports the groups and stops. [V4 upgrade, mapping, and recovery](docs/project/RUNBOOK.md#config-plan06-精确名称与迁移)
 
