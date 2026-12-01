@@ -48,7 +48,8 @@ class WatchCliTest {
         assertThat(cli.cached().body).isEqualTo(NEW);
         assertThat(output).containsSubsequence(
                 "Using stale configuration", "observedRevision=2, confirmedCursor=1, pendingSync=true",
-                "CIRCUIT_OPEN", "Watch round 2/3 complete: observedRevision=2, confirmedCursor=2, pendingSync=false",
+                "WARN: Watch recovery pending (watch refresh):", "CIRCUIT_OPEN",
+                "Watch round 2/3 complete: observedRevision=2, confirmedCursor=2, pendingSync=false",
                 "Watch round 3/3 complete", "cacheHit=2, etag304=1");
     }
 
@@ -65,9 +66,10 @@ class WatchCliTest {
         assertThat(cli.watchTimes).containsExactly(0L, 300L, 600L, 900L);
         assertThat(cli.sleeps).containsExactly(300L, 300L, 300L, 100L);
         assertThat(cli.cursors).containsExactly(0L, 0L, 0L, 0L);
-        assertThat(output).contains("reason=recovery-budget-exhausted", "confirmedCursor=unconfirmed, pendingSync=true",
+        assertThat(output).contains("WARN: Watch recovery pending (watch poll):", "reason=recovery-budget-exhausted",
+                        "confirmedCursor=unconfirmed, pendingSync=true",
                         "recoveryElapsedMs=1000", "HTTP_503")
-                .doesNotContain("Evaluating feature...");
+                .doesNotContain("Evaluating feature...", "failureStage=");
     }
 
     @Test
@@ -148,12 +150,12 @@ class WatchCliTest {
             }
             assertThat(cli.cached().body).isEqualTo(OLD);
             assertThat(output).contains("reason=cancelled, observedRevision=2, confirmedCursor=1, pendingSync=true")
-                    .doesNotContain("Evaluating feature...");
+                    .doesNotContain("Evaluating feature...", "failureStage=");
         } else {
             cli.run(2);
             assertThat(cli.cached().body).isEqualTo(NEW);
             assertThat(output).contains("confirmedCursor=2, pendingSync=false", "recoveryElapsedMs=1200",
-                    "Watch ended: reason=completed");
+                    "Watch ended: reason=completed").doesNotContain("failureStage=");
         }
         assertThat(cli.configTimes).containsExactly(0L, 0L, 0L, 300L);
     }
@@ -175,7 +177,7 @@ class WatchCliTest {
         assertThat(cli.configTimes).hasSize(3);
         assertThat(cli.cursors).containsExactly(0L, 1L);
         assertThat(output).contains("reason=cancelled, observedRevision=2, confirmedCursor=1, pendingSync=true")
-                .doesNotContain("Evaluating feature...");
+                .doesNotContain("Evaluating feature...", "failureStage=");
     }
 
     @ParameterizedTest
@@ -247,26 +249,47 @@ class WatchCliTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"400,true", "403,false", "404,false", "429,true"})
-    void terminalClientErrorsStopWithoutRecovery(int status, boolean atWatch, CapturedOutput output) {
+    @CsvSource({"400,watch-poll", "403,watch-refresh", "404,watch-refresh",
+            "429,initial-fetch", "429,watch-poll", "429,watch-refresh"})
+    void terminalClientErrorsStopWithoutRecovery(int status, String stage, CapturedOutput output) {
         Fixture cli = new Fixture();
-        cli.initiallyConfirmOldConfig(1);
-        Supplier<ResponseEntity<String>> fail = () -> {
-            throw new HttpRequestFailedException("HTTP_" + status, status, false);
-        };
-        if (atWatch) {
-            cli.watches.add(fail);
-        } else {
-            cli.watch(true, 2);
+        String message = status == 429 ? "HTTP_429_TOO_MANY_REQUESTS" : "HTTP_" + status;
+        var failure = new HttpRequestFailedException(message, status, false);
+        Supplier<ResponseEntity<String>> fail = () -> { throw failure; };
+        boolean initial = stage.equals("initial-fetch");
+        boolean poll = stage.equals("watch-poll");
+        if (initial) {
+            cli.cache.put(CONFIG_URL, "\"old\"", OLD);
             cli.list(fail);
+        } else {
+            cli.initiallyConfirmOldConfig(1);
+            if (poll) {
+                cli.watches.add(fail);
+            } else {
+                cli.watch(true, 2);
+                cli.list(fail);
+            }
         }
 
         var error = assertThrows(HttpRequestFailedException.class, () -> cli.run(2));
 
+        assertThat(error).isSameAs(failure).hasMessage(message);
         assertThat(error.getStatusCode()).isEqualTo(status);
+        assertThat(cli.cursors).containsExactlyElementsOf(initial ? List.of() : List.of(0L, 1L));
+        assertThat(cli.configTimes).hasSize(initial ? 1 : poll ? 2 : 3);
         assertThat(cli.sleeps).isEmpty();
-        assertThat(output).contains("reason=terminal-error", "confirmedCursor=1", "failure=HTTP_" + status)
-                .doesNotContain("Evaluating feature...");
+        assertThat(cli.cached().body).isEqualTo(OLD);
+        assertThat(cli.cached().etag).isEqualTo("\"old\"");
+        String progress = switch (stage) {
+            case "initial-fetch" -> "observedRevision=unknown, confirmedCursor=unconfirmed, pendingSync=true, source=none";
+            case "watch-poll" -> "observedRevision=1, confirmedCursor=1, pendingSync=false, source=etag-304";
+            case "watch-refresh" -> "observedRevision=2, confirmedCursor=1, pendingSync=true, source=etag-304";
+            default -> throw new AssertionError(stage);
+        };
+        assertThat(output.getOut().lines().filter(line -> line.startsWith("Watch ended:")).toList())
+                .containsExactly("Watch ended: reason=terminal-error, " + progress
+                        + ", failure=" + message + ", failureStage=" + stage);
+        assertThat(output).doesNotContain("Evaluating feature...", "Watch recovery pending", "Using stale configuration");
     }
 
     @Test
@@ -276,12 +299,17 @@ class WatchCliTest {
         cli.watch(true, 2);
         cli.list(ResponseEntity.ok("{\"code\":0,\"data\":{}}"));
 
-        assertThrows(HttpRequestFailedException.class, () -> cli.run(2));
-
+        var error = assertThrows(HttpRequestFailedException.class, () -> cli.run(2));
+        assertThat(error).hasMessage("HTTP_200_PROTOCOL_ERROR: CONFIG_DATA_TYPE");
+        assertThat(cli.cursors).containsExactly(0L, 1L);
+        assertThat(cli.configTimes).hasSize(3);
         assertThat(cli.sleeps).isEmpty();
         assertThat(cli.cached().body).isEqualTo(OLD);
-        assertThat(output).contains("reason=terminal-error, observedRevision=2, confirmedCursor=1, pendingSync=true",
-                "CONFIG_DATA_TYPE");
+        assertThat(cli.cached().etag).isEqualTo("\"old\"");
+        assertThat(output).contains("Watch ended: reason=terminal-error, observedRevision=2, confirmedCursor=1,"
+                        + " pendingSync=true, source=etag-304, failure=HTTP_200_PROTOCOL_ERROR: CONFIG_DATA_TYPE,"
+                        + " failureStage=watch-refresh")
+                .doesNotContain("Using stale configuration", "Evaluating feature...");
     }
 
     @Test

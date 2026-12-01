@@ -1,5 +1,18 @@
 # 当前状态
 
+## Config-Plan17 · 2026-12-01
+
+CLI Watch 遇到终止 HTTP 或协议错误时，在原错误字段后追加 `failureStage`。首次读取为 `initial-fetch`，长轮询为 `watch-poll`，观察后的补读为 `watch-refresh`。取消、恢复预算耗尽和正常完成沿用原摘要。 [Issue #16](https://github.com/MyKr-YSteinsK/config-center/issues/16) · [诊断说明](RUNBOOK.md#如何读懂进度和时间)
+
+在审查基线 `e0342b0839841c9df845f77a3cb8e9c77917e21b` 上只加入断言，7 项终止用例因缺少字段失败。候选用同一个 `HTTP_429_TOO_MANY_REQUESTS` 错误验证三个阶段。首次读取失败时未启动 Watch。轮询失败时观察与确认游标均为 1。补读失败时观察值为 2、确认游标仍为 1，且 `pendingSync=true`。三条路径都抛出原异常，保留原缓存，没有恢复等待、重试或 Feature Flag 评估。补读坏包仍报 `HTTP_200_PROTOCOL_ERROR: CONFIG_DATA_TYPE`，保留旧缓存和待同步状态。夹具直接注入客户端 HTTP 结果，阶段字段无法辨别服务端 429 来源。原始日志在本机忽略目录 `docs/delete/Config-Plan17/`。
+
+Windows JDK 17.0.12 下客户端专项 58 项通过。`clean verify` 的服务端 H2 109 项、客户端 85 项通过，零失败、错误和跳过。回归覆盖 304、503、取消、恢复预算、单次读取及正常完成。 [CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml)
+
+```powershell
+.\mvnw.cmd -q -B -pl config-center-client '-Dtest=WatchCliTest,ConfigClientTest,ClientConfigurationTest' test
+.\mvnw.cmd -q -B clean verify
+```
+
 ## Config-Plan16 · 2026-12-01
 
 两个 CLI 缓存实例可以共用目标路径，每次保存独占一个同目录临时文件。快照写完后按原有策略替换目标，清理只处理本次创建的临时文件。最后一次成功替换决定磁盘快照，并行实例之间仍可能覆盖彼此的缓存条目。 [Issue #15](https://github.com/MyKr-YSteinsK/config-center/issues/15) · [缓存边界](../project-map.md#9-known-limits)

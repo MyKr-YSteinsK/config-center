@@ -21,6 +21,7 @@ final class WatchSession {
 
     private Long recoveryStartedAt;
     private HttpRequestFailedException lastFailure;
+    private String terminalFailureStage;
 
     WatchSession(ConfigClient client, String configUrl, LongFunction<String> watchUrl,
                  Timing timing, ConfigOutput output) {
@@ -32,11 +33,12 @@ final class WatchSession {
     }
 
     void run(int rounds) throws InterruptedException, JsonProcessingException {
+        terminalFailureStage = null;
         try {
             try {
                 read("initial fetch");
             } catch (HttpRequestFailedException failure) {
-                waitToRetry("initial fetch", failure);
+                waitToRetry("initial-fetch", failure);
             }
 
             System.out.println("\nWatching config changes (long polling) ...");
@@ -89,7 +91,7 @@ final class WatchSession {
                 pendingSync = false;
                 return;
             } catch (HttpRequestFailedException failure) {
-                waitToRetry(observedThisRound ? "watch refresh" : "watch poll", failure);
+                waitToRetry(observedThisRound ? "watch-refresh" : "watch-poll", failure);
             }
         }
     }
@@ -112,9 +114,10 @@ final class WatchSession {
         }
     }
 
-    private void waitToRetry(String operation, HttpRequestFailedException failure) throws InterruptedException {
+    private void waitToRetry(String stage, HttpRequestFailedException failure) throws InterruptedException {
         ReliableHttp.checkInterrupted();
         if (!failure.isRecoverable()) {
+            terminalFailureStage = stage;
             throw failure;
         }
 
@@ -122,7 +125,7 @@ final class WatchSession {
             recoveryStartedAt = timing.nanoTime().getAsLong();
         }
         lastFailure = failure;
-        System.out.println("WARN: Watch recovery pending (" + operation + "): " + progress()
+        System.out.println("WARN: Watch recovery pending (" + stage.replace('-', ' ') + "): " + progress()
                 + recoveryTime() + ", failure=" + failure.getMessage());
         timing.sleeper().sleepNanos(Math.min(timing.retryIntervalNanos(), remainingNanos()));
     }
@@ -152,7 +155,8 @@ final class WatchSession {
 
     private void reportEnd(String reason, Throwable failure) {
         System.out.println("Watch ended: reason=" + reason + ", " + progress() + recoveryTime()
-                + (failure == null ? "" : ", failure=" + failure.getMessage()));
+                + (failure == null ? "" : ", failure=" + failure.getMessage())
+                + (terminalFailureStage == null ? "" : ", failureStage=" + terminalFailureStage));
     }
 
     record Timing(long timeoutNanos, long retryIntervalNanos, LongSupplier nanoTime, Sleeper sleeper) {
