@@ -298,7 +298,7 @@ Configuration-list data and its weak ETag come from one ordered in-memory snapsh
 
 Configuration watch requires `sinceVersion >= 0` and `timeoutSeconds` within `1..60`. Each completed long-poll response preserves its own request trace ID in both the `X-Trace-Id` header and JSON body, including timeout and write-triggered notification paths. Pending watch requests are bounded per server process: the global and per-namespace limits reject excess requests with the standard HTTP 429/code `4290` error envelope instead of allocating another waiter.
 
-Within one server process, concurrent first writes to different keys in the same `app + env` namespace are serialized through a bounded 64-stripe lock, so both writes commit with distinct history rows and a monotonic namespace revision.
+Within one server process, concurrent first writes to different keys in the same `app + env` namespace are serialized through a bounded 256-stripe lock, so both writes commit with distinct history rows and a monotonic namespace revision.
 
 Write requests validate string lengths and require positive expected and rollback target versions when supplied. Rollback reasons allow up to 500 UTF-16 code units. Both histories retain the target-version prefix and full input, up to 533 code units. Feature Flag allowlists accept at most 20 non-blank entries of 32 characters each. Invalid bodies or query types return HTTP 400/code `4001`. Unexpected server failures return code `5000` and `系统异常`. Diagnostic details and the stack trace are logged with the response trace ID.
 

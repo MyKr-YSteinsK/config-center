@@ -1,5 +1,13 @@
 # 当前状态
 
+## Config-Plan20 · 2026-12-02
+
+服务端将单进程 Java 锁的固定条带数调整为 256。同一命名空间的写入仍走同一把锁。Plan19 的原 B 组从 8 个不同命名空间共用一把锁，分散到四把锁，分别分配 3、2、2、1 个。实际远端与开始时的审查基线均为 `c31fedefaf7e101f5d85331a10ca4a9c863489d0`。 [Issue #19](https://github.com/MyKr-YSteinsK/config-center/issues/19) · [逐对结果](MYSQL_STRIPE_COMPARISON.md) · [复跑命令](RUNBOOK.md#config-plan20-固定名单的-64-与-256-条带对照)
+
+两份普通 JAR 在独立 MySQL 8.0.46 上按原名单执行三对 A/B/C。18 轮的 28,800 次正式写入全部成功，独立 SQL 核对了当前值、版本、历史、revision、非目标行和回执。B 的吞吐为原来的 2.40–2.57 倍，P95 下降 60.5–66.8%。A、C 个别对次波动，未见可重复退化。共享 revision 行的额外成本仍未归因，结论限于本轮 8 worker 的固定合成负载。原始证据保存在本机忽略目录 `docs/delete/Config-Plan20/`。
+
+本机 H2 109 项、客户端 85 项、隔离 MySQL 46 项通过。首次并发写入同一命名空间的不同 key 后仍只有一行 revision。版本冲突、事务撤销、历史、回执和 Watch 提交后通知均通过回归。Plan11 与 Plan19 原 64 条带入口小跑通过。 [回归明细](MYSQL_STRIPE_COMPARISON.md#回归) · [CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml)
+
 ## Config-Plan19 · 2026-12-01
 
 同一把 Java 条带锁会让不同命名空间的写入排队。正式对照用基线 `c1374babd2d72476173073410e035d926ff5e594` 构建的普通包和诊断包，各跑 A 集中、B 条带碰撞、C 分散三轮。隔离原生 MySQL 8.0.46 上共 28,800 次计时写入成功，版本、当前值、历史和 revision 全部经独立 SQL 核对。 [Issue #18](https://github.com/MyKr-YSteinsK/config-center/issues/18) · [逐轮报告](MYSQL_WRITE_ATTRIBUTION.md) · [复跑命令](RUNBOOK.md#config-plan19-mysql-写入等待对照)

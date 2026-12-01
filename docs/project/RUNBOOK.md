@@ -35,7 +35,21 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 
 直接运行 JAR 由 `SERVER_ADDRESS` 控制监听，默认 `127.0.0.1`。持久 Compose 的 `0.0.0.0` 只在容器内监听，主机侧由 `SERVER_BIND_ADDRESS` 控制并默认为 loopback。Swagger、H2 Console、Actuator 以及实验用 API key 在这个边界内使用。
 
+## Config-Plan20 固定名单的 64 与 256 条带对照
+
+在仓库根使用 JDK 17、Maven Wrapper、Python 3.11+ 和 PATH 上同版本的 `mysqld`、`mysql`、`mysqladmin`、`mysqldump`。夹具需要本地 Git 历史中的审查基线 `c31fedefaf7e101f5d85331a10ca4a9c863489d0`。它归档该提交，只在归档副本更新条带数，从两份源码构建普通 JAR。当前工作树的生产源码不参与实验构建。
+
+```powershell
+python -B config-center-server/src/test/fixtures/mysql_stripe_comparison.py
+if ($LASTEXITCODE -ne 0) { throw 'The paired comparison failed' }
+.\mvnw.cmd -q -B clean verify
+```
+
+正式入口先跑两份构建的三组小跑，也可加 `--smoke-only` 单跑小样。每对都复用 Plan19 的 A/B/C 名单，组别与构建顺序按报告轮转。原始数据、候选差异、字节码及构建指纹在 Git 忽略目录 `docs/delete/Config-Plan20/stripes-*/`。隔离 MySQL 集成回归复用 [Plan11 的独立实例入口](#config-plan11-mysql-配置并发写入基线)。[逐轮结果与选择](MYSQL_STRIPE_COMPARISON.md)
+
 ## Config-Plan19 MySQL 写入等待对照
+
+本节是 64 条带的历史实验。复跑时使用 [Plan19 的完整源码及夹具](https://github.com/MyKr-YSteinsK/config-center/tree/c31fedefaf7e101f5d85331a10ca4a9c863489d0)。在当前版本对照 64 与 256 请使用上一节。
 
 在干净检出的仓库根使用 JDK 17、Maven Wrapper、Python 3.11+ 和 PATH 上同版本的 `mysqld`、`mysql`、`mysqladmin`、`mysqldump`。JDK 需含 `javac`、`javap`、`jcmd` 和 `jfr`。小跑先核对三组 scope、HTTP 和 SQL，每组每种构建各 24 次写入。正式入口为两种构建分别跑小跑和三轮对照。
 
@@ -91,6 +105,8 @@ python -B config-center-server/src/test/fixtures/watch_rate_limit.py
 查看 `docs/delete/Config-Plan12/watch-limit-*/` 中的 JVM 日志。夹具输出 JAR 指纹、dispatch、HTTP 状态、trace 和现有指标。前一个 Watch 的等待位证明首次进入已准入，同一条请求回包前后的普通拒绝计数用于判断实际副作用。提交后通知和容量拒绝在同一实包中分别核对。 [验收记录](CURRENT_STATE.md#config-plan12--2026-12-01)
 
 ## Config-Plan11 MySQL 配置并发写入基线
+
+本节是 64 条带的历史实验。完整复跑使用 [Plan11 交付的源码及夹具](https://github.com/MyKr-YSteinsK/config-center/tree/d7788ff70d5de728673ff9ac3dbf0b200bdcecf8)。
 
 在仓库根使用 JDK 17、Maven Wrapper、Python 3.11+ 和 PATH 上同版本的 `mysqld`、`mysql`、`mysqladmin`、`mysqldump`。下面的夹具自建随机 loopback 端口的 `config_center_it`、数据目录和专用非 root 测试账户，再启动测量用的 JAR。服务只在这次进程中关闭限流。预跑和正式跑均使用隔离的合成数据。
 

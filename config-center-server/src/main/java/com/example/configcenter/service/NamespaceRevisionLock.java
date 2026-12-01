@@ -14,7 +14,7 @@ import java.util.concurrent.locks.ReentrantLock;
 @Component
 public class NamespaceRevisionLock {
 
-    private static final int STRIPE_COUNT = 64;
+    private static final int STRIPE_COUNT = 256;
 
     private final ReentrantLock[] stripes = new ReentrantLock[STRIPE_COUNT];
 

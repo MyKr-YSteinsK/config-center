@@ -37,16 +37,16 @@ GROUPS = {
 }
 
 
-def lock_stripe(scope):
+def lock_stripe(scope, stripe_count=STRIPE_COUNT):
     # Objects.hash of the two ASCII strings, as used by NamespaceRevisionLock.
-    # Java's int overflow does not change the residue modulo 64.
+    # Java int overflow preserves the residue modulo the tested powers of two.
     result = 1
     for part in scope:
         string_hash = 0
         for char in part.encode("ascii"):
             string_hash = 31 * string_hash + char
         result = 31 * result + string_hash
-    return result % STRIPE_COUNT
+    return result % stripe_count
 
 
 def value_at(phase, ordinal):
