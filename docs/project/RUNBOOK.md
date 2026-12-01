@@ -21,6 +21,8 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 | 验证持久层 | 启动独立 `config_center_it` 后运行 `.\mvnw.cmd -q -B -Pmysql-it verify`，结果在服务端 `target/failsafe-reports/` |
 | 验证候选提交的远端环境 | [Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) 以 SHA 查询 `build-test` 和 `mysql-integration` |
 
+若 MySQL CI 在 Maven Wrapper 下载时失败，先看 `Verify MySQL integration` 的第一条错误。即使 Maven 尚未创建 `target/`，失败步骤也会创建目录并将容器的两条输出流保存到 `config-center-server/target/mysql-service.log`，可从 `mysql-integration-reports` 产物取回。容器日志能确认数据库是否就绪，Wrapper 的下载错误仍以 Maven 步骤为准。 [故障现场](https://github.com/MyKr-YSteinsK/config-center/actions/runs/46714830283/job/142883934773) · [修复验收](https://github.com/MyKr-YSteinsK/config-center/issues/22)
+
 ## 数据地图
 
 | 数据 | 位置与恢复 |

@@ -101,7 +101,9 @@ jobs:
 
       - name: Capture MySQL service log
         if: failure()
-        run: docker logs "${{ job.services.mysql.id }}" > config-center-server/target/mysql-service.log 2>&1
+        run: |
+          mkdir -p config-center-server/target
+          docker logs "${{ job.services.mysql.id }}" > config-center-server/target/mysql-service.log 2>&1
 
       - name: Upload MySQL integration reports
         if: failure()
