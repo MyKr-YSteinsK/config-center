@@ -74,18 +74,21 @@ public class HttpDiskCache implements ConfigCache {
     }
 
     private void save() {
-        Path tempFile = file.resolveSibling(file.getFileName() + ".tmp");
+        Path tempFile = null;
         try {
             byte[] bytes = MAPPER.writerWithDefaultPrettyPrinter().writeValueAsBytes(cache);
+            tempFile = Files.createTempFile(file.toAbsolutePath().getParent(), "config-cache-", ".tmp");
             Files.write(tempFile, bytes);
             replace(tempFile);
         } catch (Exception e) {
             System.out.println("WARN: failed to save cache file: " + e.getMessage());
         } finally {
-            try {
-                Files.deleteIfExists(tempFile);
-            } catch (IOException e) {
-                System.out.println("WARN: failed to clean cache temp file: " + e.getMessage());
+            if (tempFile != null) {
+                try {
+                    Files.deleteIfExists(tempFile);
+                } catch (IOException e) {
+                    System.out.println("WARN: failed to clean cache temp file: " + e.getMessage());
+                }
             }
         }
     }

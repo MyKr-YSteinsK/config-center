@@ -1,5 +1,6 @@
 package com.example.democlient;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -14,6 +15,7 @@ import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -21,8 +23,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -157,14 +161,17 @@ class ClientConfigurationTest {
     }
 
     @Test
-    void atomicMoveUnsupported_fallsBackToSafeReplacement() {
+    void atomicMoveUnsupported_fallsBackToSafeReplacement() throws IOException {
         Path canonical = tempDir.resolve("fallback-cache.json");
         AtomicInteger moveAttempts = new AtomicInteger();
         HttpDiskCache.CacheFileMover mover = (source, target, options) -> {
             if (moveAttempts.incrementAndGet() == 1) {
+                assertEquals(List.of(StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING),
+                        List.of(options));
                 throw new AtomicMoveNotSupportedException(
                         source.toString(), target.toString(), "injected");
             }
+            assertEquals(List.of(StandardCopyOption.REPLACE_EXISTING), List.of(options));
             return Files.move(source, target, options);
         };
 
@@ -172,7 +179,12 @@ class ClientConfigurationTest {
         cache.put("configs", "etag", "body");
 
         assertEquals(2, moveAttempts.get());
-        assertEquals("body", new HttpDiskCache(canonical).get("configs").body);
+        HttpDiskCache.Entry reloaded = new HttpDiskCache(canonical).get("configs");
+        assertEquals("etag", reloaded.etag);
+        assertEquals("body", reloaded.body);
+        try (var remaining = Files.list(tempDir)) {
+            assertEquals(List.of(canonical), remaining.toList());
+        }
     }
 
     @Test
@@ -181,16 +193,65 @@ class ClientConfigurationTest {
         HttpDiskCache initial = new HttpDiskCache(canonical);
         initial.put("configs", "old-etag", "old-body");
         byte[] originalBytes = Files.readAllBytes(canonical);
+        Path unrelatedTemp = tempDir.resolve("preserved-cache.json.tmp");
+        Files.writeString(unrelatedTemp, "another writer's staging file");
 
         HttpDiskCache failing = new HttpDiskCache(canonical,
                 (source, target, options) -> {
+                    assertEquals(tempDir, source.getParent());
+                    assertTrue(Files.isRegularFile(source));
                     throw new IOException("injected replacement failure");
                 });
         failing.put("configs", "new-etag", "new-body");
 
         assertArrayEquals(originalBytes, Files.readAllBytes(canonical));
         assertEquals("old-body", new HttpDiskCache(canonical).get("configs").body);
-        assertFalse(Files.exists(canonical.resolveSibling(canonical.getFileName() + ".tmp")));
+        assertEquals("another writer's staging file", Files.readString(unrelatedTemp));
+        try (var remaining = Files.list(tempDir)) {
+            assertThat(remaining.toList()).containsExactlyInAnyOrder(canonical, unrelatedTemp);
+        }
+    }
+
+    @Test
+    void interleavedSavesFromIndependentCaches_publishTheirOwnSnapshots() throws Exception {
+        Path canonical = tempDir.resolve("shared-cache.json");
+        ObjectMapper mapper = new ObjectMapper();
+        AtomicReference<Path> firstSource = new AtomicReference<>();
+        AtomicReference<JsonNode> firstPublished = new AtomicReference<>();
+        AtomicReference<IOException> secondMoveFailure = new AtomicReference<>();
+
+        HttpDiskCache second = new HttpDiskCache(canonical, (source, target, options) -> {
+            assertEquals(tempDir, source.getParent());
+            // Both snapshots are staged now. Publish and inspect the first before moving the second.
+            Files.move(firstSource.get(), target, StandardCopyOption.REPLACE_EXISTING);
+            firstPublished.set(mapper.readTree(target.toFile()));
+            try {
+                return Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException e) {
+                secondMoveFailure.set(e);
+                throw e;
+            }
+        });
+        HttpDiskCache first = new HttpDiskCache(canonical, (source, target, options) -> {
+            assertEquals(tempDir, source.getParent());
+            firstSource.set(source);
+            second.put("second-url", "second-etag", "second-body");
+            return target;
+        });
+
+        first.put("first-url", "first-etag", "first-body");
+
+        JsonNode expectedFirst = mapper.valueToTree(Map.of(
+                "first-url", new HttpDiskCache.Entry("first-etag", "first-body")));
+        JsonNode expectedSecond = mapper.valueToTree(Map.of(
+                "second-url", new HttpDiskCache.Entry("second-etag", "second-body")));
+        assertAll(
+                () -> assertEquals(expectedFirst, firstPublished.get(), "first published snapshot"),
+                () -> assertNull(secondMoveFailure.get(), "second move failure"),
+                () -> assertEquals(expectedSecond, mapper.readTree(canonical.toFile()), "final snapshot"));
+        try (var remaining = Files.list(tempDir)) {
+            assertEquals(List.of(canonical), remaining.toList());
+        }
     }
 
     @Test

@@ -137,7 +137,7 @@ Current package: `com.example.democlient`
 
 The CLI retains its original package name.
 
-The client uses `.config-center-client-cache-exact-v1.json` in the user home directory. An initial request for each exact URL obtains a valid 200 before it can send a cached validator or use a transient-failure fallback. The two earlier cache generations remain on disk and outside the current lookup path, including when the new file is empty or malformed. Cached responses must have integral `code` equal to `0` and an array `data`. An ETag is sent only when it represents a single concrete entity tag. Writes are serialized within the client instance and replace the file via a completed temporary file in the same directory. Replacement is atomic when the filesystem supports it.
+The client uses `.config-center-client-cache-exact-v1.json` in the user home directory. An initial request for each exact URL obtains a valid 200 before it can send a cached validator or use a transient-failure fallback. The two earlier cache generations remain on disk and outside the current lookup path, including when the new file is empty or malformed. Cached responses must have integral `code` equal to `0` and an array `data`. An ETag is sent only when it represents a single concrete entity tag. Writes are serialized within the client instance. Each save stages its complete snapshot in a dedicated temporary file in the same directory. It uses atomic replacement when supported and regular replacement as the fallback. Cleanup is limited to the temporary path allocated by that save.
 
 ## 4. Server architecture
 
@@ -466,7 +466,7 @@ The current implementation has these limits.
 - The local API Key model is plaintext configuration for learning use and has no accounts, roles, JWT, or tenant model.
 - Rate-limit buckets and long-poll waiters are process-local and do not coordinate across server instances.
 - The client is a CLI demonstration rather than a published SDK; its package remains `com.example.democlient`.
-- The JSON disk cache has no encryption or cross-process locking.
+- The JSON disk cache has no encryption or cross-process locking. When clients share a cache path, the last successful replacement determines the disk snapshot and can discard entries written by another instance.
 - RBAC, multi-tenancy, frontend administration, and distributed deployment are not implemented.
 
 ## 10. Documentation ownership

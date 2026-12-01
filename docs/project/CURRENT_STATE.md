@@ -1,5 +1,20 @@
 # 当前状态
 
+## Config-Plan16 · 2026-12-01
+
+两个 CLI 缓存实例可以共用目标路径，每次保存独占一个同目录临时文件。快照写完后按原有策略替换目标，清理只处理本次创建的临时文件。最后一次成功替换决定磁盘快照，并行实例之间仍可能覆盖彼此的缓存条目。 [Issue #15](https://github.com/MyKr-YSteinsK/config-center/issues/15) · [缓存边界](../project-map.md#9-known-limits)
+
+审查基线 `db6766d21e41a89e7a83e196d340e41e02e65112` 仅加入交错用例时，第一次移动发布了第二份 JSON，第二次移动报 `NoSuchFileException`。候选在相同顺序下分别发布第一份、第二份完整 JSON，最终目录只剩包含第二份快照的正式缓存文件。测试使用两个独立实例、同一 JUnit 临时目录和 `CacheFileMover` 接缝，直接控制两次暂存和移动的顺序。
+
+客户端专项还核对了不支持原子移动时回退到替换、ETag 和正文读回，以及注入替换失败时旧目标逐字节保留。失败清理只移除本次暂存文件，同目录的其他暂存文件保留。原始日志在本机忽略目录 `docs/delete/Config-Plan16/`。
+
+Windows JDK 17.0.12 下 `ClientConfigurationTest` 16 项通过，`clean verify` 的服务端 H2 109 项、客户端 83 项通过，零失败、错误和跳过。客户端回归覆盖配置读取、304、瞬时失败回退、Watch 游标和终止。按交付 SHA 查看 CI。 [CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml)
+
+```powershell
+.\mvnw.cmd -q -B -pl config-center-client '-Dtest=ClientConfigurationTest#interleavedSavesFromIndependentCaches_publishTheirOwnSnapshots' test
+.\mvnw.cmd -q -B clean verify
+```
+
 ## Config-Plan15 · 2026-12-01
 
 根路径 `/mvnw text eol=lf` 让 Windows 检出保留 Linux 容器执行所需的 LF。审查基线 `bb44da15ede3a83805d2879f40901038b54a9028` 与只含该规则的候选 `4c9f5d6bc3deb5cd7bb9b4509871eb11cccf2321` 均在 Git for Windows 2.54.0 的独立干净检出中启用仓库本地 `core.autocrlf=true`。基线为 295 个 CRLF，候选为 295 个 LF、零 CR。候选字节与原 blob `bd8896bf2217b46faa0291585e01ac1a3441a958` 相同，索引模式仍为 `100755`，两份检出的 `mvnw.cmd` 均为 CRLF。 [Issue #14](https://github.com/MyKr-YSteinsK/config-center/issues/14)
