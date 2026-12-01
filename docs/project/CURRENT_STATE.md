@@ -1,5 +1,18 @@
 # 当前状态
 
+## Config-Plan18 · 2026-12-01
+
+本轮验收交接文档。审查基线和开始时实际远端均为 `725ed7d8d6335e90a59472c031b03c7236a24630`。在线接手从此文件查最近有运行结果的条目。在该基线上是 Plan17 的客户端专项与全量回归，交付提交的两项 CI 均通过。运行验收沿用原条目的构建和环境。 [Issue #17](https://github.com/MyKr-YSteinsK/config-center/issues/17) · [Plan17 运行验收](#config-plan17--2026-12-01) · [基线 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/46590424389)
+
+| 静态走查 | 核对结果 |
+| --- | --- |
+| Codex 根入口 | 从 `AGENTS.md` 定位项目目标和当前状态，找到 Plan17 的实测与限制。路线图按已验收范围与待审条件恢复，后续范围由所有者决定。 |
+| GPT Project 同提交资料 | 用交接页核对项目指令及两份附件同源，把同步资料 SHA、快照的 Plan18 审查基线、实际远端和运行证据提交分别记录。在线按远端提交读取根入口和当前状态。 |
+| GPT Project 旧 Plan10 附件 | 读取 Plan10 交付 `124d20f63ed57491af3f9e48878d5451d24e18f2` 的原文件。附件中的 Plan09 按历史证据处理，在线仍从实际远端定位运行验收。 |
+| 模拟远端不可读 | 只用可用附件报告已知快照、证据和限制。远端 SHA 和当前验收标为未核验，资料来源缺证时单独注明。 |
+
+验收覆盖 UTF-8、链接和锚点、`git diff --check` 与变更边界。仅通过可读文件静态走查。同步资料 SHA 以实际签出的交付提交为准，GPT Project 由所有者手动同步并在新对话确认。 [接手与同步](../项目源文件/00-START_HERE.md#手动同步-gpt-project) · [固定证据索引](../项目源文件/PROJECT_CONTEXT.md#固定证据索引) · [待审条件](../项目源文件/UPGRADE_ROADMAP.md#待审优先级)
+
 ## Config-Plan17 · 2026-12-01
 
 CLI Watch 遇到终止 HTTP 或协议错误时，在原错误字段后追加 `failureStage`。首次读取为 `initial-fetch`，长轮询为 `watch-poll`，观察后的补读为 `watch-refresh`。取消、恢复预算耗尽和正常完成沿用原摘要。 [Issue #16](https://github.com/MyKr-YSteinsK/config-center/issues/16) · [诊断说明](RUNBOOK.md#如何读懂进度和时间)

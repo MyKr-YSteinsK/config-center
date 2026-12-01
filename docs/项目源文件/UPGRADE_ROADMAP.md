@@ -1,12 +1,12 @@
 # config-center 审查与升级提案
 
-2026-11-25。用户在 [Config-Plan03](https://github.com/MyKr-YSteinsK/config-center/issues/2) 选定单仓 Java 后端为近期主线。已完成 Watch 恢复、真实 MySQL 写入核验、精确名称、持久回执和写入链整理。四条 HTTP 写入口和两个域内收尾路径已完成新旧实包对照。[Plan04](https://github.com/MyKr-YSteinsK/config-center/issues/3) · [Plan05](https://github.com/MyKr-YSteinsK/config-center/issues/4) · [Plan06](https://github.com/MyKr-YSteinsK/config-center/issues/5) · [Plan07](https://github.com/MyKr-YSteinsK/config-center/issues/6) · [Plan08](https://github.com/MyKr-YSteinsK/config-center/issues/7)
+2026-12-01，按 Config-Plan18 审查基线 `725ed7d8d6335e90a59472c031b03c7236a24630` 复核。所有者已选单仓 Java 后端为近期主线。下面记录已验收范围和可供审查的条件，实际当前验收由仓库维护。 [主线决定](https://github.com/MyKr-YSteinsK/config-center/issues/2) · [当前验收入口](../project/CURRENT_STATE.md) · [固定证据索引](PROJECT_CONTEXT.md#固定证据索引)
 
-## 单仓迭代顺序
+## 单仓已验收范围
 
-本路线随 Config-Plan10 整理。最近的运行证据为 Plan09 交付 `db32187e02bf64e56826ae8ef1d6791be6943e34`，其审查基线为 `44b4bb60a13d90bfb2cb4967336bdfde96a52382`。Plan09 的复演环境、限制和 CI 可从固定提交追溯。下表待审项由用户选定范围。 [Plan09 证据](https://github.com/MyKr-YSteinsK/config-center/blob/db32187e02bf64e56826ae8ef1d6791be6943e34/docs/project/CURRENT_STATE.md#config-plan09--2026-11-25) · [当前状态](../project/CURRENT_STATE.md) · [决定](../project/DECISIONS.md) · [运行手册](../project/RUNBOOK.md)
+表内结论以相应构建、环境和场景为限。 [当前状态](../project/CURRENT_STATE.md) · [决定](../project/DECISIONS.md) · [运行手册](../project/RUNBOOK.md)
 
-| 顺序 | 范围和验收 |
+| 验收主题 | 已验证范围 |
 | --- | --- |
 | 首轮已完成 | 三条 CLI 请求链经真实 HTTP 验证；两类回滚保留满长原因，V2 旧库真实升级；有数据和空列表均支持条件请求。构建与运行证据见 [当前状态](../project/CURRENT_STATE.md)。 |
 | 已完成 · CLI 与 Watch 故障恢复 | 通知后配置读取失败时保留待同步状态，允许在相同轮次内有限等待和直接补取。真实 JAR 与 CLI 验证只写一次仍可恢复，以及 H2 重启后重同步。确认游标与恢复时长见 [当前状态](../project/CURRENT_STATE.md)。 |
@@ -15,14 +15,16 @@
 | 已完成 · V5 写入回执 | 真实 HTTP 的四种写入接受可选编号，成功回执和业务同事务。实包验证断连后用原意图重试、重启同库仍读回原结果。create-only 和回滚版本条件另审。[写入回执](../project/WRITE_RECEIPTS.md) |
 | 已完成 · 写入调用链精简 | 每域聚合保存、历史收尾。HTTP 适配集中授权和请求头，回执执行器负责编号事务。旧数据、旧回执及读写协议通过对照。 [前后实测](../project/CURRENT_STATE.md#config-plan08--2026-11-25) |
 | 已完成 · 实包夹具维护 | 三处 JVM 夹具共享启动、端口判定和有界清理。用已退出进程复现并修正端口误判，用原入口复跑实包。 [Plan09 实测](../project/CURRENT_STATE.md#config-plan09--2026-11-25) |
-| 下一轮待审 · 诊断与性能证据 | 评估低基数诊断能否区分真实故障。固定合成数据、引擎和负载，记录现有耗时后再评估优化。 |
-| 随后 · 单仓可复演展示 | 用合成数据、实包和 CLI 连起写入、冲突、回滚、稳定灰度与恢复。补 MySQL 重启读回，附可执行命令、源码与 JAR 身份，以同一场景展示后端能力。 |
+| 并发测量 | Plan11 已完成固定数据集的集中与分散写入对照，端到端差异的瓶颈归因待实测。 [逐轮报告](../project/MYSQL_WRITE_BASELINE.md) |
+| Watch 限流与诊断 | Plan12 的 H2 实包已区分普通限流和容量拒绝，并修复异步回包二次判定。Plan17 的 CLI 用例已区分终止的三个客户端阶段。 [Plan12](../project/CURRENT_STATE.md#config-plan12--2026-12-01) · [Plan17](../project/CURRENT_STATE.md#config-plan17--2026-12-01) |
+| 恢复、启动与读回 | Plan13 已验证 V5 跨独立 MySQL 恢复及旧编号重放。Plan14 已验证空卷与保卷重建。Plan15 已验证启用 CRLF 转换的 Windows 检出直接构建和 HTTP 健康。 [Plan13](../project/CURRENT_STATE.md#config-plan13--2026-12-01) · [Plan14](../project/CURRENT_STATE.md#config-plan14--2026-12-01) · [Plan15](../project/CURRENT_STATE.md#config-plan15--2026-12-01) |
+| 客户端缓存落盘 | Plan16 已验证每次保存独占临时文件、可回退替换和替换失败清理。多实例共用路径时，最后一次成功替换决定磁盘快照。 [Plan16](../project/CURRENT_STATE.md#config-plan16--2026-12-01) |
 
 ACGN 消费者、RunProof、SDK 与轻量发布工作台保留为备选。依赖、产品场景和取舍见文末；启用其中一项需要另行确定范围。
 
 ## 仓库审查
 
-覆盖服务端控制器、请求校验、错误映射、两类写入与历史、Watch 通知及指标、JPA 和 V1 至 V5，客户端入口、HTTP/重试/断路器/缓存，以及 Maven、CI、Docker/Compose 和已有文档。实际运行结果见 [当前状态](../project/CURRENT_STATE.md)。下表的源码观察用于排优先级，边界试验另列为下一阶段验收。
+覆盖服务端控制器、请求校验、错误映射、两类写入与历史、Watch 通知及指标、JPA 和 V1 至 V5，客户端入口、HTTP/重试/断路器/缓存，以及 Maven、CI、Docker/Compose 和已有文档。下表用于核对兼容要求和试验条件。 [当前状态](../project/CURRENT_STATE.md)
 
 | 优先级与范围 | 发现与影响 | 待审处理 |
 | --- | --- | --- |
@@ -32,20 +34,23 @@ ACGN 消费者、RunProof、SDK 与轻量发布工作台保留为备选。依赖
 | 已修 · MySQL 名称与 JVM 身份 | V3 等值拼写曾共享 SQL 行。V4 对当前身份使用精确 `utf8mb4_0900_bin`，两类历史按 owner 查找且保留原始拼写。 | 保留跨拼写授权、历史、Watch 与并发回归。后续精确名称变更须按迁移合同保护存量。 |
 | 已修 · Watch 客户端新鲜度 | 每次有效确认最多覆盖该列表读取之前观察到的 revision。有效 200 或具体 ETag 的 304 可确认，旧缓存回退保持待同步。 | 保住初次观察、低 revision、有限最后一轮和取消回归。数据库重建后追平或超过旧游标时，若实际需要辨认，需在未来评估数据库生命周期标识。 |
 | 已修 · 条件 HTTP | 有效空列表和非空列表的独立 `*` 都返回空 body 的 304。其余标签由 MVC 弱比较。列表和 ETag 继续共用快照。 | 有实际查询压力时再评估快照缓存，并保护重建、时间和值变化的失效行为。 |
-| 中 · HTTP 失败和客户端缓存 | Watch 支持有界恢复调度与线程取消。已进入的传输可用完既有内部尝试。V4 CLI 只使用新的缓存文件，按精确 URL 存取，进程内串行替换。 | 若遇到跨进程使用或慢速响应的实际要求，再设计整个请求的截止时间、磁盘容量和保留期。 |
+| HTTP 失败和客户端缓存 | Watch 支持有界恢复、线程取消及终止阶段。已进入的传输可用完既有内部尝试。缓存按精确 URL 存取，实例内串行，逐次独立暂存。 | 若同路径缓存覆盖、慢速响应或磁盘增长成为实际问题，再分别评估跨进程缓存协调、整个请求的截止时间、容量或保留期。 |
 | 中 · Feature Flag 模型 | 已有总开关、allowlist、稳定分桶与解释。`userId + ":" + featureName` 与 SHA-256 截取的固定向量已验证。旗标变化与配置 Watch 有不同语义。 | 改算法需另行决定兼容和版本。需要客户端实时获取旗标时单独设计读取/订阅，先验证实际消费者。 |
 | 中 · 数据、Compose 和权限 | 主库与测试库分离，读 API、Actuator 细节与本地 key 使用现行 loopback 范围。测试覆盖空库 V1–V5、存量 V2/V3/V4 升级、V4 部分 DDL 失败与独立恢复。 | 若将服务开放给其他用户，先选读取权限、管理认证、密钥轮换、审计身份和展示数据边界。 |
-| 中 · 限流、trace 与运维可解释性 | `RateLimitInterceptor` 用来源、方法和路径模式取有界 LRU 桶，Watch 压力有等待与拒绝指标。请求 trace 可以在 HTTP 和日志中关联。进程重启会清空限流和等待状态。 | 测桶与等待队列在并发下的上界，区分普通 429 和 Watch 容量拒绝的指标。以低基数标签观测写入冲突、超时、延迟和缓存结果。跨代理部署时先决定可信来源和 trace 取值边界。 |
+| 限流、trace 与运维可解释性 | `RateLimitInterceptor` 用来源、方法和路径模式取有界 LRU 桶。现有计数已在 Plan12 的实包场景区分普通与容量拒绝。进程重启会清空限流和等待状态。 | 先找到现有 HTTP、trace、计数和 CLI 摘要仍无法定位的故障，再评估最小的低基数诊断或代表性并发下的容量上界。跨代理部署先审可信来源和 trace 边界。 |
 | 中 · 可交付证据 | 现有 CI 分开运行快测和 MySQL。CLI 是 Maven 启动的演示项目。POM 仍用 `1.0.0`，历史标签则指向更早的源码。 | 固定候选构建身份，输出可复查的小场景和一条启动路径。所需交付形式以及版本/标签由用户决定。 |
 
 ## 候选阶段与验证
 
 ### 待审优先级
 
-| 优先级 | 现有依据 | 可验证收益 |
+以下是待组织证据的方向，列表顺序不构成实施顺序。由所有者选择要解决的问题和允许范围。
+
+| 方向 | 进入条件 | 验证依据 |
 | --- | --- | --- |
-| 1 · Watch、CLI 与诊断 | Watch 已有等待数、命名空间数和拒绝指标。CLI 的 `WatchSession` 管确认进度，`ReliableHttp` 管单次传输重试，`ConfigClient` 管列表缓存。 | 评估能否用低基数的成功、超时、拒绝与缓存来源分辨真实故障。保留现有 503、304、取消与容量测试。用实际故障收益决定局部重构。 |
-| 2 · 固定数据集性能基线 | MySQL 已覆盖历史游标、回执唯一约束及并发写入，但当前证据主要验证行为。 | 固定 MySQL 版本、数据量、并发及冷热条件，测列表与历史、回执首次写入/重放、revision 锁等待和 Watch 完成时间。按实测瓶颈再提目标。 |
+| 诊断与容量 | 出现现有服务端计数、trace 和 CLI 终止阶段无法解释的场景，或要评估新负载下的容量。 | 先用 Plan12 与 Plan17 的复现入口确认缺口。若需新增诊断，以一项可区别故障的低基数观测验证收益，保留 503、304、取消与容量回归。 [诊断入口](../project/RUNBOOK.md#config-plan12-watch-异步回包与限流) |
+| 性能归因或扩展基线 | Plan11 的端到端对照不足以解释具体等待，或已经选定新的读取、重放或 Watch 负载。 | 以 Plan11 的环境和 SQL 核对为起点，按问题增加分段计时或指定负载，区分应用等待与 MySQL 等待后再评估优化。 [并发基线](../project/MYSQL_WRITE_BASELINE.md) |
+| 单仓可复演展示 | 需要将已验收能力组合成面试场景。 | 复用已有写入、冲突、回滚、灰度、恢复和保卷证据。固定合成数据与构建身份，只补展示路径尚缺的连接步骤。 [运行手册](../project/RUNBOOK.md) |
 
 ### 1. 可靠性和后端结构
 

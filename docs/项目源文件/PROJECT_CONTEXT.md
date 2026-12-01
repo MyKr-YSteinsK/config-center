@@ -1,52 +1,30 @@
 # config-center｜接手快照
 
-日期 2026-11-25。适用仓库 `MyKr-YSteinsK/config-center`，分支 `master`。本快照随 Config-Plan10 更新，附件版本以三份源文件实际取用的同一提交 SHA 为准。Plan09 审查基线为 `44b4bb60a13d90bfb2cb4967336bdfde96a52382`，运行证据交付于 `db32187e02bf64e56826ae8ef1d6791be6943e34`。 [Plan09 运行证据](https://github.com/MyKr-YSteinsK/config-center/blob/db32187e02bf64e56826ae8ef1d6791be6943e34/docs/project/CURRENT_STATE.md#config-plan09--2026-11-25)
+快照日期为 2026-12-01，覆盖 `MyKr-YSteinsK/config-center` 的 Config-Plan18 审查基线 `master@725ed7d8d6335e90a59472c031b03c7236a24630`。这是快照内容的核验截止点。资料 SHA 取自实际下载项目指令和两份附件的同一提交，在线接手时另查远端 `master`。从该远端提交进入根 `AGENTS.md` 和 `CURRENT_STATE.md`，定位最近有运行结果的验收与对应构建。远端或当前状态不可读时，只报告快照内有依据的事实，最新状态标为未核验。 [基线提交](https://github.com/MyKr-YSteinsK/config-center/commit/725ed7d8d6335e90a59472c031b03c7236a24630) · [当前验收入口](https://github.com/MyKr-YSteinsK/config-center/blob/master/docs/project/CURRENT_STATE.md)
 
-## 目标和阶段
+## 项目目标与边界
 
-把项目维护成可以凭请求、历史和测试证据讲解的 Java 后端作品。所有者已选择先推进单仓。Config-Plan03 修复 CLI 编码、回滚历史扩列和条件请求。Config-Plan04 使客户端在收到变更却暂时取不到新配置时，先保留待办，等连接恢复后补取。持续失败会明确退出。Config-Plan05 用真实数据库证明同版本竞争只留一笔成功，两个不同键可同时写入。已验证无编号请求保存后断连时可独立核对目标效果。[Config-Plan03](https://github.com/MyKr-YSteinsK/config-center/issues/2) · [Config-Plan04](https://github.com/MyKr-YSteinsK/config-center/issues/3) · [Config-Plan05](https://github.com/MyKr-YSteinsK/config-center/issues/4)
+项目用可运行的 Java 后端和可复现的故障场景展示事务、并发、迁移和客户端恢复。已选近期主线为单仓 Java 后端。接口和运行边界请从实际检出的根入口恢复。 [目标与兼容约束](../project/PROJECT_BRIEF.md) · [Codex 入口](../../AGENTS.md)
 
-Config-Plan06 统一为精确名称。以前共用同一条数据的不同拼写现在可以分别创建。V4 把旧历史关联到当前行，保留原来的名字和内容，混合 scope 默认停止等待审查。已在隔离 MySQL 验证旧库恢复、再升级与 CLI 新缓存切换。[Config-Plan06](https://github.com/MyKr-YSteinsK/config-center/issues/5)
+- Java 17、Spring Boot 3、Maven 双模块，包含单实例服务端和 Java CLI。H2 用于本地与快测，MySQL 由 Flyway V1–V5 持久化，后续迁移从 V6 追加。运行默认绑定主机 loopback。
+- 配置、Feature Flag 和写授权使用精确身份。两类历史按当前对象主键归属并保留原拼写，回滚产生新版本。配置、历史与命名空间 revision 同事务写入，Watch 在提交后通知。 [V4 预检与恢复](../project/IDENTITY_MIGRATION.md)
+- 四类写入兼容无编号调用。带编号时业务和成功回执同事务，重放重新授权并返回原业务结果。业务与回执采用一致性备份。迁移、失败和恢复演练只用隔离数据，真实凭证和归属映射在私有位置。 [回执合同](../project/WRITE_RECEIPTS.md)
+- CLI 只用通过结构校验的缓存和具体 ETag。有效 200 或有匹配验证器的 304 可以确认已观察的 revision，瞬时失败的旧缓存回退仍保留待同步。CLI 从 0 开始订阅，首个或较低观察值要补读。若重建库的 revision 已追平或超过旧游标，现有协议无法辨认。 [Watch 进度与恢复](../project/RUNBOOK.md#如何读懂进度和时间)
 
-Config-Plan07 为四种保存和回滚提供可选请求编号。保存、历史、配置 revision 和成功回执一次提交。即使回信丢失或服务重启，获授权的调用方可用原编号和原请求取回当时的结果。无编号调用继续用原流程。[Config-Plan07](https://github.com/MyKr-YSteinsK/config-center/issues/6)
+## 固定证据索引
 
-Config-Plan08 整理了四条写入链的内部职责。公共 HTTP 适配负责校验后授权、编号和响应，执行器管理编号事务。两域各有一条保存和追加历史路径，配置服务同时推进 revision 并注册提交后通知。用相同合成输入对照两份实包，新构建接回原 V5 库时取回了四份旧回执的原始结果。[Config-Plan08](https://github.com/MyKr-YSteinsK/config-center/issues/7)
-
-Config-Plan09 合并了 Watch、写入断连和迁移复演的进程启动、端口判定和清理。旧夹具可能误接收已退出进程留下的端口。现在交出端口前会检查本次进程，在失败时给出阶段、日志和可用退出码。各场景继续按原命令运行，迁移的一次性预检仍可返回预期的非零值。[Config-Plan09](https://github.com/MyKr-YSteinsK/config-center/issues/8)
-
-## 已实现能力
-
-| 模块 | 职责 |
+| 验收 | 环境、结果与限制 |
 | --- | --- |
-| Spring Boot 服务端 | 按精确 `app/env/key` 或 `app/env/name` 读写。精确写授权、历史归属与回滚、弱 ETag 和按精确 scope 的 Watch。Feature Flag 按关闭、allowlist、稳定分桶顺序给出结果。 |
-| Java CLI | HTTP 超时、retry/backoff、断路器、ETag/304、JSON 磁盘缓存、受限瞬时失败回退和有限 Watch 恢复。新缓存名为 `.config-center-client-cache-exact-v1.json`，需要新服务端有效 200 才建立条目。 |
-| 持久化 | H2 快测和本地体验。MySQL 使用 Flyway V1–V5、Hibernate validate 及 `utf8mb4_0900_bin` 精确身份列。两类历史以 `owner_id` 归属。V5 回执按精确 scope 和二进制编号唯一，保留版本化意图摘要和原业务响应。 |
-| 运维 | loopback 默认值、写入 API key、进程内有界限流和 Watch 等待队列、traceId、Actuator/Micrometer/Prometheus。 |
+| Plan11｜并发写入基线 | 隔离原生 MySQL 8.0.46，8 个 worker，集中与分散各四轮。12,800 次计时写入成功，SQL 核对当前、历史和 revision。分散组成功吞吐约为集中组的 3.4–4.1 倍，计量覆盖 HTTP 至事务的总耗时，尚无分段锁等待证据。 [逐轮报告](https://github.com/MyKr-YSteinsK/config-center/blob/d7788ff70d5de728673ff9ac3dbf0b200bdcecf8/docs/project/MYSQL_WRITE_BASELINE.md) |
+| Plan12｜异步回包 | 开启限流的 loopback H2 实包中，同一 Watch 的异步回包被普通 429 拒绝。修复后回包成功，普通限流和 Watch 等待位满仍各自返回 429。实测依据是 dispatch、HTTP 和拒绝计数。 [H2 实包](https://github.com/MyKr-YSteinsK/config-center/blob/25bd55924bb44adfab28c7dec31f926c65e693cd/docs/project/CURRENT_STATE.md#config-plan12--2026-12-01) |
+| Plan13｜V5 跨库恢复 | 两套独立的原生 MySQL 8.0.46。备份恢复后原编号返回原 v2，普通 GET 仍为 v3，前后 SQL 快照一致。覆盖合成数据的一次成功配置保存。 [备份与读回](https://github.com/MyKr-YSteinsK/config-center/blob/5615eec14bd1dba32f06cc5e9b7ea2605a772667/docs/project/CURRENT_STATE.md#config-plan13--2026-12-01) |
+| Plan14｜Compose 保卷重建 | 从 LF 源码归档构建，独立空卷应用 V1–V5。两个容器重建后仍读取 v1，原编号重放返回原数据且无新增写入。覆盖本地单实例和合成数据。 [Compose 实测](https://github.com/MyKr-YSteinsK/config-center/blob/bb44da15ede3a83805d2879f40901038b54a9028/docs/project/CURRENT_STATE.md#config-plan14--2026-12-01) |
+| Plan15｜Windows 直接构建 | 干净 Windows 检出启用 `core.autocrlf=true`，根 `mvnw` 保持 LF。从工作树直接无缓存构建，独立空卷启动后 HTTP 200、MySQL 为 UP。 [检出、构建与健康检查](https://github.com/MyKr-YSteinsK/config-center/blob/db6766d21e41a89e7a83e196d340e41e02e65112/docs/project/CURRENT_STATE.md#config-plan15--2026-12-01) |
+| Plan16｜缓存临时文件 | 两个 CLI 缓存实例的确定性交错测试验证独立暂存、原子替换回退及失败清理。最后一次成功替换决定磁盘快照，并行写仍可能覆盖另一实例的条目。 [基线与候选测试](https://github.com/MyKr-YSteinsK/config-center/blob/e0342b0839841c9df845f77a3cb8e9c77917e21b/docs/project/CURRENT_STATE.md#config-plan16--2026-12-01) |
+| Plan17｜Watch 终止摘要 | CLI 夹具注入相同 429，分别验证 `initial-fetch`、`watch-poll`、`watch-refresh`，并核对协议坏包、旧缓存和游标。字段表示客户端失败阶段。单个 429 的服务端成因未由该用例确定。 [CLI 专项与回归](https://github.com/MyKr-YSteinsK/config-center/blob/725ed7d8d6335e90a59472c031b03c7236a24630/docs/project/CURRENT_STATE.md#config-plan17--2026-12-01) |
 
-接管中的三项局部整理统一 Feature Flag 判定来源、弱 ETag 的十六进制输出和配置响应/缓存校验。业务版本、JPA 乐观锁与命名空间 revision 各有用途。配置写入产生历史和 revision，通知在提交后发生。两类回滚都生成下一业务版本。CLI 从 0 开始订阅，首个观察后也需读取。有效 200 或用具体 ETag 验证的 304 才能确认先前观察到的 revision。旧缓存回退保留待同步，默认 30 秒恢复调度窗口、至少 1 秒间隔。观察到 revision 变小会重同步。若重建后 revision 已追平或超过旧游标，现有协议无法区分。
+审查基线的 `build-test` 和 `mysql-integration` 均通过。每项 CI 与它的提交绑定，表中的实包、SQL 和 Compose 结果各有自己的构建及环境。运行步骤和更早的验收从仓库入口索引。 [Plan17 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/46590424389) · [运行手册](../project/RUNBOOK.md) · [历史索引](../project/HISTORY.md)
 
-## 保护边界
+## 后续接手
 
-Java 17、Spring Boot 3 和 Maven 双模块入口。保留已有 API 与 envelope、精确授权、owner 历史、回滚新版本以及提交后 Watch。MySQL V1 至 V5 固定，后续从 V6 追加。真实授权、回执、归属映射与业务配置留在私有位置。故障恢复只用隔离的 `config_center_it` 与合成数据。备份和恢复须覆盖业务与回执。当前读接口与诊断面向本机。 `v1.0.0` 历史标签与当前源码构建标识存在差异，等待发布决定。
-
-## 运行、核验和恢复
-
-Plan09 在 Windows x64、JDK 17.0.12、Maven Wrapper 3.9.16、Python 3.14.6 和原生 MySQL 8.0.46 上核对实包。7 项进程回归及原命令复演通过。本机 H2、客户端和 MySQL 分别执行 108、82 和 46 项，交付提交的 MySQL CI 使用 8.4.13。就绪判定依赖端口日志和当时的进程存活检查，Windows 强制停止分支用替身验证。 [具体证据与限制](../project/CURRENT_STATE.md#config-plan09--2026-11-25) · [Plan09 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/45574357750)
-
-- 在仓库根用 JDK 17 和 Maven Wrapper，Windows 为 `.\mvnw.cmd -q -B clean verify`，Unix 为 `./mvnw -q -B clean verify`。H2 快测可直接运行。
-- H2 启动使用 `java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.profiles.active=local`，默认 `127.0.0.1:8080`。MySQL 用独占 loopback `config_center_it` 和专用非 root 账号。 [命令与数据边界](../project/RUNBOOK.md)
-- Config-Plan03 已在本机独立 MySQL 8.0.46 使用 `config_center_it` 与非 root 账户。`-Pmysql-it verify` 跑过 6 项常规持久层及 1 项真实 V2 升级测试，旧行、唯一性、revision 和校验和保全，两列 `VARCHAR(600) NULL` 可容纳两种回滚的 533 长度历史表示。旧 `b546f7b` 构建也能在 V3 上启动并读写两类历史。
-- Config-Plan03 的 loopback 实包验证满长回滚、空/非空列表的 `*` 以及加号白名单。CLI 与直接 HTTP 同样返回 `userId=a+b`、`enabled=true`、`bucket=-1`，二次读取命中 304。本机 JAR SHA-256 为 `47bb894d97177602c48ad68b78217fb15a4152f262d6b9ae71d6f582c51781bd`。
-- Config-Plan04 用本机 H2 实包与真实 Java CLI 验证一次写入、503、断路器开放、自动补取并从新游标订阅；验证 H2 重启后读取空列表再追上写入，以及持续 503、拒绝连接和无响应在有界调度后失败退出。复现见 `docs/project/RUNBOOK.md`。
-- Config-Plan05 用不同 MySQL 连接和测试屏障验证同版本、同键首次创建、同 namespace 多键、回滚竞争、flush 与通知。别名首条 revision 死锁的 HTTP 500 已修正为 409/4091，数据与通知仍以提交为界。
-- V3 的 `utf8mb4_unicode_ci` 在样本上折叠大小写、重音和尾空格。V4 用 `utf8mb4_0900_bin` 与 Java 对齐，当前身份、写授权和 Watch 精确匹配。历史查找按当前 ID，原历史拼写仅用于追溯。保留原当前旗标名和稳定分桶算法。
-- 旧库先停止写入、备份并验证恢复，再用实际授权配置运行 `--check-identity-migration`。如需决策，只能在对应旧组中按最新指纹选定已观察且有授权的目标 scope。实测 MySQL 的中途 DDL 失败可留下部分列，按完整 V3 备份恢复到另一库后重新升级。旧 CLI 离线数据仍存在，新的 CLI 应先连接 V4 做有效 200。详见 `docs/project/IDENTITY_MIGRATION.md` 和 `docs/project/RUNBOOK.md`。
-- 实包断连演练分别记录代理转发真相、独立 HTTP 当前/历史/revision、MySQL 命令行读回。目标效果存在时停止写入。历史显示曾经保存的值，trace、operator 和 reason 缺乏唯一的持久请求归因。详见同一提交的 `docs/project/WRITE_CONSISTENCY.md` 与 `docs/project/RUNBOOK.md`。
-- 对编号请求，原意图重放返回已存 data 和本次 trace。换操作或正文使用同一编号为 409。每次都重新授权，写入失败可用原编号再试。V5 实包在真实 V4 样本库升级，验证保存成功后断连、零转发、后写覆盖和换进程重放。成功回执持续保留，旧服务会忽略编号，升级需停旧写入者。见 `docs/project/WRITE_RECEIPTS.md`。
-- Plan08 的实包对照保留原 HTTP 错误顺序、OpenAPI、时间顺序、owner 和数据库版本。切换同一库时，四类旧回执的 `data`（含 Instant）逐字对照，历史行和回执摘要按原值检查。完整回归和操作步骤见 `docs/project/CURRENT_STATE.md` 和 `docs/project/RUNBOOK.md`。
-- Plan09 用可控子进程重现已退出误判、存活无端口超时及场景中断。用原命令复跑 Watch 五个 CLI 场景、两种断连读回、V3 迁移、V4/V5 重放与写入链对照。每次启动仍写自己的日志，独占 MySQL 中的活动以实际 SQL 认证与读回确认。命令和环境见 `docs/project/RUNBOOK.md` 的 Plan09 一节。
-- GitHub Actions 按实际交付 SHA 查询 `build-test` 与 `mysql-integration`。现行文档分别维护运行证据、长期规则和复现步骤。 [当前状态](../project/CURRENT_STATE.md) · [决定与 D-011](../project/DECISIONS.md) · [运行手册](../project/RUNBOOK.md) · [CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml)
-
-## 后续进入点
-
-后续可评估低基数诊断与固定数据集性能基线。Watch、CLI 和复演夹具以现有职责与回归作基线，按实际问题考虑局部修改。新增前置条件、回执清理、跨项目消费、SDK 和前端均是候选。 [待审优先级](UPGRADE_ROADMAP.md#待审优先级)
+按当前任务读完整 Issue 或获授权的可读副本，核对允许的范围和必要验收。授权明确的常规维护可直接推进。新接口、数据与授权边界、跨项目联动、SDK、前端和发布身份由所有者另行决定。 [接手与手动同步](00-START_HERE.md) · [决定与 D-011](../project/DECISIONS.md) · [主要待审问题](UPGRADE_ROADMAP.md#待审优先级)
