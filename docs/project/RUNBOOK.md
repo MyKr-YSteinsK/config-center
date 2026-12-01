@@ -35,6 +35,20 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 
 直接运行 JAR 由 `SERVER_ADDRESS` 控制监听，默认 `127.0.0.1`。持久 Compose 的 `0.0.0.0` 只在容器内监听，主机侧由 `SERVER_BIND_ADDRESS` 控制并默认为 loopback。Swagger、H2 Console、Actuator 以及实验用 API key 在这个边界内使用。
 
+## Config-Plan19 MySQL 写入等待对照
+
+在干净检出的仓库根使用 JDK 17、Maven Wrapper、Python 3.11+ 和 PATH 上同版本的 `mysqld`、`mysql`、`mysqladmin`、`mysqldump`。JDK 需含 `javac`、`javap`、`jcmd` 和 `jfr`。小跑先核对三组 scope、HTTP 和 SQL，每组每种构建各 24 次写入。正式入口为两种构建分别跑小跑和三轮对照。
+
+```powershell
+python -B config-center-server/src/test/fixtures/mysql_write_attribution.py --smoke-only
+if ($LASTEXITCODE -ne 0) { throw 'The three-group smoke run failed' }
+python -B config-center-server/src/test/fixtures/mysql_write_attribution.py
+if ($LASTEXITCODE -ne 0) { throw 'The write attribution run failed' }
+.\mvnw.cmd -q -B clean verify
+```
+
+夹具构建当前提交的普通 JAR，只在本轮忽略目录生成带 JFR 探针的副本。两种构建依次连接同一新建的 loopback `config_center_it`。输出包括构建摘要、每轮 HTTP 计时及 SQL 检查、JFR 和匹配摘要，均在 `docs/delete/Config-Plan19/write-attribution-*/`。归因依据为各轮通过检查的 HTTP 和 Java 等待样本。单独运行 MySQL 集成回归时，复用 [Plan11 的独立 MySQL 回归入口](#config-plan11-mysql-配置并发写入基线)另建测试实例。逐轮结果及限制见 [Plan19 实测报告](MYSQL_WRITE_ATTRIBUTION.md)。
+
 ## Config-Plan13 V5 备份恢复与写入回执重放
 
 在仓库根使用 JDK 17、Maven Wrapper、Python 3.11+ 及 PATH 上同版本的 `mysqld`、`mysql`、`mysqladmin`、`mysqldump`。夹具自行启动两套仅监听 loopback 的 `config_center_it`，每套使用新数据目录和单独生成凭证的非 root 账号。

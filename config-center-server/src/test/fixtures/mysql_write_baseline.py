@@ -18,7 +18,7 @@ import time
 from urllib.parse import urlsplit
 
 from identity_upgrade import Jars, private_mysql
-from write_outcome import CONFIGS, JAR, ROOT
+from write_outcome import CONFIGS, JAR, ROOT, TRACE
 
 
 WORKERS = 8
@@ -66,8 +66,10 @@ class Sample:
     version: int | None = None
 
 
-def post(connection, target, credential, value, body):
+def post(connection, target, credential, value, body, *, trace=None):
     headers = {"X-API-Key": credential, "Content-Type": "application/json"}
+    if trace is not None:
+        headers[TRACE] = trace
     started = time.perf_counter_ns()
     try:
         connection.request("POST", CONFIGS, body, headers)
@@ -83,6 +85,8 @@ def post(connection, target, credential, value, body):
     try:
         envelope = json.loads(raw)
         data = envelope["data"]
+        if trace is not None and (response.getheader(TRACE) != trace or envelope.get("traceId") != trace):
+            return Sample(started, finished, "invalid-success-trace")
         if (envelope["code"] == 0 and (data["app"], data["env"], data["key"]) == target
                 and data["value"] == value and type(data["version"]) is int):
             return Sample(started, finished, "ok", data["version"])
@@ -91,24 +95,30 @@ def post(connection, target, credential, value, body):
     return Sample(started, finished, "invalid-success-response")
 
 
-def exercise(port, grants, group, phase, writes):
-    targets = GROUPS[group]
+def trace_id(prefix, worker, ordinal):
+    return f"{prefix}-{worker:02d}-{ordinal:03d}"
+
+
+def exercise(port, grants, targets, phase, writes, *, trace_prefix=None):
     values = [value_at(phase, ordinal) for ordinal in range(1, writes + 1)]
     gate = threading.Barrier(WORKERS)
 
-    def worker(connection, target, bodies):
+    def worker(connection, target, requests):
         token = grants[target[:2]]
         gate.wait(timeout=15)
-        return [post(connection, target, token, value, body)
-                for value, body in zip(values, bodies, strict=True)]
+        return [post(connection, target, token, value, body, trace=trace)
+                for value, body, trace in requests]
 
     with ExitStack() as sockets, ThreadPoolExecutor(max_workers=WORKERS) as pool:
         inputs = []
-        for target in targets:
+        for index, target in enumerate(targets):
             connection = sockets.enter_context(closing(http.client.HTTPConnection(
                 "127.0.0.1", port, timeout=REQUEST_TIMEOUT)))
             connection.connect()
-            inputs.append((connection, target, [payload(target, value) for value in values]))
+            requests = [(value, payload(target, value),
+                         trace_id(trace_prefix, index, ordinal) if trace_prefix is not None else None)
+                        for ordinal, value in enumerate(values, 1)]
+            inputs.append((connection, target, requests))
         jobs = [pool.submit(worker, *args) for args in inputs]
         return [job.result() for job in jobs]
 
@@ -132,16 +142,16 @@ def read_state(sql):
     return State(current, sorted(history), revisions, receipts)
 
 
-def seed_database(jars, port, sql):
-    for scope in SCOPES:
+def seed_database(jars, port, sql, *, scopes=SCOPES):
+    for scope in scopes:
         for key in KEYS:
             value = value_at("seed", 0)
             data = jars.post(port, CONFIGS, scope, key=key, value=value).expect()
             if data["version"] != 1:
                 raise RuntimeError("The isolated seed must start from an empty database")
     seed = read_state(sql)
-    if (len(seed.current) != len(SCOPES) * WORKERS or len(seed.history) != len(seed.current)
-            or seed.revisions != dict.fromkeys(SCOPES, WORKERS) or seed.receipts):
+    if (len(seed.current) != len(scopes) * WORKERS or len(seed.history) != len(seed.current)
+            or seed.revisions != dict.fromkeys(scopes, WORKERS) or seed.receipts):
         raise RuntimeError("Unexpected current rows, history, revisions or receipts in the seed")
     tables = ("config_item", "config_item_history", "config_namespace_revision")
     options = [arg for arg in sql.command[1:]
@@ -214,12 +224,13 @@ def write_record(output, record):
         file.write(json.dumps(record, separators=(",", ":")) + "\n")
 
 
-def run_phase(sql, before, port, grants, output, label, group, phase, writes):
-    workers = exercise(port, grants, group, phase, writes)
+def run_phase(sql, before, port, grants, output, label, group, phase, writes, *, groups=GROUPS, trace_prefix=None):
+    targets = groups[group]
+    workers = exercise(port, grants, targets, phase, writes, trace_prefix=trace_prefix)
     metrics = summarize(workers)
     try:
         after = read_state(sql)
-        readback = check_readback(before, after, GROUPS[group], workers, phase)
+        readback = check_readback(before, after, targets, workers, phase)
         valid = not metrics["failures"] and all(readback["checks"].values())
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         readback = {"error": type(error).__name__}

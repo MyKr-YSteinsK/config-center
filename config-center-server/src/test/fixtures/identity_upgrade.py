@@ -136,8 +136,8 @@ class Jars:
             self.args.extend(f"--security.api-keys[{i}].{part}={value}"
                              for part, value in {"app": app, "env": env, "key": key}.items())
 
-    def launch(self, jar, env, name, extra=()):
-        command = [str(self.java), "-jar", str(jar), *self.args, *extra]
+    def launch(self, jar, env, name, extra=(), *, jvm_options=()):
+        command = [str(self.java), *jvm_options, "-jar", str(jar), *self.args, *extra]
         return LoggedProcess(command, self.directory / (name + ".log"), stage=name,
                              cwd=ROOT, env=env, stop_timeout=18)
 

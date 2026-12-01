@@ -1,5 +1,13 @@
 # 当前状态
 
+## Config-Plan19 · 2026-12-01
+
+同一把 Java 条带锁会让不同命名空间的写入排队。正式对照用基线 `c1374babd2d72476173073410e035d926ff5e594` 构建的普通包和诊断包，各跑 A 集中、B 条带碰撞、C 分散三轮。隔离原生 MySQL 8.0.46 上共 28,800 次计时写入成功，版本、当前值、历史和 revision 全部经独立 SQL 核对。 [Issue #18](https://github.com/MyKr-YSteinsK/config-center/issues/18) · [逐轮报告](MYSQL_WRITE_ATTRIBUTION.md) · [复跑命令](RUNBOOK.md#config-plan19-mysql-写入等待对照)
+
+B、C 均更新不同 revision 行。C 的成功吞吐在普通包为 B 的 3.73–4.20 倍，在诊断包为 3.99–4.17 倍。诊断包正式轮的 14,400 个请求均匹配锁获取事件，B 等待 P95 为 57.88–69.35 ms，C 低于 1 微秒。A 与 B 差异背后的共享 revision 行成本仍未归因。下一轮可评审扩大固定条带后复测，仍需保护同一命名空间和事务的串行语义。
+
+两种构建各 72 次独立小跑通过。本机 `clean verify` 通过 H2 服务端 109 项和客户端 85 项，另一隔离 MySQL 的 Failsafe 46 项通过。Plan11 原入口小跑与 JVM 生命周期 7 项通过。 [验证明细](MYSQL_WRITE_ATTRIBUTION.md#回归) · [CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml)
+
 ## Config-Plan18 · 2026-12-01
 
 本轮验收交接文档。审查基线和开始时实际远端均为 `725ed7d8d6335e90a59472c031b03c7236a24630`。在线接手从此文件查最近有运行结果的条目。在该基线上是 Plan17 的客户端专项与全量回归，交付提交的两项 CI 均通过。运行验收沿用原条目的构建和环境。 [Issue #17](https://github.com/MyKr-YSteinsK/config-center/issues/17) · [Plan17 运行验收](#config-plan17--2026-12-01) · [基线 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/46590424389)
