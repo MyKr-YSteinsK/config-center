@@ -1,5 +1,49 @@
 # 当前状态
 
+## Config-Plan15 · 2026-12-01
+
+根路径 `/mvnw text eol=lf` 让 Windows 检出保留 Linux 容器执行所需的 LF。审查基线 `bb44da15ede3a83805d2879f40901038b54a9028` 与只含该规则的候选 `4c9f5d6bc3deb5cd7bb9b4509871eb11cccf2321` 均在 Git for Windows 2.54.0 的独立干净检出中启用仓库本地 `core.autocrlf=true`。基线为 295 个 CRLF，候选为 295 个 LF、零 CR。候选字节与原 blob `bd8896bf2217b46faa0291585e01ac1a3441a958` 相同，索引模式仍为 `100755`，两份检出的 `mvnw.cmd` 均为 CRLF。 [Issue #14](https://github.com/MyKr-YSteinsK/config-center/issues/14)
+
+Docker Desktop 4.90.0 启动后，使用 Linux Engine 29.7.2、Compose v5.5.1，直接从候选工作树运行 `docker compose build --no-cache`。仓库 Dockerfile 的两次 `./mvnw` 均成功，镜像 ID 为 `sha256:0bc46a7c10a1125d73d52b346e46245f4895f60166dacbb1d79f33a0347a00ca`，容器内 JAR SHA-256 为 `f27acc63fe1d237df6a8363f4b60b0557c525a7a12061c56cc9d57a7fda3acc9`。
+
+首次空卷启动后两个容器均健康，但验收脚本未能从 PowerShell HTTP 结果提取 `status`。改用 `curl.exe`，用同一镜像在新项目 `config-center-plan15-0e5dc746fc` 和另一个空卷复验。MySQL 8.4.10 未发布主机端口，服务仅发布到 `127.0.0.1:5871`，使用 MySQL profile 应用 Flyway V1–V5。两个容器健康，主机访问 `/actuator/health` 收到 HTTP 200，顶层与 MySQL 组件的 `status` 均为 `UP`。两个项目的本轮容器及网络已清理，保留本轮独立卷 `config-center-plan15-fd149372dd_mysql-data` 和 `config-center-plan15-0e5dc746fc_mysql-data`。启动前已有的卷和容器状态核对一致。原始结果在本机忽略目录 `docs/delete/Config-Plan15/`。本次覆盖 Windows 检出、容器构建及独立空卷启动。
+
+在相同候选检出上用 JDK 17.0.12 执行 `.\mvnw.cmd -q -B clean verify`，服务端 H2 109 项、客户端 82 项通过，零失败、错误和跳过。按交付 SHA 查看常规 CI。 [CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml)
+
+### 复跑 Windows 检出与 Compose
+
+在 Windows 的新目录中检出含该规则的提交。用空闲的 loopback 端口替换示例端口，并在没有同名 Compose 插值变量的终端运行。
+
+```powershell
+git clone -c core.autocrlf=true https://github.com/MyKr-YSteinsK/config-center.git config-center-windows-check
+Set-Location config-center-windows-check
+git check-attr eol -- mvnw
+git ls-files --eol -- mvnw mvnw.cmd
+
+$project = "config-center-plan15-$([guid]::NewGuid().ToString('N').Substring(0,10))"
+$testDir = "docs/delete/$project"
+New-Item -ItemType Directory -Path $testDir -Force | Out-Null
+$testEnv = Join-Path $testDir '.env'
+$port = 18080
+@(
+    "MYSQL_DATABASE=config_center_it"
+    "MYSQL_USER=plan15_app"
+    "MYSQL_PASSWORD=$([guid]::NewGuid().ToString('N'))"
+    "MYSQL_ROOT_PASSWORD=$([guid]::NewGuid().ToString('N'))"
+    "CONFIG_CENTER_API_KEY=$([guid]::NewGuid().ToString('N'))"
+    "SERVER_BIND_ADDRESS=127.0.0.1"
+    "SERVER_PORT=$port"
+) | Set-Content -Encoding ascii $testEnv
+
+docker compose -p $project --env-file $testEnv build --no-cache
+docker compose -p $project --env-file $testEnv up -d --no-build --wait --wait-timeout 180
+curl.exe --noproxy 127.0.0.1 --fail-with-body --write-out '\n%{http_code}\n' "http://127.0.0.1:${port}/actuator/health"
+docker compose -p $project --env-file $testEnv down
+.\mvnw.cmd -q -B clean verify
+```
+
+预期根 `mvnw` 显示 `eol: lf` 和 `w/lf`，Compose 构建成功且两项服务健康，HTTP health 返回 200，JSON 顶层 `status` 为 `UP`。示例的 `down` 保留独立测试卷。 [README 持久化入口](../../README.md#persistent-start-mysql--docker-compose)
+
 ## Config-Plan14 · 2026-12-01
 
 从空测试卷启动现行 Compose 路径后，编号写入返回 v1。保留测试卷重建 MySQL 和服务端两个容器，再读仍为同一条配置和一条 v1 历史。原编号重放返回初次响应的 `data`，独立 SQL 核对六表、revision 和 Flyway 记录。 [Issue #13](https://github.com/MyKr-YSteinsK/config-center/issues/13) · [从空卷到重放的复跑路径](../../README.md#verify-a-numbered-write-across-a-volume-preserving-rebuild)

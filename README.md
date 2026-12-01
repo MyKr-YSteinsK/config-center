@@ -85,6 +85,8 @@ The default port is `8080`. Important local endpoints:
 
 ## Persistent start: MySQL + Docker Compose
 
+On Windows, a fresh Git checkout keeps the root `mvnw` script in LF even with `core.autocrlf=true`, so the Linux image can execute it. `git ls-files --eol -- mvnw` should show `w/lf`. [Windows checkout verification](docs/project/CURRENT_STATE.md#config-plan15--2026-12-01)
+
 Create a local environment file and replace every `replace-with-...` value with project-only development credentials. Do not reuse production passwords or API Keys; `.env` is ignored by Git.
 
 ```powershell
