@@ -231,7 +231,16 @@ changed=True, latestVersion=1
 
 ## Run the demo client
 
-After seeding the configuration and Feature Flag above, run the client once without long polling:
+Build the executable client JAR with the Maven Wrapper. After seeding the configuration and Feature Flag above, run the JAR with Java 17:
+
+```powershell
+.\mvnw.cmd -q -B -pl config-center-client package
+java -jar config-center-client/target/config-center-client-1.0.0.jar --demo.watch.enabled=false
+```
+
+On macOS or Linux, use `./mvnw` for the build. You can copy the JAR to any directory and run it with Java 17 and access to the service. Pass `--demo.baseUrl=http://127.0.0.1:8080` or another service URL to override the default `http://localhost:8080`.
+
+From a source checkout, the Maven run command also works:
 
 ```powershell
 .\mvnw.cmd -q -B -pl config-center-client spring-boot:run '-Dspring-boot.run.arguments=--demo.watch.enabled=false'

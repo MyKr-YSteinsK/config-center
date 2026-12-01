@@ -35,6 +35,17 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 
 直接运行 JAR 由 `SERVER_ADDRESS` 控制监听，默认 `127.0.0.1`。持久 Compose 的 `0.0.0.0` 只在容器内监听，主机侧由 `SERVER_BIND_ADDRESS` 控制并默认为 loopback。Swagger、H2 Console、Actuator 以及实验用 API key 在这个边界内使用。
 
+## Config-Plan21 CLI 独立 JAR
+
+在仓库根用 JDK 17 打包。运行时可把客户端 JAR 复制到其他目录，带上服务地址直接执行。`-Duser.home` 放在 `-jar` 前，可将缓存写入一个已存在的隔离目录。
+
+```powershell
+.\mvnw.cmd -q -B -pl config-center-client package
+java -jar config-center-client/target/config-center-client-1.0.0.jar --demo.baseUrl=http://127.0.0.1:8080 --demo.watch.enabled=false
+```
+
+配合已经构建的两个 JAR，从项目根运行 `python -B config-center-server/src/test/fixtures/standalone_cli.py`。夹具启动一个临时 loopback H2 服务，从检出目录外两次运行复制出的 CLI，核对首次读取、第二次 304、旗标评估和进程退出。日志和隔离缓存位于 `target/standalone-cli-*/`。GitHub CI 的 `build-test` 也执行这项检查。
+
 ## Config-Plan20 固定名单的 64 与 256 条带对照
 
 在仓库根使用 JDK 17、Maven Wrapper、Python 3.11+ 和 PATH 上同版本的 `mysqld`、`mysql`、`mysqladmin`、`mysqldump`。夹具需要本地 Git 历史中的审查基线 `c31fedefaf7e101f5d85331a10ca4a9c863489d0`。它归档该提交，只在归档副本更新条带数，从两份源码构建普通 JAR。当前工作树的生产源码不参与实验构建。

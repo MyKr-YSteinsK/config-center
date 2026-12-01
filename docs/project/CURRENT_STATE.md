@@ -1,5 +1,11 @@
 # 当前状态
 
+## Config-Plan21 · 2026-12-02
+
+CLI 的 Maven `package` 现在生成 Java 17 可执行 JAR。拷出单个文件即可用 `java -jar` 连接已有服务，源码检出仍支持 `spring-boot:run`。审查基线和开始时实际远端均为 `fa77e201f64c4e2b218ffef6399fc9925b964d71`。旧包用 `java -jar` 复现了缺少启动清单。 [Issue #20](https://github.com/MyKr-YSteinsK/config-center/issues/20) · [启动与复验](RUNBOOK.md#config-plan21-cli-独立-jar)
+
+Windows 和 JDK 17.0.12 下，从仓库外对隔离 loopback H2 运行复制出的包。首次读取到合成配置和白名单旗标，第二进程收到 304 并从独立缓存读回相同配置，两次均退出 0。原 Maven 启动入口完成五轮 Watch，注入三次 503 后重新同步到 revision 2 并退出 0。`clean verify` 通过服务端 109 项、客户端 85 项，无失败或跳过。CI 的 `build-test` 包含独立 JAR 实包检查。 [CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml)
+
 ## Config-Plan20 · 2026-12-02
 
 服务端将单进程 Java 锁的固定条带数调整为 256。同一命名空间的写入仍走同一把锁。Plan19 的原 B 组从 8 个不同命名空间共用一把锁，分散到四把锁，分别分配 3、2、2、1 个。实际远端与开始时的审查基线均为 `c31fedefaf7e101f5d85331a10ca4a9c863489d0`。 [Issue #19](https://github.com/MyKr-YSteinsK/config-center/issues/19) · [逐对结果](MYSQL_STRIPE_COMPARISON.md) · [复跑命令](RUNBOOK.md#config-plan20-固定名单的-64-与-256-条带对照)
