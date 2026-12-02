@@ -24,24 +24,27 @@ SCOPE = {"app": "cli-smoke", "env": "dev"}
 KEY = "cli-fixture-only"
 USER = "smoke-user"
 CONFIG_KEY = "smoke.config"
+FEATURES = "/api/features"
+EXPORT_FLAG = "export.deduplicate"
 # Non-sorted input detects exporters which reorder IDs before truncating.
 EXPORT_IDS = [f"record-{i:02d}" for i in (14, 3, 12, 7, 1, 15, 4, 9, 11, 2, 10, 13, 6, 8, 5)]
 
 
-def write_config(port, path=CONFIGS, *, number=None, **intent):
+def post_scoped(port, path, *, number=None, **intent):
     headers = {"Content-Type": "application/json", "X-API-Key": KEY}
     if number is not None:
         headers["Idempotency-Key"] = number
-    return request(port, "POST", path, json.dumps({**SCOPE, "key": CONFIG_KEY, **intent}), headers)
+    return request(port, "POST", path, json.dumps({**SCOPE, **intent}), headers)
+
+
+def write_config(port, path=CONFIGS, *, number=None, **intent):
+    return post_scoped(port, path, number=number, key=CONFIG_KEY, **intent)
 
 
 def seed(port, value):
     created = write_config(port, value=value)
     created.expect()
-    request(port, "POST", "/api/features",
-            json.dumps({**SCOPE, "name": "smoke-feature", "enabled": True,
-                        "rolloutPercentage": 0, "allowlist": [USER]}),
-            {"Content-Type": "application/json", "X-API-Key": KEY}).expect()
+    post_scoped(port, FEATURES, name="smoke-feature", enabled=True, rolloutPercentage=0, allowlist=[USER]).expect()
     return created
 
 
@@ -217,8 +220,8 @@ def export_session(command, run, env):
         assert child.wait(15) == 0, f"Consumer exited unsuccessfully on EOF. Log: {child.log}"
 
 
-def check_export_batch(child, events, stage, expected):
-    child.process.stdin.write((json.dumps(EXPORT_IDS) + "\n").encode("utf-8"))
+def check_export_batch(child, events, stage, expected, *, batch=EXPORT_IDS):
+    child.process.stdin.write((json.dumps(batch) + "\n").encode("utf-8"))
     child.process.stdin.flush()
     result = read_export_event(child, events, b"Export result ")
     assert result == expected, (stage, result, child.log)
@@ -240,16 +243,17 @@ def play_export(port, command, run, env):
 
 class ExportReadProxy(CliProxy):
     def should_block(self, path):
-        return path == CONFIGS and self.server.block_lists.is_set()
+        return path == self.server.blocked_path and self.server.block_reads.is_set()
 
 
 @contextmanager
-def read_proxy(port):
+def read_proxy(port, blocked_path):
     with ThreadingHTTPServer(("127.0.0.1", 0), ExportReadProxy) as proxy:
         # Finish any in-flight two-second Watch while the isolated backend is still alive.
         proxy.daemon_threads = False
         proxy.upstream = port
-        proxy.block_lists = threading.Event()
+        proxy.blocked_path = blocked_path
+        proxy.block_reads = threading.Event()
         proxy.reads = []
         worker = threading.Thread(target=proxy.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         worker.start()
@@ -272,7 +276,7 @@ def play_export_recovery(port, command, run, env, proxy):
         check_export_batch(child, events, "Healthy", previous)
 
         # Arm before the write so even the fastest notification cannot let the new list through.
-        proxy.block_lists.set()
+        proxy.block_reads.set()
         start = len(proxy.reads)
         updated = write_config(port, value=v2[1], expectedVersion=1)
         assert config_value(updated.expect()) == v2
@@ -284,7 +288,7 @@ def play_export_recovery(port, command, run, env, proxy):
         statuses = [status for path, _, _, status in proxy.reads[start:] if path == CONFIGS]
         assert statuses and set(statuses) == {503}, statuses
         print(f"Injected list responses before release: {statuses}", flush=True)
-        proxy.block_lists.clear()
+        proxy.block_reads.clear()
 
         active = {"version": 2, "ids": EXPORT_IDS}
         read_export_event(child, events, b"Export policy ", expected={"version": 2, "limit": 20})
@@ -316,9 +320,80 @@ def play_export_recovery(port, command, run, env, proxy):
     print("PASS: consumer exited 0; outage kept v1, recovery applied v2, invalid v3 preserved v2.", flush=True)
 
 
+def play_export_rollout(port, command, run, env, proxy):
+    created = write_config(port, value="5")
+    assert config_value(created.expect()) == (1, "5"), created
+    initial = check_state(port, "Config limit", created, revision=1, versions=[(1, "5")])
+    allowlisted = "qa+rollout"
+    flag = {"name": EXPORT_FLAG, "rolloutPercentage": 50, "allowlist": [allowlisted]}
+    disabled = post_scoped(port, FEATURES, **flag, enabled=False).expect()
+    assert disabled["version"] == 1, disabled
+    ids = ["record-14", "record-14", "record-03", "record-12", "record-03", "record-07"]
+    unchanged = ids[:5]
+    unique = ["record-14", "record-03", "record-12", "record-07"]
+    evaluations = []
+
+    with export_session([*command, f"--demo.export.deduplicateFlag={EXPORT_FLAG}"], run, env) as (child, events):
+        read_export_event(child, events, b"Export policy ", expected={"version": 1, "limit": 5})
+
+        def check_decision(stage, user, enabled, bucket):
+            target = {**SCOPE, "name": EXPORT_FLAG, "userId": user}
+            evaluate_path = FEATURES + "/evaluate?" + urlencode(target)
+            decision = request(port, "GET", evaluate_path).expect()
+            assert (decision["name"], decision["userId"], decision["enabled"], decision["bucket"]) == (
+                EXPORT_FLAG, user, enabled, bucket), decision
+            details = {key: decision[key] for key in ("enabled", "bucket", "decision")}
+            check_export_batch(child, events, f"{stage} ({user})",
+                               {"version": 1, "ids": unique if enabled else unchanged, "deduplication": details},
+                               batch={"userId": user, "ids": ids})
+            evaluations.append(user)
+
+        check_decision("Flag v1 disabled", allowlisted, False, -1)
+        enabled = post_scoped(port, FEATURES, **flag, enabled=True, expectedVersion=1).expect()
+        assert enabled["version"] == 2, enabled
+        check_decision("Flag v2 allowlist", allowlisted, True, -1)
+        for sample in range(1, 3):
+            check_decision(f"Flag v2 inside rollout, batch {sample}", "user-20", True, 49)
+            check_decision(f"Flag v2 outside rollout, batch {sample}", "user-16", False, 50)
+
+        rolled_back = post_scoped(port, FEATURES + "/rollback", name=EXPORT_FLAG, targetVersion=1).expect()
+        assert rolled_back["version"] == 3, rolled_back
+        check_decision("Flag v3 rolled back", allowlisted, False, -1)
+        check_decision("Flag v3 rolled back", "user-20", False, -1)
+
+        current = request(port, "GET", FEATURES + "?" + urlencode(SCOPE)).expect()
+        history = request(port, "GET", FEATURES + "/history?" + urlencode({**SCOPE, "name": EXPORT_FLAG})).expect()
+        assert len(current) == 1, current
+        assert {field: current[0][field] for field in (*flag, "enabled", "version")} == {
+            **flag, "enabled": False, "version": 3}, current
+        assert [(row["version"], row["enabled"], row["rolloutPercentage"], row["allowlist"])
+                for row in history] == [(3, False, 50, [allowlisted]), (2, True, 50, [allowlisted]),
+                                        (1, False, 50, [allowlisted])], history
+        assert history[0]["action"] == "ROLLBACK", history[0]
+        state = check_state(port, "Config readback after flag rollback", created, revision=1, versions=[(1, "5")])
+        assert state == initial
+        print("Flag history versions [3, 2, 1]; configuration and Watch revision stayed at 1.", flush=True)
+
+        def feature_reads():
+            return [(query["userId"], query["name"], validator, status)
+                    for path, query, validator, status in proxy.reads if path == FEATURES + "/evaluate"]
+
+        expected_reads = [([user], [EXPORT_FLAG], None, 200) for user in evaluations]
+        assert feature_reads() == expected_reads, feature_reads()
+        proxy.block_reads.set()
+        check_export_batch(child, events, "Evaluation HTTP 503",
+                           {"version": 1, "ids": unchanged,
+                            "deduplication": {"enabled": False, "error": "HTTP_503 after 3 attempts"}},
+                           batch={"userId": allowlisted, "ids": ids})
+        assert feature_reads() == expected_reads + [([allowlisted], [EXPORT_FLAG], None, 503)] * 3, feature_reads()
+
+    print("PASS: one Java consumer applied the current rollout per batch, including rollback and fallback.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scenario", choices=("smoke", "config-change", "export", "export-recovery"), default="smoke",
+    parser.add_argument("--scenario", choices=("smoke", "config-change", "export", "export-recovery", "export-rollout"),
+                        default="smoke",
                         help="exercise standalone reads, watched changes, or configuration-driven exports")
     args = parser.parse_args()
     if not __debug__:
@@ -354,8 +429,11 @@ def main():
         elif args.scenario == "export":
             play_export(port, cli, run, env)
         elif args.scenario == "export-recovery":
-            with read_proxy(port) as proxy:
+            with read_proxy(port, CONFIGS) as proxy:
                 play_export_recovery(port, client_command(java, isolated_jar, proxy.server_port), run, env, proxy)
+        elif args.scenario == "export-rollout":
+            with read_proxy(port, FEATURES + "/evaluate") as proxy:
+                play_export_rollout(port, client_command(java, isolated_jar, proxy.server_port), run, env, proxy)
         else:
             seed(port, "from-h2")
             smoke_client(cli, client_home, run, env)

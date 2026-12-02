@@ -16,7 +16,10 @@ import java.io.PrintStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorCompletionService;
@@ -24,14 +27,16 @@ import java.util.concurrent.Executors;
 
 final class RecordExporter {
     private final String key;
+    private final ExportDeduplication deduplication;
     private final ObjectReader json;
     private final ObjectWriter writer;
     private final PrintStream output;
     private final CountDownLatch firstRead = new CountDownLatch(1);
     private volatile Policy policy;
 
-    RecordExporter(String key, ObjectMapper mapper, PrintStream output) {
+    RecordExporter(String key, ObjectMapper mapper, PrintStream output, ExportDeduplication deduplication) {
         this.key = key;
+        this.deduplication = deduplication;
         this.json = mapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         this.writer = mapper.writer().without(SerializationFeature.INDENT_OUTPUT);
         this.output = output;
@@ -105,21 +110,49 @@ final class RecordExporter {
         }
     }
 
-    private Map<String, ?> export(String line, Policy snapshot) {
+    private Map<String, ?> export(String line, Policy snapshot) throws InterruptedException {
         if (snapshot.error() != null) return Map.of("error", snapshot.error());
         JsonNode input;
         try {
             input = json.readTree(line);
         } catch (JsonProcessingException malformed) {
-            return Map.of("error", "expected a JSON array of string IDs");
+            return invalidBatch();
         }
-        if (input == null || !input.isArray()) return Map.of("error", "expected a JSON array of string IDs");
-        var ids = new ArrayList<String>();
-        for (JsonNode id : input) {
-            if (!id.isTextual()) return Map.of("error", "expected a JSON array of string IDs");
-            if (ids.size() < snapshot.limit()) ids.add(id.textValue());
+        if (input == null) return invalidBatch();
+        JsonNode ids = deduplication == null ? input : input.path("ids");
+        if (!ids.isArray()) return invalidBatch();
+        for (JsonNode id : ids) {
+            if (!id.isTextual()) return invalidBatch();
         }
-        return Map.of("version", snapshot.version(), "ids", ids);
+        if (deduplication == null) {
+            return Map.of("version", snapshot.version(), "ids", selectIds(ids, snapshot.limit(), false));
+        }
+
+        String userId = input.path("userId").textValue();
+        if (userId == null || userId.isBlank() || userId.length() > 200) {
+            return Map.of("error", "expected a nonblank userId of at most 200 characters");
+        }
+        var decision = deduplication.evaluate(userId);
+        return Map.of("version", snapshot.version(), "ids", selectIds(ids, snapshot.limit(), decision.enabled()),
+                "deduplication", decision);
+    }
+
+    private Map<String, String> invalidBatch() {
+        return Map.of("error", deduplication == null ? "expected a JSON array of string IDs"
+                : "expected a JSON object with userId and an ids array of strings");
+    }
+
+    private static List<String> selectIds(JsonNode ids, int limit, boolean deduplicate) {
+        var selected = new ArrayList<String>();
+        Set<String> seen = deduplicate ? new HashSet<>() : null;
+        for (var id : ids) {
+            String value = id.textValue();
+            if (seen == null || seen.add(value)) {
+                selected.add(value);
+                if (selected.size() == limit) break;
+            }
+        }
+        return selected;
     }
 
     private void print(String prefix, Map<String, ?> fields) throws JsonProcessingException {

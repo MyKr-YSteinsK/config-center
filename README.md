@@ -301,6 +301,28 @@ python -B config-center-server/src/test/fixtures/standalone_cli.py --scenario ex
 
 A loopback proxy returns HTTP 503 for configuration-list reads while Watch can still reach the isolated server. The consumer sees revision 2, keeps its confirmed cursor at 1, and exports the first 10 IDs with its previously adopted v1 limit. Once reads resume, it picks up v2 and exports all 15 IDs without another write. The fixture also submits an invalid limit. Watch can confirm that it read revision 3 while the exporter explains the invalid value and continues using v2. The version on each `Export result` identifies the policy used for that batch. [Acceptance results](docs/project/CURRENT_STATE.md#config-plan28--2026-12-02)
 
+### Roll out export deduplication
+
+Build both JARs and run the isolated walkthrough. The same Java process handles the same record IDs for an allowlisted user and for users in buckets 49 and 50 at a 50% rollout. It checks which IDs are actually exported before enabling the flag, after enabling it and after rolling it back.
+
+```powershell
+python -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-rollout
+```
+
+For an interactive run, set `export.limit` to `5` in `demo-app/dev`. In the same namespace, create `export.deduplicate` with `enabled: true`, `rolloutPercentage: 50` and `allowlist: ["qa+rollout"]`. [Local write examples](#local-walkthrough)
+
+```powershell
+java -jar config-center-client/target/config-center-client-1.0.0.jar --demo.export.key=export.limit --demo.export.deduplicateFlag=export.deduplicate --demo.app=demo-app --demo.env=dev
+```
+
+In this mode, send each batch as a single JSON line with `userId` and `ids`.
+
+```json
+{"userId":"qa+rollout","ids":["r-3","r-3","r-1","r-2"]}
+```
+
+The CLI fetches the flag decision for each valid batch. An enabled decision keeps each ID's first occurrence before applying the configured limit. A disabled decision keeps duplicates. If evaluation fails, the result keeps duplicates and reports the error in `deduplication`. In `Export result`, `version` identifies the configuration used for that batch, and `deduplication` includes the flag decision and bucket or the evaluation error. Start with just `--demo.export.key` to use array input and export duplicates. [Acceptance results](docs/project/CURRENT_STATE.md#config-plan29--2026-12-02)
+
 ## Concurrent writes and lost responses
 
 If two writes start from the same version, the losing write returns HTTP 409. Read the current row and history before choosing whether to submit a new write. `expectedVersion` checks an existing row. Creating a missing row and updating without a version condition remain supported. Configuration writes commit the current row, history and namespace revision together, and Watch signals after commit.

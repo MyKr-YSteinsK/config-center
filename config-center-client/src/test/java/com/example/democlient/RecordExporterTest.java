@@ -25,12 +25,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 @Timeout(8)
 class RecordExporterTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-    private final RecordExporter exporter = new RecordExporter("limit", mapper, new PrintStream(buffer));
+    private final RecordExporter exporter = new RecordExporter("limit", mapper, new PrintStream(buffer), null);
 
     private ConfigClient.FetchResult read(List<?> rows, boolean cached, boolean notModified) throws Exception {
         String body = mapper.writeValueAsString(Map.of("code", 0, "data", rows));
@@ -54,11 +55,28 @@ class RecordExporterTest {
 
     @Test
     void exportModeIsOptInAndPreservesLiteralKeyNames() {
-        assertThat(DemoRunner.exportKey("--demo.watch.enabled=false")).isNull();
+        var defaults = DemoRunner.exportOptions("--demo.watch.enabled=false");
+        assertThat(defaults.key()).isNull();
+        assertThat(defaults.deduplicateFlag()).isNull();
         String literal = " ${demo.app}/#{1+1}=Å ";
-        assertThat(DemoRunner.exportKey("--demo.export.key=" + literal)).isEqualTo(literal);
-        assertThrows(IllegalArgumentException.class, () -> DemoRunner.exportKey("--demo.export.key"));
-        assertThrows(IllegalArgumentException.class, () -> DemoRunner.exportKey("--demo.export.key= "));
+        var options = DemoRunner.exportOptions("--demo.export.key=" + literal, "--demo.export.deduplicateFlag=" + literal);
+        assertThat(options.key()).isEqualTo(literal);
+        assertThat(options.deduplicateFlag()).isEqualTo(literal);
+        assertThrows(IllegalArgumentException.class, () -> DemoRunner.exportOptions("--demo.export.key"));
+        assertThrows(IllegalArgumentException.class, () -> DemoRunner.exportOptions("--demo.export.key= "));
+        assertThrows(IllegalArgumentException.class, () -> DemoRunner.exportOptions("--demo.export.deduplicateFlag=flag"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"[\"a\"]", "{\"userId\":\" \",\"ids\":[\"a\"]}", "{\"userId\":\"u\",\"ids\":[\"a\",1]}"})
+    void invalidFlaggedBatchDoesNotEvaluateTheFlag(String line) throws Exception {
+        var deduplication = mock(ExportDeduplication.class);
+        var flagged = new RecordExporter("limit", mapper, new PrintStream(buffer), deduplication);
+        flagged.accept("initial", read(List.of(row("limit", 1, "1")), false, false));
+        flagged.exportLines(new ByteArrayInputStream(line.getBytes(StandardCharsets.UTF_8)));
+
+        assertThat(lastResult().path("error").isTextual()).isTrue();
+        verifyNoInteractions(deduplication);
     }
 
     @Test
@@ -146,7 +164,7 @@ class RecordExporterTest {
                 throw new IOException("broken pipe");
             }
         })) {
-            var broken = new RecordExporter("limit", mapper, output);
+            var broken = new RecordExporter("limit", mapper, output, null);
             var valid = read(List.of(row("limit", 1, "1")), false, false);
             assertThrows(UncheckedIOException.class, () -> broken.accept("initial", valid));
         }

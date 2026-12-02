@@ -17,6 +17,14 @@ public class ClientHttpConfiguration {
     }
 
     @Bean
+    @Qualifier("exportFeatureHttp")
+    HttpFetcher exportFeatureHttp(
+            @Value("${demo.http.connectTimeoutMs:800}") int connectTimeoutMs,
+            @Value("${demo.http.readTimeoutMs:3000}") int readTimeoutMs) {
+        return reliableHttp(connectTimeoutMs, readTimeoutMs);
+    }
+
+    @Bean
     @Qualifier("watchHttp")
     HttpFetcher watchHttp(
             @Value("${demo.http.connectTimeoutMs:800}") int connectTimeoutMs,

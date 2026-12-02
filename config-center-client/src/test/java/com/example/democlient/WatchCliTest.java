@@ -421,7 +421,8 @@ class WatchCliTest {
             ObjectMapper mapper = new ObjectMapper();
             var timing = new WatchSession.Timing(TimeUnit.SECONDS.toNanos(1), TimeUnit.MILLISECONDS.toNanos(300),
                     () -> elapsedNanos, sleeper);
-            var runner = new DemoRunner(new ConfigClient(standard, watch, cache, mapper), standard, mapper, timing);
+            var runner = new DemoRunner(new ConfigClient(standard, watch, cache, mapper),
+                    standard, standard, mapper, timing);
             Map.of(
                     "baseUrl", BASE_URL, "app", "app", "env", "dev", "featureName", "demo", "userId", "user",
                     "watchEnabled", watchEnabled, "timeoutSeconds", 1, "rounds", rounds

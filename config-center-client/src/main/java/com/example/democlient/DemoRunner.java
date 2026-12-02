@@ -16,6 +16,7 @@ public class DemoRunner implements CommandLineRunner {
 
     private final ConfigClient configClient;
     private final HttpFetcher standardHttp;
+    private final HttpFetcher exportFeatureHttp;
     private final ObjectMapper mapper;
     private final WatchSession.Timing watchTiming;
 
@@ -45,19 +46,25 @@ public class DemoRunner implements CommandLineRunner {
 
     public DemoRunner(ConfigClient configClient,
                       @Qualifier("standardHttp") HttpFetcher standardHttp,
+                      @Qualifier("exportFeatureHttp") HttpFetcher exportFeatureHttp,
                       ObjectMapper mapper,
                       WatchSession.Timing watchTiming) {
         this.configClient = configClient;
         this.standardHttp = standardHttp;
+        this.exportFeatureHttp = exportFeatureHttp;
         this.mapper = mapper;
         this.watchTiming = watchTiming;
     }
 
     @Override
     public void run(String... args) throws Exception {
-        String exportKey = exportKey(args);
-        if (exportKey != null) {
-            var exporter = new RecordExporter(exportKey, mapper, System.out);
+        var options = exportOptions(args);
+        if (options.key() != null) {
+            String flag = options.deduplicateFlag();
+            ExportDeduplication deduplication = flag == null ? null
+                    : new ExportDeduplication(flag, exportFeatureHttp, configClient,
+                            user -> buildEvaluationUrl(baseUrl, app, env, flag, user));
+            var exporter = new RecordExporter(options.key(), mapper, System.out, deduplication);
             exporter.run(watchSession(buildConfigUrl(baseUrl, app, env), exporter::accept), System.in);
             return;
         }
@@ -86,14 +93,26 @@ public class DemoRunner implements CommandLineRunner {
                 cursor -> buildWatchUrl(baseUrl, app, env, cursor, timeoutSeconds), watchTiming, output);
     }
 
-    static String exportKey(String... args) {
-        List<String> values = new DefaultApplicationArguments(args).getOptionValues("demo.export.key");
+    static ExportOptions exportOptions(String... args) {
+        var arguments = new DefaultApplicationArguments(args);
+        String key = exportOption(arguments, "demo.export.key");
+        String flag = exportOption(arguments, "demo.export.deduplicateFlag");
+        if (key == null && flag != null) {
+            throw new IllegalArgumentException("--demo.export.deduplicateFlag requires --demo.export.key");
+        }
+        return new ExportOptions(key, flag);
+    }
+
+    private static String exportOption(DefaultApplicationArguments arguments, String option) {
+        List<String> values = arguments.getOptionValues(option);
         if (values == null) return null;
         if (values.size() != 1 || values.get(0).isBlank()) {
-            throw new IllegalArgumentException("pass one nonblank --demo.export.key=<key>");
+            throw new IllegalArgumentException("pass one nonblank --" + option + "=<name>");
         }
         return values.get(0);
     }
+
+    record ExportOptions(String key, String deduplicateFlag) {}
 
     private void evaluateFeature() throws InterruptedException {
         ReliableHttp.checkInterrupted();
