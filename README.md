@@ -262,6 +262,17 @@ The session subscribes from 0 and reads again after its first valid Watch observ
 
 The recovery window starts on the first recoverable failure in a logical round. It includes later failures, stale fallbacks and open-breaker refusals. The default is 30 seconds to start new recovery calls, with at least 1 second between failed calls and the next attempt. An in-flight call may finish its internal retries and timeouts after that window, or confirm on success unless the thread was cancelled. Budget exhaustion, terminal HTTP or protocol errors, and cancellation end the Watch session with a nonzero exit. The final status includes the confirmed cursor, pending sync status and end reason. [Reproduce recovery, H2 restart and budget exhaustion](docs/project/RUNBOOK.md#config-plan04-watch-演练)
 
+### Rehearse a configuration change
+
+From the repository root, use JDK 17 and Python 3.11 or newer. On Linux or macOS, use `./mvnw` and `python3` for the same steps.
+
+```powershell
+.\mvnw.cmd -q -B clean verify
+python -B config-center-server/src/test/fixtures/standalone_cli.py --scenario config-change
+```
+
+The walkthrough starts an isolated loopback H2 server and runs a copy of the client JAR with its own cache. One Watch session confirms revisions `1`, `2` and `3` and reads the values `10`, `20` and `10`. The script checks that an out-of-date write returns `409` and that replaying the original numbered update returns v2 while the rolled-back v3 stays current. It prints the HTTP results, history, Watch confirmations and both JAR fingerprints. Server and client logs are under `target/standalone-cli-*/`. [Verified results](docs/project/CURRENT_STATE.md#config-plan25--2026-12-02)
+
 ## Concurrent writes and lost responses
 
 If two writes start from the same version, the losing write returns HTTP 409. Read the current row and history before choosing whether to submit a new write. `expectedVersion` checks an existing row. Creating a missing row and updating without a version condition remain supported. Configuration writes commit the current row, history and namespace revision together, and Watch signals after commit.

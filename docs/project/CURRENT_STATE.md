@@ -1,5 +1,24 @@
 # 当前状态
 
+## Config-Plan25 · 2026-12-02
+
+构建后可用 `standalone_cli.py --scenario config-change` 复演一条配置的写入、冲突、回滚和编号重放。夹具启动隔离的 loopback H2 实包，以独立缓存运行同一个 CLI JAR，在后续写入前核对已确认游标及下一轮 Watch 已登记。通过独立 HTTP 请求读回单条配置、完整的三条以内历史和命名空间 revision。初始审查基线与实际远端均为 `d4a42defa2a7f878e8169275db4f7319364827d5`。 [构建与复跑命令](../../README.md#rehearse-a-configuration-change)
+
+| 操作 | 实际结果 |
+| --- | --- |
+| 创建 v1 | HTTP 200，值 `10`。CLI 确认 revision `1`，补读命中 304。 |
+| 编号更新 v2 | HTTP 200，`Idempotency-Replayed: false`。CLI 从 HTTP 200 读到 `20`，确认 revision `2`。 |
+| 过期版本写入 | HTTP 409、`4091`。当前、历史和 revision 与更新后逐项一致。 |
+| 回滚到 v1 | HTTP 200，新建 v3。CLI 从 HTTP 200 读到 `10`，确认 revision `3` 并正常退出。 |
+| 重放原编号 | HTTP 200，`Idempotency-Replayed: true`，返回原 v2 数据并带本次 trace。当前仍为 `v3/10`，历史为 `[3, 2, 1]`，revision 为 `3`，没有等待位残留。 |
+
+在 Windows、JDK 17.0.12、Python 3.14.6 下，从 `clean verify` 生成的两个 JAR 重复演练通过。服务端 H2 113 项、客户端 85 项通过，零失败、错误或跳过。原默认冒烟通过首次读取、第二次 304 和旗标评估。两份实包指纹如下，执行时脚本也会输出实际指纹。
+
+- 服务端 SHA-256 `eab5491872f496d8246f6f1c3daf4871b5ee7eb5c94d7b8489e9f767cfdb79b1`
+- 客户端 SHA-256 `a1a2b0862a8a92db0381f057f8c46c694d28bb8d16c794e237d07c82562c7c52`
+
+受控失败在 CLI 确认 revision `1` 且下一轮 Watch 已登记后触发。观察到两个子 JVM 均退出，失败信息保留具体阶段和两个日志位置。演练验证的是单机 H2 上的公开接口和 CLI 行为。本机 JVM 日志在 `target/standalone-cli-*/`，命令输出在 Git 忽略目录 `docs/delete/Config-Plan25/`。
+
 ## Config-Plan24 · 2026-12-02
 
 Watch 登记后补读 revision 抛出异常时，服务端立即释放该请求的等待位，再由原异常处理器返回 HTTP 500、`5000`、`系统异常`、`data: null` 和原 trace。队列复用带锁的移除操作，通知已移除该等待位时再次移除不会扣减计数。 [Issue #23](https://github.com/MyKr-YSteinsK/config-center/issues/23)
