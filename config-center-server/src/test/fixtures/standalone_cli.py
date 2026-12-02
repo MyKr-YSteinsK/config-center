@@ -58,6 +58,7 @@ def client_command(java, isolated_jar, port, *, prefix=""):
 
 
 def smoke_client(command, home, run, env):
+    cache_file = home / ".config-center-client-cache-exact-v1.json"
     for attempt, source, hits in ((1, "http-200", 0), (2, "etag-304", 1)):
         log = run / f"client-{attempt}.log"
         with LoggedProcess([*command, "--demo.watch.enabled=false"], log,
@@ -70,8 +71,13 @@ def smoke_client(command, home, run, env):
         assert re.search(r'"value"\s*:\s*"from-h2"', output), log
         assert re.search(r'"enabled"\s*:\s*true', output), log
         assert re.search(r'"bucket"\s*:\s*-1\b', output), log
-        assert (home / ".config-center-client-cache-exact-v1.json").is_file(), log
+        assert cache_file.is_file(), log
         print(f"Client run {attempt}: {source}, config and allowlisted feature read, exit 0", flush=True)
+        if attempt == 1:
+            entries = json.loads(cache_file.read_text(encoding="utf-8"))
+            entries["unrelated-test-entry"] = {"etag": {"invalid": True}, "body": '{"code":0,"data":[]}'}
+            cache_file.write_text(json.dumps(entries), encoding="utf-8")
+            print("Added an unrelated malformed entry before restarting the CLI.", flush=True)
 
 
 def smoke_prefixed_client(command, run, env, proxy):

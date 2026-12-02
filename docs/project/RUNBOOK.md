@@ -46,7 +46,7 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 java -jar config-center-client/target/config-center-client-1.0.0.jar --demo.baseUrl=http://127.0.0.1:8080 --demo.watch.enabled=false
 ```
 
-配合已经构建的两个 JAR，从项目根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py`。夹具启动一个临时 loopback H2 服务，从检出目录外两次运行复制出的 CLI，核对根地址首次读取、第二次 304、旗标评估和进程退出。随后通过只接收指定编码路径前缀的 loopback 代理运行一次 CLI，核对配置、Watch、补读和旗标求值。日志和隔离缓存位于 `target/standalone-cli-*/`。GitHub CI 的 `build-test` 也执行这项检查。
+配合已经构建的两个 JAR，从项目根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py`。夹具启动一个临时 loopback H2 服务，从检出目录外两次运行复制出的 CLI。第一次根地址读取返回 200。夹具向隔离缓存加入一个类型错误的无关条目，第二次读取核对原条目的 304、旗标评估和进程退出。随后通过只接收指定编码路径前缀的 loopback 代理运行一次 CLI，核对配置、Watch、补读和旗标求值。日志和隔离缓存位于 `target/standalone-cli-*/`。GitHub CI 的 `build-test` 也执行这项检查。
 
 ## Config-Plan20 固定名单的 64 与 256 条带对照
 

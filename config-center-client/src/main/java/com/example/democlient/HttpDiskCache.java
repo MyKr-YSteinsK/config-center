@@ -1,6 +1,6 @@
 package com.example.democlient;
 
-import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 
@@ -65,9 +65,27 @@ public class HttpDiskCache implements ConfigCache {
             if (!Files.exists(file) || Files.size(file) == 0) {
                 return;
             }
-            Map<String, Entry> loaded = MAPPER.readValue(
-                    Files.readAllBytes(file), new TypeReference<Map<String, Entry>>() {});
-            cache.putAll(loaded);
+            var entries = MAPPER.readTree(Files.readAllBytes(file));
+            if (entries == null || !entries.isObject()) {
+                throw new IOException("cache must contain a JSON object");
+            }
+
+            int skipped = 0;
+            for (var field : entries.properties()) {
+                try {
+                    Entry restored = MAPPER.treeToValue(field.getValue(), Entry.class);
+                    if (restored == null) {
+                        skipped++;
+                    } else {
+                        cache.put(field.getKey(), restored);
+                    }
+                } catch (JsonProcessingException invalidEntry) {
+                    skipped++;
+                }
+            }
+            if (skipped > 0) {
+                System.out.println("WARN: skipped " + skipped + " malformed cache entries in " + file);
+            }
         } catch (Exception e) {
             System.out.println("WARN: failed to load cache file " + file + ": " + e.getMessage());
         }

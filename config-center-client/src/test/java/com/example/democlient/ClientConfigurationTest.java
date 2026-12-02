@@ -161,6 +161,29 @@ class ClientConfigurationTest {
     }
 
     @Test
+    void loadsValidCacheEntriesAroundMalformedOnes() throws IOException {
+        Path canonical = tempDir.resolve("mixed-cache.json");
+        var mapper = new ObjectMapper();
+        var stored = mapper.createObjectNode();
+        stored.putObject("first").put("etag", "W/\"first\"").put("body", "first body");
+        stored.putObject("malformed").putObject("etag").put("invalid", true);
+        stored.putNull("null-entry");
+        stored.putObject("last").put("body", "last body");
+        byte[] original = mapper.writeValueAsBytes(stored);
+        Files.write(canonical, original);
+
+        var cache = new HttpDiskCache(canonical);
+
+        assertEquals("W/\"first\"", cache.get("first").etag);
+        assertEquals("first body", cache.get("first").body);
+        assertNull(cache.get("malformed"));
+        assertNull(cache.get("null-entry"));
+        assertNull(cache.get("last").etag);
+        assertEquals("last body", cache.get("last").body);
+        assertArrayEquals(original, Files.readAllBytes(canonical));
+    }
+
+    @Test
     void atomicMoveUnsupported_fallsBackToSafeReplacement() throws IOException {
         Path canonical = tempDir.resolve("fallback-cache.json");
         AtomicInteger moveAttempts = new AtomicInteger();

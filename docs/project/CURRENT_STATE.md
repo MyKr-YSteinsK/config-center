@@ -1,5 +1,18 @@
 # 当前状态
 
+## Config-Plan37 · 2026-12-02
+
+CLI 逐条加载可解析为 JSON 对象的磁盘缓存。反序列化失败的条目和 `null` 条目被跳过，读取时会报告跳过数量。响应内容有效的条目按精确 URL 匹配，可用于瞬时故障回退。带单个有效 ETag 的条目也可用于条件读取。 [CLI 用法](../../README.md#run-the-demo-client) · [默认冒烟复跑](RUNBOOK.md#config-plan21-cli-独立-jar)
+
+夹具先从隔离 H2 的 HTTP 200 保存真实的 v1 缓存，然后在同一份临时文件中加入一个 ETag 类型错误的无关条目。用同样的流程分别运行审查基线 `367178cb6bbd063c2f3c02c2bf269ac9ffe57a06` 和候选客户端 JAR。
+
+| 场景 | 基线 | 修复后 |
+| --- | --- | --- |
+| 列表请求连续三次 503 | 有效条目未载入，请求未带 ETag，CLI 退出 1。 | 请求带有效条目的原 ETag，CLI 显示 v1 和 `stale-cache`，退出 0。 |
+| 代理恢复正常 | 无条件读取，HTTP 200。 | 匹配的 ETag 返回 304，CLI 显示 `etag-304`。 |
+
+带故障的读取和 304 之后，候选测试均逐字节核对缓存文件。默认冒烟也验证加入坏条目后重新启动可取得 304，并复跑了带编码前缀的 CLI。Windows、JDK 17.0.12 下 Maven `clean verify` 通过服务端 113 项和客户端 112 项。候选客户端 JAR 的 SHA-256 为 `3cfa14079cac9b98a50c0f7359ea8462b99a8adf610491fa51cc1f964f603b9f`。实包日志与故障复跑脚本位于 Git 忽略目录 `docs/delete/Config-Plan37/`。 [CI 工作流](../../.github/workflows/ci.yml)
+
 ## Config-Plan36 · 2026-12-02
 
 独立 CLI 保留服务地址里已有的百分号编码，并单独编码配置、Watch 和旗标查询参数。夹具先在隔离 H2 中创建 v1。审查基线 `efb07d25a8034fe9c28a0ae3d5ef161ce88f1603` 的客户端 JAR 把 `/config%20demo/%E5%8C%BA/api/configs` 发成 `/config%2520demo/%25E5%258C%25BA/api/configs`。只接收指定前缀的 loopback 代理返回 404，CLI 退出 1。 [CLI 用法](../../README.md#run-the-demo-client) · [实包复跑](RUNBOOK.md#config-plan21-cli-独立-jar)
