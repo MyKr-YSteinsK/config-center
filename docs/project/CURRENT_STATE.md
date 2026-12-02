@@ -1,5 +1,17 @@
 # 当前状态
 
+## Config-Plan36 · 2026-12-02
+
+独立 CLI 保留服务地址里已有的百分号编码，并单独编码配置、Watch 和旗标查询参数。夹具先在隔离 H2 中创建 v1。审查基线 `efb07d25a8034fe9c28a0ae3d5ef161ce88f1603` 的客户端 JAR 把 `/config%20demo/%E5%8C%BA/api/configs` 发成 `/config%2520demo/%25E5%258C%25BA/api/configs`。只接收指定前缀的 loopback 代理返回 404，CLI 退出 1。 [CLI 用法](../../README.md#run-the-demo-client) · [实包复跑](RUNBOOK.md#config-plan21-cli-独立-jar)
+
+| 验收 | 实际结果 |
+| --- | --- |
+| 带编码前缀的地址 | 代理按原样收到四条路径和预期查询，配置 200、Watch 200、补读 304、旗标求值 200。CLI 确认 revision 1、输出白名单命中结果并退出 0。 |
+| 根地址和查询编码 | 复制出的 JAR 两次读取根地址，分别为 200 和 304。Java 回归核对三条构建链的编码路径、已有查询参数、原始空格路径以及查询值里的加号和字面量 `%2B`。 |
+| 导出补读故障 | 独立复跑 `export-recovery`，同一进程在连续三次 503 期间按 v1 导出 10 条，恢复后按 v2 导出 15 条，读到无效 v3 后继续采用 v2。 |
+
+Windows、JDK 17.0.12 下的 Maven `clean verify` 通过服务端 113 项和客户端 111 项，其中 `EncodedQueryTransportTest` 8 项。候选独立客户端 JAR 的 SHA-256 为 `31a69cea9ede49029b39b4b3ead220de243a4c675bf52ac60a2421f4c7f3f9dd`。原始日志位于 Git 忽略目录 `docs/delete/Config-Plan36/`。同一编码前缀场景由 `build-test` 的独立 CLI 冒烟步骤执行。 [CI 工作流](../../.github/workflows/ci.yml)
+
 ## Config-Plan35 · 2026-12-02
 
 历史页在当前配置与最新历史未对齐时，用同一精确查询条件重读一次。第二次对齐后显示结果，仍未对齐时提示重新查询。审查基线 `c591b90d251a746255c384849d8f867cef5af292` 的实包读取到列表 v1 后，夹具经真实 HTTP 保存 v2，再放行历史读取。页面在读到历史 v2 后停止，提示重新查询。 [页面用法与复跑](../../README.md#browse-configuration-history)

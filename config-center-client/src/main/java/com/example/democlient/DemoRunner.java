@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.stereotype.Component;
+import org.springframework.web.util.UriComponents;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import java.util.List;
@@ -150,38 +151,44 @@ public class DemoRunner implements CommandLineRunner {
     }
 
     static String buildConfigUrl(String baseUrl, String app, String env) {
-        return UriComponentsBuilder.fromUriString(baseUrl)
+        return buildUrl(baseUrl, UriComponentsBuilder.newInstance()
                 .pathSegment("api", "configs")
-                .encode()
                 .queryParam("app", "{app}")
-                .queryParam("env", "{env}")
-                .buildAndExpand(app, env)
-                .toUriString();
+                .queryParam("env", "{env}"), app, env);
     }
 
     static String buildWatchUrl(
             String baseUrl, String app, String env, long sinceVersion, int timeoutSeconds) {
-        return UriComponentsBuilder.fromUriString(baseUrl)
+        return buildUrl(baseUrl, UriComponentsBuilder.newInstance()
                 .pathSegment("api", "configs", "watch")
-                .encode()
                 .queryParam("app", "{app}")
                 .queryParam("env", "{env}")
                 .queryParam("sinceVersion", "{sinceVersion}")
-                .queryParam("timeoutSeconds", "{timeoutSeconds}")
-                .buildAndExpand(app, env, sinceVersion, timeoutSeconds)
-                .toUriString();
+                .queryParam("timeoutSeconds", "{timeoutSeconds}"), app, env, sinceVersion, timeoutSeconds);
     }
 
     static String buildEvaluationUrl(
             String baseUrl, String app, String env, String featureName, String userId) {
-        return UriComponentsBuilder.fromUriString(baseUrl)
+        return buildUrl(baseUrl, UriComponentsBuilder.newInstance()
                 .pathSegment("api", "features", "evaluate")
-                .encode()
                 .queryParam("app", "{app}")
                 .queryParam("env", "{env}")
                 .queryParam("name", "{featureName}")
-                .queryParam("userId", "{userId}")
-                .buildAndExpand(app, env, featureName, userId)
+                .queryParam("userId", "{userId}"), app, env, featureName, userId);
+    }
+
+    private static String buildUrl(String baseUrl, UriComponentsBuilder endpoint, Object... variables) {
+        var base = UriComponentsBuilder.fromUriString(baseUrl);
+        UriComponents encodedBase;
+        try {
+            encodedBase = base.build(true);
+        } catch (IllegalArgumentException requiresEncoding) {
+            encodedBase = base.build().encode();
+        }
+        return UriComponentsBuilder.newInstance()
+                .uriComponents(encodedBase)
+                .uriComponents(endpoint.encode().buildAndExpand(variables))
+                .build(true)
                 .toUriString();
     }
 }

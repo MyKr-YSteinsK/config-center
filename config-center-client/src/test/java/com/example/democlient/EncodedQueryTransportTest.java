@@ -1,6 +1,7 @@
 package com.example.democlient;
 
 import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -15,6 +16,24 @@ import java.util.concurrent.LinkedBlockingQueue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class EncodedQueryTransportTest {
+
+    @Test
+    void preservesEscapesInTheBasePathAndQueryForAllEndpoints() {
+        String prefix = "http://127.0.0.1:8080/config%20demo/%E5%8C%BA%2F";
+        String baseUrl = prefix + "/?tenant=a%2Bb#local";
+        assertEquals(prefix + "/api/configs?tenant=a%2Bb&app=a%2Bb&env=%252B#local",
+                DemoRunner.buildConfigUrl(baseUrl, "a+b", "%2B"));
+        assertEquals(prefix + "/api/configs/watch?tenant=a%2Bb&app=a%2Bb&env=%252B&sinceVersion=7&timeoutSeconds=3#local",
+                DemoRunner.buildWatchUrl(baseUrl, "a+b", "%2B", 7, 3));
+        assertEquals(prefix + "/api/features/evaluate?tenant=a%2Bb&app=a%2Bb&env=%252B&name=a%2Bb&userId=%252B#local",
+                DemoRunner.buildEvaluationUrl(baseUrl, "a+b", "%2B", "a+b", "%2B"));
+    }
+
+    @Test
+    void encodesALiteralBasePath() {
+        assertEquals("http://127.0.0.1:8080/config%20demo/%E5%8C%BA/api/configs?app=app&env=dev",
+                DemoRunner.buildConfigUrl("http://127.0.0.1:8080/config demo/区/", "app", "dev"));
+    }
 
     @ParameterizedTest
     @ValueSource(strings = {"plain", "a+b", "a b", "中文", "%", "%2B"})

@@ -264,6 +264,8 @@ java -jar config-center-client/target/config-center-client-1.0.0.jar --demo.watc
 
 On macOS or Linux, use `./mvnw` for the build. You can copy the JAR to any directory and run it with Java 17 and access to the service. Pass `--demo.baseUrl=http://127.0.0.1:8080` or another service URL to override the default `http://localhost:8080`.
 
+If a proxy mounts the service under an encoded path prefix, include the prefix in `--demo.baseUrl`. For example, use `--demo.baseUrl=http://127.0.0.1:8080/config%20demo` for a proxy that serves that path. The CLI preserves the encoding in the base URL and encodes configuration, Watch, and feature evaluation query values separately. [Encoded base URL acceptance](docs/project/CURRENT_STATE.md#config-plan36--2026-12-02)
+
 From a source checkout, the Maven run command also works:
 
 ```powershell

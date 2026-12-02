@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from identity_upgrade import CliProxy
 from jar_process import LoggedProcess, resolve_java
@@ -26,6 +26,7 @@ USER = "smoke-user"
 CONFIG_KEY = "smoke.config"
 FEATURES = "/api/features"
 EXPORT_FLAG = "export.deduplicate"
+URL_PREFIX = "/config%20demo/%E5%8C%BA"
 # Non-sorted input detects exporters which reorder IDs before truncating.
 EXPORT_IDS = [f"record-{i:02d}" for i in (14, 3, 12, 7, 1, 15, 4, 9, 11, 2, 10, 13, 6, 8, 5)]
 
@@ -48,10 +49,10 @@ def seed(port, value):
     return created
 
 
-def client_command(java, isolated_jar, port):
+def client_command(java, isolated_jar, port, *, prefix=""):
     home = isolated_jar.parent
     return [str(java), f"-Duser.home={home}", "-jar", str(isolated_jar),
-            "--spring.config.location=classpath:/", f"--demo.baseUrl=http://127.0.0.1:{port}",
+            "--spring.config.location=classpath:/", f"--demo.baseUrl=http://127.0.0.1:{port}{prefix}",
             f"--demo.app={SCOPE['app']}", f"--demo.env={SCOPE['env']}",
             "--demo.featureName=smoke-feature", f"--demo.userId={USER}"]
 
@@ -71,6 +72,28 @@ def smoke_client(command, home, run, env):
         assert re.search(r'"bucket"\s*:\s*-1\b', output), log
         assert (home / ".config-center-client-cache-exact-v1.json").is_file(), log
         print(f"Client run {attempt}: {source}, config and allowlisted feature read, exit 0", flush=True)
+
+
+def smoke_prefixed_client(command, run, env, proxy):
+    log = run / "client-prefixed.log"
+    args = [*command, "--demo.watch.rounds=1", "--demo.watch.timeoutSeconds=1"]
+    with LoggedProcess(args, log, stage="client with encoded base URL", cwd=run,
+                       env=env, stop_timeout=10) as child:
+        assert child.wait(30) == 0, f"Client exited unsuccessfully. Log: {log}"
+    scope = {name: [value] for name, value in SCOPE.items()}
+    expected = [
+        (CONFIGS, scope, 200),
+        (CONFIGS + "/watch", {**scope, "sinceVersion": ["0"], "timeoutSeconds": ["1"]}, 200),
+        (CONFIGS, scope, 304),
+        (FEATURES + "/evaluate", {**scope, "name": ["smoke-feature"], "userId": [USER]}, 200),
+    ]
+    assert proxy.prefixed_paths == [proxy.prefix + path for path, _, _ in expected], proxy.prefixed_paths
+    assert [(path, query, status) for path, query, _, status in proxy.reads] == expected, proxy.reads
+    output = log.read_text(encoding="utf-8", errors="replace")
+    assert re.search(r'"value"\s*:\s*"from-h2"', output), log
+    assert "Watch round 1/1 complete: observedRevision=1, confirmedCursor=1, pendingSync=false" in output, log
+    assert re.search(r'"enabled"\s*:\s*true', output), log
+    print(f"Encoded base prefix {proxy.prefix}: config 200, Watch 200, refresh 304, flag 200, exit 0", flush=True)
 
 
 def config_value(row):
@@ -241,20 +264,33 @@ def play_export(port, command, run, env):
     print("PASS: one Java consumer exported 10, 15, 15, 10, 10 records in input order and exited 0.", flush=True)
 
 
-class ExportReadProxy(CliProxy):
+class FixtureReadProxy(CliProxy):
+    def do_GET(self):
+        prefix = self.server.prefix
+        if prefix:
+            path = urlsplit(self.path).path
+            self.server.prefixed_paths.append(path)
+            if not path.startswith(prefix + "/"):
+                self.send_error(404)
+                return
+            self.path = self.path.removeprefix(prefix)
+        super().do_GET()
+
     def should_block(self, path):
         return path == self.server.blocked_path and self.server.block_reads.is_set()
 
 
 @contextmanager
-def read_proxy(port, blocked_path):
-    with ThreadingHTTPServer(("127.0.0.1", 0), ExportReadProxy) as proxy:
+def read_proxy(port, blocked_path=None, *, prefix=""):
+    with ThreadingHTTPServer(("127.0.0.1", 0), FixtureReadProxy) as proxy:
         # Finish any in-flight two-second Watch while the isolated backend is still alive.
         proxy.daemon_threads = False
         proxy.upstream = port
         proxy.blocked_path = blocked_path
         proxy.block_reads = threading.Event()
         proxy.reads = []
+        proxy.prefix = prefix
+        proxy.prefixed_paths = []
         worker = threading.Thread(target=proxy.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         worker.start()
         try:
@@ -443,6 +479,9 @@ def main():
         else:
             seed(port, "from-h2")
             smoke_client(cli, client_home, run, env)
+            with read_proxy(port, prefix=URL_PREFIX) as proxy:
+                prefixed = client_command(java, isolated_jar, proxy.server_port, prefix=URL_PREFIX)
+                smoke_prefixed_client(prefixed, run, env, proxy)
 
 
 if __name__ == "__main__":

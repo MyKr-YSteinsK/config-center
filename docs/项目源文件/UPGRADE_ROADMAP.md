@@ -29,6 +29,7 @@
 | 两个历史版本对照 | Plan33 在当前为回滚版本 v3 时，实包对照 v1 → v2 的原值和逐行差异。分页失败后保留两侧选择，加载成功后能选择更早的两个版本。 [实测记录](../project/CURRENT_STATE.md#config-plan33--2026-12-02) |
 | 历史页 CI 回归 | Plan34 的 `build-test` 使用当次构建的服务端 JAR 运行 Chromium 验收。已用缺页包核对用例能报告 404 并以非零退出。 [实测记录](../project/CURRENT_STATE.md#config-plan34--2026-12-02) |
 | 历史查询遇到写入 | Plan35 在真实读取之间保存 v2，浏览器补读一次后显示一致的 v2。实包也验证了连续不一致、HTTP 503 和换键取消。 [实测记录](../project/CURRENT_STATE.md#config-plan35--2026-12-02) |
+| CLI 地址带路径前缀 | Plan36 实包保留服务地址的既有编码，通过代理读配置、确认 Watch 游标、用 ETag 补读并评估旗标。 [实测记录](../project/CURRENT_STATE.md#config-plan36--2026-12-02) |
 
 文末的跨仓方案保留作历史备查。近期提案只使用本仓库、隔离服务和合成数据。
 
