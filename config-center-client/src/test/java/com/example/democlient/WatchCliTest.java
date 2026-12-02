@@ -292,22 +292,24 @@ class WatchCliTest {
         assertThat(output).doesNotContain("Evaluating feature...", "Watch recovery pending", "Using stale configuration");
     }
 
-    @Test
-    void malformedRefreshDoesNotConfirmTheObservation(CapturedOutput output) {
+    @ParameterizedTest
+    @CsvSource({"{}, CONFIG_DATA_TYPE", "[null], CONFIG_ROW_TYPE"})
+    void malformedRefreshDoesNotConfirmTheObservation(String data, String detail, CapturedOutput output) {
         Fixture cli = new Fixture();
         cli.initiallyConfirmOldConfig(1);
         cli.watch(true, 2);
-        cli.list(ResponseEntity.ok("{\"code\":0,\"data\":{}}"));
+        cli.list(ResponseEntity.ok("{\"code\":0,\"data\":" + data + "}"));
 
+        String message = "HTTP_200_PROTOCOL_ERROR: " + detail;
         var error = assertThrows(HttpRequestFailedException.class, () -> cli.run(2));
-        assertThat(error).hasMessage("HTTP_200_PROTOCOL_ERROR: CONFIG_DATA_TYPE");
+        assertThat(error).hasMessage(message);
         assertThat(cli.cursors).containsExactly(0L, 1L);
         assertThat(cli.configTimes).hasSize(3);
         assertThat(cli.sleeps).isEmpty();
         assertThat(cli.cached().body).isEqualTo(OLD);
         assertThat(cli.cached().etag).isEqualTo("\"old\"");
         assertThat(output).contains("Watch ended: reason=terminal-error, observedRevision=2, confirmedCursor=1,"
-                        + " pendingSync=true, source=etag-304, failure=HTTP_200_PROTOCOL_ERROR: CONFIG_DATA_TYPE,"
+                        + " pendingSync=true, source=etag-304, failure=" + message + ","
                         + " failureStage=watch-refresh")
                 .doesNotContain("Using stale configuration", "Evaluating feature...");
     }

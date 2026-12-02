@@ -453,6 +453,7 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 - Watch 因 HTTP 或协议错误终止时，`failureStage=initial-fetch` 表示首次读配置失败，`watch-poll` 表示长轮询失败，`watch-refresh` 表示收到观察后的配置补读失败。该字段定位客户端请求阶段。仅凭摘要里的 `429` 无法区分服务端普通限流与 Watch 等待位已满。
 - `observedRevision` 是 Watch 的观察值。长轮询超时时返回的是注册时的 revision。`confirmedCursor` 是在该观察之后成功读取所覆盖的下界。列表可能已经包含更晚的写入，下轮仍从确认的观察值追赶。
 - `source=http-200` 表示读取成功。`source=etag-304` 表示服务端验证了这次发送的具体 ETag，客户端可采用对应缓存。`source=stale-cache` 表示瞬时失败后暂用旧值，待同步的观察仍保留。`cacheHit` 包括两类缓存使用，`etag304` 只计验证成功。
+- `HTTP_200_PROTOCOL_ERROR: CONFIG_ROW_TYPE` 表示配置列表含非对象元素。在线响应和缓存内容都用同一校验。Watch 补读遇到该错误时报告 `watch-refresh`，终止时的 `confirmedCursor` 表示上一次有效读取确认的游标。
 - 初次订阅一律从 0 开始。首个有效 Watch 观察后，再读取或验证一次列表，包括 revision 0 的空库。已同步后的较小观察值也会先读取，再采用较小的游标。数据库重建后若 revision 已追平或超过旧值，现有协议无法可靠辨认重建。
 - `demo.watch.rounds` 默认 5。有效观察和所需读取都成功后才完成一轮。临时故障共享同一个恢复窗口，窗口自第一次可恢复失败起按单调时间计。`recoveryTimeoutSeconds` 默认为 30，`recoveryRetryIntervalMs` 默认为 1000。临近截止时，最后一次等待缩短为剩余时间。已观察待同步的更新会直接重试列表。Watch 暂不可达时会用已确认游标继续观察。
 - 连接失败、读超时、5xx 和半开前的断路器拒绝可在窗口内恢复。4xx（含 429）、不合规的 304 和无效响应是终止错误。调度到期后，已进入 `getWithRetry` 的请求可完成最多三次内部尝试。有效读取可以确认，线程取消时保留中断并停止后续调用及确认。连接与读取超时沿用各自的传输设置，持续输送字节的响应可能超过本次测得的时长。

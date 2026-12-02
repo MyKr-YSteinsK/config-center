@@ -1,5 +1,20 @@
 # 当前状态
 
+## Config-Plan38 · 2026-12-02
+
+CLI 校验配置列表的每一项都是 JSON 对象。这一规则用于在线响应和磁盘缓存，空列表可正常使用。在线响应含非对象元素时报告 `HTTP_200_PROTOCOL_ERROR: CONFIG_ROW_TYPE`。 [CLI 用法](../../README.md#run-the-demo-client) · [Watch 运行手册](RUNBOOK.md#config-plan04-watch-演练)
+
+隔离 H2 真实保存 v1 和 v2。CLI 先确认 v1，代理只将 v2 通知后的列表补读替换成 `data` 为 `[null]` 的 HTTP 200。独立读取确认服务实际保存的是 v2/20。
+
+| 验收 | 实包结果 |
+| --- | --- |
+| 审查基线 `5a7d031789bb46a8b636a5dcf5438b8cec9a37ee` | 接受异常列表，覆盖有效缓存，确认游标 2 并退出 0。 |
+| 拒绝异常补读 | 在 `watch-refresh` 报告错误，已观察 revision 2、已确认游标 1、待同步。CLI 退出 1，缓存文件逐字节一致，隔离服务的 Watch 等待位归零。 |
+| 恢复正常响应 | 清除代理故障后重跑，HTTP 200 读到并缓存 v2。 |
+| 正常 Watch 和回滚 | 独立执行 `config-change`。实际读取值为 `10 → 20 → 10`，依次确认 revision 1、2、3。过期写入返回 409，旧编号重放取得原 v2，CLI 退出 0。 |
+
+Windows、JDK 17.0.12 下 Maven `clean verify` 通过服务端 113 项和客户端 115 项。Java 回归核对了非对象列表、坏缓存遇到 304 或 503、异常补读的游标和缓存。候选客户端 JAR SHA-256 为 `2bf12c3f4ef5747d0c47b677cb56d2fb6dd6f2a2d5b10e972adc65742b83ead8`。日志与故障复跑脚本位于 Git 忽略目录 `docs/delete/Config-Plan38/`。 [CI 工作流](../../.github/workflows/ci.yml)
+
 ## Config-Plan37 · 2026-12-02
 
 CLI 逐条加载可解析为 JSON 对象的磁盘缓存。反序列化失败的条目和 `null` 条目被跳过，读取时会报告跳过数量。响应内容有效的条目按精确 URL 匹配，可用于瞬时故障回退。带单个有效 ETag 的条目也可用于条件读取。 [CLI 用法](../../README.md#run-the-demo-client) · [默认冒烟复跑](RUNBOOK.md#config-plan21-cli-独立-jar)

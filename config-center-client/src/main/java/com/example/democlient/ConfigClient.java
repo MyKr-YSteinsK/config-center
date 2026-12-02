@@ -105,8 +105,14 @@ public class ConfigClient {
     }
 
     private void requireConfigList(String body) {
-        if (!requireSuccessfulData(body, "CONFIG").isArray()) {
+        JsonNode rows = requireSuccessfulData(body, "CONFIG");
+        if (!rows.isArray()) {
             throw protocolError("CONFIG_DATA_TYPE");
+        }
+        for (JsonNode row : rows) {
+            if (!row.isObject()) {
+                throw protocolError("CONFIG_ROW_TYPE");
+            }
         }
     }
 

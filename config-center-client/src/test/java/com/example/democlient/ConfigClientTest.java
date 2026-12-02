@@ -66,10 +66,11 @@ class ConfigClientTest {
         assertFalse(result.notModified());
     }
 
-    @Test
-    void malformedCacheIsNotUsedAsTransientFailureFallback() {
+    @ParameterizedTest
+    @ValueSource(strings = {"not-json", "{\"code\":0,\"data\":[null]}"})
+    void malformedCacheIsNotUsedAsTransientFailureFallback(String body) {
         InMemoryCache cache = new InMemoryCache();
-        cache.put("configs", "etag", "not-json");
+        cache.put("configs", "W/\"stale\"", body);
         AtomicReference<String> receivedEtag = new AtomicReference<>();
         HttpFetcher standard = (url, etag) -> {
             receivedEtag.set(etag);
@@ -98,10 +99,11 @@ class ConfigClientTest {
         assertEquals(VALID_CONFIG_BODY, cache.get("configs").body);
     }
 
-    @Test
-    void malformedCacheWith304FailsAsWithoutValidCache() {
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"code\":0,\"data\":{}}", "{\"code\":0,\"data\":[{},null]}"})
+    void malformedCacheWith304FailsAsWithoutValidCache(String body) {
         InMemoryCache cache = new InMemoryCache();
-        cache.put("configs", "W/\"stale\"", "{\"code\":0,\"data\":{}}");
+        cache.put("configs", "W/\"stale\"", body);
         AtomicReference<String> receivedEtag = new AtomicReference<>();
         HttpFetcher standard = (url, etag) -> {
             receivedEtag.set(etag);
@@ -267,7 +269,12 @@ class ConfigClientTest {
                 "{\"code\":1,\"data\":[]}",
                 "{\"code\":4294967296,\"data\":[]}",
                 "{\"code\":0}",
-                "{\"code\":0,\"data\":{}}"
+                "{\"code\":0,\"data\":{}}",
+                "{\"code\":0,\"data\":[{},null]}",
+                "{\"code\":0,\"data\":[1]}",
+                "{\"code\":0,\"data\":[true]}",
+                "{\"code\":0,\"data\":[\"value\"]}",
+                "{\"code\":0,\"data\":[[]]}"
         );
 
         for (String body : invalidBodies) {
@@ -275,7 +282,7 @@ class ConfigClientTest {
             HttpFetcher standard = (url, etag) -> ResponseEntity.ok(body);
 
             HttpRequestFailedException error = assertThrows(HttpRequestFailedException.class,
-                    () -> client(standard, unusedWatch(), cache).fetchConfigs("configs"));
+                    () -> client(standard, unusedWatch(), cache).fetchConfigs("configs"), body);
 
             assertEquals(200, error.getStatusCode());
             assertFalse(error.isCacheFallbackAllowed());
