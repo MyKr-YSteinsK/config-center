@@ -34,6 +34,7 @@
 | CLI 配置列表校验 | Plan38 实包在 Watch 补读拒绝了异常 HTTP 200，游标停在上次确认的版本，磁盘缓存保留上次有效列表。 [实测记录](../project/CURRENT_STATE.md#config-plan38--2026-12-02) |
 | CLI 旗标响应校验 | Plan39 实包统一核对普通模式和导出模式的求值。异常布尔字段在普通模式报错，导出批次保留重复项，恢复后同一进程按合法决定去重。 [实测记录](../project/CURRENT_STATE.md#config-plan39--2026-12-02) |
 | CLI 导出文件兼容 | Plan40 实包通过标准输入重定向处理带 UTF-8 BOM 的文件，普通导出和按用户去重均接收首批记录。 [实测记录](../project/CURRENT_STATE.md#config-plan40--2026-12-02) |
+| Windows 本地上手 | Plan41 实跑 README 示例，确认两版 PowerShell 都能读到配置、核对 304、显示中文旗标决定和读到变更通知。 [实测记录](../project/CURRENT_STATE.md#config-plan41--2026-12-02) |
 
 文末的跨仓方案保留作历史备查。近期提案只使用本仓库、隔离服务和合成数据。
 

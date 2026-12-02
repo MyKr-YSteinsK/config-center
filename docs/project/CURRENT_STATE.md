@@ -1,5 +1,13 @@
 # 当前状态
 
+## Config-Plan41 · 2026-12-02
+
+修正 README 的 PowerShell 本地演示。旧示例在 Windows PowerShell 5.1 的非交互运行中因网页解析确认而中止。在 PowerShell 7.6.9 中，第一次读取的 ETag 是字符串数组。旧示例直接用该数组作请求头，格式错误被误报为状态 `0`。中间复跑还确认 5.1 默认解码会把旗标决定的中文显示成乱码。 [示例正文](../../README.md#local-walkthrough)
+
+修正后，两种 PowerShell 各用新启动的 loopback H2 服务完成同一组请求。健康检查为 `UP`，配置读到 v1/10，条件读取返回 304，旗标 v1 对白名单用户返回「allowlist 命中」，Watch 返回 `changed=true`、revision 1。第二次读取改用空应用名时，两版 PowerShell 都明确报告 HTTP 400。
+
+审查基线为 `5e6a3642b19198c31fcd369a0f7fe499aae118f0`。前后复跑使用同一份服务端 JAR，SHA-256 为 `391c5852471da488f4b282b59960a83a43d6eb9fd43a22a87687e3b6fb69b16c`。本机日志保存在 Git 忽略目录 `docs/delete/Config-Plan41/`。
+
 ## Config-Plan40 · 2026-12-02
 
 普通导出和按用户去重都接受标准输入开头的一个 UTF-8 BOM。在 Windows 和 JDK 17.0.12 上，将同组 UTF-8 合成文件重定向给基线和候选客户端 JAR。配置上限 3 和白名单旗标由隔离 H2 实包提供。 [导出使用方式](../../README.md#export-records-with-a-live-configuration-limit)

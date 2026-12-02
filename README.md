@@ -179,14 +179,15 @@ $config = Invoke-RestMethod -Method Post `
   -ContentType "application/json" `
   -Body $configBody
 
-$list = Invoke-WebRequest -Uri "$base/api/configs?app=demo-app&env=dev"
-$etag = $list.Headers["ETag"]
+$list = Invoke-WebRequest -UseBasicParsing -Uri "$base/api/configs?app=demo-app&env=dev"
+$etag = [string](@($list.Headers["ETag"])[0])
 try {
-  $notModified = (Invoke-WebRequest `
+  $notModified = (Invoke-WebRequest -UseBasicParsing -ErrorAction Stop `
     -Uri "$base/api/configs?app=demo-app&env=dev" `
     -Headers @{ "If-None-Match" = $etag }).StatusCode
 } catch {
-  $notModified = [int]$_.Exception.Response.StatusCode
+  if ([int]$_.Exception.Response.StatusCode -ne 304) { throw }
+  $notModified = 304
 }
 
 $featureBody = @{
@@ -206,8 +207,11 @@ $feature = Invoke-RestMethod -Method Post `
   -ContentType "application/json" `
   -Body $featureBody
 
-$evaluation = Invoke-RestMethod `
+$evaluationResponse = Invoke-WebRequest -UseBasicParsing `
   -Uri "$base/api/features/evaluate?app=demo-app&env=dev&name=new-checkout&userId=u1000"
+$evaluation = [System.Text.Encoding]::UTF8.GetString(
+  $evaluationResponse.RawContentStream.ToArray()
+) | ConvertFrom-Json
 $watch = Invoke-RestMethod `
   -Uri "$base/api/configs/watch?app=demo-app&env=dev&sinceVersion=0&timeoutSeconds=1"
 
@@ -229,6 +233,8 @@ changed=True, latestVersion=1
 ```
 
 `traceId`, timestamps, and the ETag hash are intentionally omitted because they vary by request or data state.
+
+The example works in Windows PowerShell 5.1 and PowerShell 7. The first read takes the ETag from the returned configuration list. The second read sends that tag back. HTTP 304 means the list still matches the first read, so the server skips sending the list again. The flag response uses explicit UTF-8 decoding for the decision text.
 
 ### Browse configuration history
 
