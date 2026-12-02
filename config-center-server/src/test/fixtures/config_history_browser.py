@@ -16,6 +16,7 @@ from write_outcome import CONFIGS, JAR, ROOT, request
 CONFIG_NAME = " Export/限额+% "
 PAGED_NAME = " Export/档案+% "
 DIFF_NAME = " Draft/对照+% "
+RACE_NAME = " Export/同步+% "
 HISTORY = CONFIGS + "/history"
 SCOPE_URL = urlencode(SCOPE)
 KEY_URL = urlencode({**SCOPE, "key": CONFIG_NAME})
@@ -64,6 +65,39 @@ def version_comparison(page, version, value, message):
 
 def fulfill_rows(route, rows):
     route.fulfill(content_type="application/json", body=json.dumps({"code": 0, "data": rows}))
+
+
+def lookup_across_write(page, port):
+    first = post_scoped(port, CONFIGS, key=RACE_NAME, value="10").expect()
+    assert (first["version"], first["value"]) == (1, "10"), first
+    waiting_history = []
+    written = False
+
+    def hold_history_until_write(route):
+        if written:
+            route.continue_()
+        else:
+            waiting_history.append(route)
+
+    def read_current_then_write(route):
+        nonlocal written
+        response = route.fetch()
+        current = next(row for row in response.json()["data"] if row["key"] == RACE_NAME)
+        assert (current["version"], current["value"]) == (1, "10"), current
+        updated = post_scoped(port, CONFIGS, key=RACE_NAME, value="20", expectedVersion=1).expect()
+        assert (updated["version"], updated["value"]) == (2, "20"), updated
+        written = True
+        route.fulfill(response=response)
+        for pending in waiting_history:
+            pending.continue_()
+
+    page.route("**/api/configs/history?*", hold_history_until_write, times=1)
+    page.route("**/api/configs?*", read_current_then_write, times=1)
+    with page.expect_response(lambda response: urlsplit(response.url).path == HISTORY) as first_history:
+        search(page, RACE_NAME)
+    rows = first_history.value.json()["data"]
+    assert [(row["version"], row["value"]) for row in rows] == [(2, "20"), (1, "10")], rows
+    print("Committed v2 between the real current list read (v1) and the first history read (v2).", flush=True)
 
 
 def check_value_diff(page, port, run):
@@ -177,31 +211,45 @@ def check_value_diff(page, port, run):
     print("A 2000-character line remained available in the scrollable narrow diff without horizontal page overflow.", flush=True)
 
 
-def check_overlapping_searches(page):
+def check_overlapping_searches(page, mismatched=None):
     def pending_history(http_request):
         url = urlsplit(http_request.url)
         return url.path == HISTORY and parse_qs(url.query).get("key") == [CONFIG_NAME]
 
-    blocked = []
+    hold_attempt = 1 if mismatched is None else 2
+    routed = []
+    attempts = 0
 
-    def hold_first_history(route):
+    def hold_history(route):
         if pending_history(route.request):
-            blocked.append(route)
-        else:
-            route.continue_()
+            routed.append(route)
+            if len(routed) == hold_attempt:
+                return
+        route.continue_()
 
-    page.route("**/api/configs/history?*", hold_first_history)
-    with page.expect_request(pending_history):
+    def held_attempt(http_request):
+        nonlocal attempts
+        if not pending_history(http_request):
+            return False
+        attempts += 1
+        return attempts == hold_attempt
+
+    if mismatched is not None:
+        page.route("**/api/configs?*", lambda route: fulfill_rows(route, mismatched))
+    page.route("**/api/configs/history?*", hold_history)
+    with page.expect_request(held_attempt):
         search(page, CONFIG_NAME)
-    expect(page.locator("#lookup-status")).to_contain_text("正在查询")
+    status = "正在查询" if mismatched is None else "正在重新读取"
+    expect(page.locator("#lookup-status")).to_contain_text(status)
+    expect(page.locator("#results")).to_be_hidden()
     with page.expect_event("requestfailed", predicate=pending_history):
         search(page, "missing-next-key")
     expect(page.locator("#lookup-status")).to_contain_text("未找到")
     expect(page.locator("#results")).to_be_hidden()
-    assert len(blocked) == 1
-    blocked[0].abort()
+    assert len(routed) == hold_attempt
+    routed[-1].abort()
     page.unroute_all()
-    print("The next lookup cancelled the earlier history request and kept its own result.", flush=True)
+    print(f"The next lookup cancelled history request {hold_attempt} and kept its own result.", flush=True)
 
 
 def compare_long_versions(page, rows, history):
@@ -355,6 +403,14 @@ def check_paginated_history(page, port, run):
     print("Switched to a different key during pagination. Exactly one older-page request was cancelled.", flush=True)
 
 
+def assert_lookup_pairs(requests, key, count):
+    urls = [urlsplit(url) for _, url, _ in requests]
+    list_query = parse_qs(SCOPE_URL)
+    history_query = {**list_query, "key": [key], "limit": ["50"]}
+    assert [parse_qs(url.query) for url in urls if url.path == CONFIGS] == [list_query] * count, urls
+    assert [parse_qs(url.query) for url in urls if url.path == HISTORY] == [history_query] * count, urls
+
+
 def run_browser(browser, port, run, rows, history):
     origin = f"http://127.0.0.1:{port}"
     page = browser.new_page(viewport={"width": 1440, "height": 900})
@@ -365,8 +421,10 @@ def run_browser(browser, port, run, rows, history):
     assert response.ok, response.status
     page.locator('[name="app"]').fill(SCOPE["app"])
     page.locator('[name="env"]').fill(SCOPE["env"])
+    lookup_start = len(requests)
     search(page, CONFIG_NAME, from_keyboard=True)
     version_comparison(page, 2, "20", "值不同，版本不同")
+    assert_lookup_pairs(requests[lookup_start:], CONFIG_NAME, 1)
     expect(page.locator("#target [data-version]")).to_have_text("v3")
     expect(page.locator("#history strong[data-version]")).to_have_text(["v3", "v2", "v1"])
     expect(page.locator("#history .history-row").first).to_contain_text("回滚")
@@ -393,20 +451,36 @@ def run_browser(browser, port, run, rows, history):
     page.route("**/api/configs/history?*", lambda route: route.fulfill(
         status=503, headers={"X-Trace-Id": "plan30-read"}, content_type="application/json",
         body=json.dumps({"code": 5000, "message": "暂时无法读取历史"})))
+    lookup_start = len(requests)
     search(page, CONFIG_NAME)
     expect(page.locator("#lookup-status")).to_contain_text("HTTP 503，追踪号 plan30-read")
     expect(page.locator("#results")).to_be_hidden()
+    assert_lookup_pairs(requests[lookup_start:], CONFIG_NAME, 1)
     page.unroute_all()
 
-    mismatched = [{**row, "version": 2} for row in rows]
+    mismatched = [{**row, "description": "inconsistent description"} for row in rows]
     page.route("**/api/configs?*", lambda route: fulfill_rows(route, mismatched))
+    lookup_start = len(requests)
     search(page, CONFIG_NAME)
-    expect(page.locator("#lookup-status")).to_contain_text("当前配置与最新历史未对齐")
+    expect(page.locator("#lookup-status")).to_contain_text("当前配置与最新历史未对齐，请重新查询")
     expect(page.locator("#results")).to_be_hidden()
+    assert_lookup_pairs(requests[lookup_start:], CONFIG_NAME, 2)
     page.unroute_all()
-    print("Empty exact-name lookup, HTTP 503 with trace and mismatched snapshots all reported in the page.", flush=True)
+    print("A persistent description mismatch stopped after two GET pairs. The HTTP 503 used one pair.", flush=True)
+
+    lookup_start = len(requests)
+    lookup_across_write(page, port)
+    expect(page.locator("#results")).to_be_visible()
+    expect(page.locator("#target [data-version]")).to_have_text("v2")
+    expect(page.locator("#target [data-value]")).to_have_text("20")
+    expect(page.locator("#selected [data-value]")).to_have_text("10")
+    expect(page.locator("#history strong[data-version]")).to_have_text(["v2", "v1"])
+    expect(page.locator("#lookup-status")).to_be_empty()
+    assert_lookup_pairs(requests[lookup_start:], RACE_NAME, 2)
+    print("One lookup repaired the mismatch with one additional GET pair and showed v2/20 with history v2 and v1.", flush=True)
 
     check_overlapping_searches(page)
+    check_overlapping_searches(page, mismatched)
     compare_long_versions(page, rows, history)
     search(page, CONFIG_NAME)
     version_comparison(page, 2, "20", "值不同，版本不同")

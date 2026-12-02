@@ -234,6 +234,8 @@ changed=True, latestVersion=1
 
 With the server running locally, enter the exact app, env and key in the history page. The page reads the current configuration and the latest 50 history entries. Use **起始版本** and **对照版本** to compare values and descriptions. The target starts at the current snapshot. Choose an earlier entry to compare two historical versions, or choose **当前 v…** to return to the current snapshot. The history list shows the action, timestamp and reason for each entry. [Open the local history page](http://127.0.0.1:8080/config-history/index.html)
 
+If the current configuration and the latest history entry disagree, the page reads both again once. If the second pair still disagrees, the page asks you to run a new search before showing a comparison. [Lookup recovery acceptance](docs/project/CURRENT_STATE.md#config-plan35--2026-12-02)
+
 Use **加载更早版本** to append up to 50 earlier entries to both selectors. Both keep their selections while earlier entries load. Submit the search again to refresh the current snapshot and select it as the target.
 
 Open **逐行差异** when the values differ. The view lists removed and added lines from the starting version to the target version. Each change shows its source line number and ending, including CRLF, LF, CR or no ending. After a rollback, equal values can appear under different version numbers.

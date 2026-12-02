@@ -262,24 +262,31 @@ lookup.addEventListener("submit", async event => {
   showStatus(lookupStatus, "正在查询当前配置和历史…");
 
   try {
-    const [rows, history] = await Promise.all([
-      readRows("../api/configs", { app, env }, signal),
-      readHistory(scope, signal),
-    ]);
-    if (signal.aborted) return;
-    const current = rows.find(row => row.key === key && row.app === app && row.env === env);
-    if (!current && history.length === 0) {
-      showStatus(lookupStatus, "未找到该应用、环境和键名对应的配置。");
-      return;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const [rows, history] = await Promise.all([
+        readRows("../api/configs", { app, env }, signal),
+        readHistory(scope, signal),
+      ]);
+      if (signal.aborted) return;
+      const current = rows.find(row => row.key === key && row.app === app && row.env === env);
+      const latest = history[0];
+      if (!current && !latest) {
+        showStatus(lookupStatus, "未找到该应用、环境和键名对应的配置。");
+        return;
+      }
+      const matchesLatest = current && (!latest || (
+        current.version === latest.version &&
+        current.value === latest.value &&
+        (current.description ?? "") === (latest.description ?? "")
+      ));
+      if (matchesLatest) {
+        renderView(scope, current, history);
+        showStatus(lookupStatus, "");
+        return;
+      }
+      if (attempt === 0) showStatus(lookupStatus, "当前配置与最新历史未对齐，正在重新读取…");
     }
-    const latest = history[0];
-    if (!current || (latest && (current.version !== latest.version || current.value !== latest.value
-        || (current.description ?? "") !== (latest.description ?? "")))) {
-      showStatus(lookupStatus, "当前配置与最新历史未对齐，请重新查询。", "error");
-      return;
-    }
-    renderView(scope, current, history);
-    showStatus(lookupStatus, "");
+    showStatus(lookupStatus, "当前配置与最新历史未对齐，请重新查询。", "error");
   } catch (error) {
     if (!signal.aborted) {
       showStatus(lookupStatus, readFailure(error), "error");

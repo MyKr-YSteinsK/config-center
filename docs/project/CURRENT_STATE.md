@@ -1,5 +1,18 @@
 # 当前状态
 
+## Config-Plan35 · 2026-12-02
+
+历史页在当前配置与最新历史未对齐时，用同一精确查询条件重读一次。第二次对齐后显示结果，仍未对齐时提示重新查询。审查基线 `c591b90d251a746255c384849d8f867cef5af292` 的实包读取到列表 v1 后，夹具经真实 HTTP 保存 v2，再放行历史读取。页面在读到历史 v2 后停止，提示重新查询。 [页面用法与复跑](../../README.md#browse-configuration-history)
+
+| 场景 | 隔离 H2 实包结果 |
+| --- | --- |
+| 两条读取之间保存一次 | 初轮取得列表 v1/10 和历史 v2/20。自动重读一轮后，显示当前 v2/20 和历史 v2、v1，浏览器共发出两轮相同查询。 |
+| 两轮结果均未对齐 | 受控响应的版本号相同但说明不同，浏览器恰好发送两轮 GET，隐藏对照并提示重新查询。 |
+| 正常查询与 HTTP 503 | 正常页面查询和受控 503 均发送一轮。503 显示实际状态码和追踪号。 |
+| 查询过程中换键 | 等待初次读取或补读时提交新键，浏览器均取消旧历史请求，并显示新键的查询结果。 |
+
+Windows 上的 Chromium 149.0.7827.55 和 Playwright WebKit 26.5 通过整套浏览器用例。JDK 17.0.12 下 Maven `clean verify` 通过服务端 113 项和客户端 109 项。候选服务端 JAR 的 SHA-256 为 `663e4130cbccd93cc02e4e5761df076ae9e62244f3298090c052adf8151913b3`。日志保存在 Git 忽略目录 `docs/delete/Config-Plan35/`。同一浏览器入口由 `build-test` 执行。 [CI 工作流](../../.github/workflows/ci.yml)
+
 ## Config-Plan34 · 2026-12-02
 
 GitHub Actions 的 `build-test` 使用当次 `clean verify` 构建的服务端 JAR，启动隔离 H2，运行原有历史页浏览器用例。CI 在 runner 临时目录安装 Playwright 1.61.0 和 Chromium Headless Shell。若浏览器步骤失败，作业失败并归档已有的服务日志和截图。审查基线 `6b8105ec4997251cb4a09b156cf2cffa2a15b6ea` 的 CI 实跑覆盖了构建与 CLI 场景。 [基线 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/46848075619/job/143345381087) · [工作流](../../.github/workflows/ci.yml) · [本机复跑](../../README.md#browse-configuration-history)
