@@ -1,6 +1,8 @@
 """Exercise the copied client JAR against an isolated H2 server."""
 import argparse
+from contextlib import contextmanager
 import hashlib
+from http.server import ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -8,9 +10,11 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from urllib.parse import urlencode
 
+from identity_upgrade import CliProxy
 from jar_process import LoggedProcess, resolve_java
 from write_outcome import CONFIGS, JAR, ROOT, request
 
@@ -20,6 +24,8 @@ SCOPE = {"app": "cli-smoke", "env": "dev"}
 KEY = "cli-fixture-only"
 USER = "smoke-user"
 CONFIG_KEY = "smoke.config"
+# Non-sorted input detects exporters which reorder IDs before truncating.
+EXPORT_IDS = [f"record-{i:02d}" for i in (14, 3, 12, 7, 1, 15, 4, 9, 11, 2, 10, 13, 6, 8, 5)]
 
 
 def write_config(port, path=CONFIGS, *, number=None, **intent):
@@ -168,55 +174,151 @@ def play_config_change(port, command, run, env, created):
         print("PASS: CLI exited 0 after confirming revisions 1, 2 and 3; replay left v3 in place.", flush=True)
 
 
-def read_export_event(child, log, prefix, *, expected=None):
+def complete_log_lines(child, log, expectation):
     deadline = time.monotonic() + 25
     while time.monotonic() < deadline:
         position = log.tell()
         line = log.readline()
         if line.endswith(b"\n"):
-            if line.startswith(prefix):
-                event = json.loads(line[len(prefix):])
-                if expected is None or event == expected:
-                    return event
+            yield line
             continue
         log.seek(position)
         if child.process.poll() is not None:
-            raise RuntimeError(f"Export client exited while waiting for {prefix!r} {expected}. Log: {child.log}")
+            raise RuntimeError(f"Export client exited while waiting for {expectation}. Log: {child.log}")
         time.sleep(0.05)
-    raise RuntimeError(f"Timed out waiting for {prefix!r} {expected}. Log: {child.log}")
+    raise RuntimeError(f"Timed out waiting for {expectation}. Log: {child.log}")
 
 
-def play_export(port, command, run, env):
-    # Non-sorted input detects exporters which reorder IDs before truncating.
-    ids = [f"record-{i:02d}" for i in (14, 3, 12, 7, 1, 15, 4, 9, 11, 2, 10, 13, 6, 8, 5)]
-    batch = (json.dumps(ids) + "\n").encode("utf-8")
+def read_export_event(child, log, prefix, *, expected=None):
+    for line in complete_log_lines(child, log, f"{prefix!r} {expected}"):
+        if line.startswith(prefix):
+            event = json.loads(line[len(prefix):])
+            if expected is None or event == expected:
+                return event
+
+
+def wait_for_watch_progress(child, log, prefix, progress, *, expect_no_policy=False):
+    for line in complete_log_lines(child, log, progress):
+        if expect_no_policy:
+            assert not line.startswith(b"Export policy "), f"Unconfirmed policy during outage: {line!r}"
+        rendered = line.decode("utf-8").strip()
+        if rendered.startswith(prefix) and progress in rendered:
+            print(rendered, flush=True)
+            return
+
+
+@contextmanager
+def export_session(command, run, env):
     command = [*command, f"--demo.export.key={CONFIG_KEY}", "--demo.watch.timeoutSeconds=2"]
     with LoggedProcess(command, run / "client-export.log", stage="export consumer", cwd=run,
                        env=env, stdin=subprocess.PIPE, stop_timeout=10) as child:
-        with child.process.stdin as batches, child.log.open("rb") as events:
-            missing = {"error": "export key missing"}
-            read_export_event(child, events, b"Export policy ", expected=missing)
-            batches.write(batch)
-            batches.flush()
-            assert read_export_event(child, events, b"Export result ") == missing
-            print(f"Consumer PID {child.process.pid}: export refused before key creation ({missing['error']})", flush=True)
-
-            for stage, version, value in verified_config_changes(port, write_config(port, value="10")):
-                if stage in ("create", "update", "rollback"):
-                    policy = {"version": version, "limit": int(value)}
-                    read_export_event(child, events, b"Export policy ", expected=policy)
-                batches.write(batch)
-                batches.flush()
-                result = read_export_event(child, events, b"Export result ")
-                assert result == {"version": version, "ids": ids[:int(value)]}, (stage, result, child.log)
-                print(f"{stage}: consumer PID {child.process.pid}, v{version}, exported {result['ids']}", flush=True)
+        with child.process.stdin, child.log.open("rb") as events:
+            yield child, events
         assert child.wait(15) == 0, f"Consumer exited unsuccessfully on EOF. Log: {child.log}"
-        print("PASS: one Java consumer exported 10, 15, 15, 10, 10 records in input order and exited 0.", flush=True)
+
+
+def check_export_batch(child, events, stage, expected):
+    child.process.stdin.write((json.dumps(EXPORT_IDS) + "\n").encode("utf-8"))
+    child.process.stdin.flush()
+    result = read_export_event(child, events, b"Export result ")
+    assert result == expected, (stage, result, child.log)
+    print(f"{stage}: consumer PID {child.process.pid}, {result}", flush=True)
+
+
+def play_export(port, command, run, env):
+    with export_session(command, run, env) as (child, events):
+        missing = {"error": "export key missing"}
+        read_export_event(child, events, b"Export policy ", expected=missing)
+        check_export_batch(child, events, "Before key creation", missing)
+        for stage, version, value in verified_config_changes(port, write_config(port, value="10")):
+            if stage in ("create", "update", "rollback"):
+                policy = {"version": version, "limit": int(value)}
+                read_export_event(child, events, b"Export policy ", expected=policy)
+            check_export_batch(child, events, stage, {"version": version, "ids": EXPORT_IDS[:int(value)]})
+    print("PASS: one Java consumer exported 10, 15, 15, 10, 10 records in input order and exited 0.", flush=True)
+
+
+class ExportReadProxy(CliProxy):
+    def should_block(self, path):
+        return path == CONFIGS and self.server.block_lists.is_set()
+
+
+@contextmanager
+def read_proxy(port):
+    with ThreadingHTTPServer(("127.0.0.1", 0), ExportReadProxy) as proxy:
+        # Finish any in-flight two-second Watch while the isolated backend is still alive.
+        proxy.daemon_threads = False
+        proxy.upstream = port
+        proxy.block_lists = threading.Event()
+        proxy.reads = []
+        worker = threading.Thread(target=proxy.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        worker.start()
+        try:
+            yield proxy
+        finally:
+            proxy.shutdown()
+            worker.join()
+
+
+def play_export_recovery(port, command, run, env, proxy):
+    v1, v2, invalid = (1, "10"), (2, "20"), (3, "invalid")
+    first = write_config(port, value=v1[1])
+    assert config_value(first.expect()) == v1
+    check_state(port, "Initial limit", first, revision=1, versions=[v1])
+    with export_session(command, run, env) as (child, events):
+        read_export_event(child, events, b"Export policy ", expected={"version": 1, "limit": 10})
+        wait_for_watch_progress(child, events, "Watch round ", "observedRevision=1, confirmedCursor=1, pendingSync=false")
+        previous = {"version": 1, "ids": EXPORT_IDS[:10]}
+        check_export_batch(child, events, "Healthy", previous)
+
+        # Arm before the write so even the fastest notification cannot let the new list through.
+        proxy.block_lists.set()
+        start = len(proxy.reads)
+        updated = write_config(port, value=v2[1], expectedVersion=1)
+        assert config_value(updated.expect()) == v2
+        committed = check_state(port, "Committed update", updated, revision=2, versions=[v2, v1])
+        wait_for_watch_progress(child, events, "WARN: Watch recovery pending (watch refresh):",
+                                "observedRevision=2, confirmedCursor=1, pendingSync=true, source=stale-cache",
+                                expect_no_policy=True)
+        check_export_batch(child, events, "While list reads return 503", previous)
+        statuses = [status for path, _, _, status in proxy.reads[start:] if path == CONFIGS]
+        assert statuses and set(statuses) == {503}, statuses
+        print(f"Injected list responses before release: {statuses}", flush=True)
+        proxy.block_lists.clear()
+
+        active = {"version": 2, "ids": EXPORT_IDS}
+        read_export_event(child, events, b"Export policy ", expected={"version": 2, "limit": 20})
+        wait_for_watch_progress(child, events, "Watch round ",
+                                "observedRevision=2, confirmedCursor=2, pendingSync=false, source=http-200")
+        reads = proxy.reads[start:]
+        transfers = [(path, status) for path, _, _, status in reads]
+        first_failure = transfers.index((CONFIGS, 503))
+        fresh_read = transfers.index((CONFIGS, 200))
+        assert 0 < first_failure < fresh_read, transfers
+        path, params, _, status = reads[first_failure - 1]
+        assert (path, params["sinceVersion"], status) == (CONFIGS + "/watch", ["1"], 200), reads
+        assert all(item == (CONFIGS, 503) for item in transfers[first_failure:fresh_read]), transfers
+        print("Watch since=1 notified; only list retries until the fresh 200.", flush=True)
+        check_export_batch(child, events, "After reconnect without another write", active)
+        recovered = check_state(port, "Readback after recovery (original write response)", updated,
+                                revision=2, versions=[v2, v1])
+        assert recovered == committed, "Recovery changed server state"
+
+        rejected = write_config(port, value=invalid[1], expectedVersion=2)
+        assert config_value(rejected.expect()) == invalid
+        check_state(port, "Invalid export limit committed", rejected, revision=3, versions=[invalid, v2, v1])
+        reason = {"error": "export limit must be a positive integer"}
+        read_export_event(child, events, b"Export policy ", expected=reason)
+        print(f"Rejected policy: {reason['error']}", flush=True)
+        wait_for_watch_progress(child, events, "Watch round ",
+                                "observedRevision=3, confirmedCursor=3, pendingSync=false, source=http-200")
+        check_export_batch(child, events, "Confirmed revision 3 with last valid key version 2", active)
+    print("PASS: consumer exited 0; outage kept v1, recovery applied v2, invalid v3 preserved v2.", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scenario", choices=("smoke", "config-change", "export"), default="smoke",
+    parser.add_argument("--scenario", choices=("smoke", "config-change", "export", "export-recovery"), default="smoke",
                         help="exercise standalone reads, watched changes, or configuration-driven exports")
     args = parser.parse_args()
     if not __debug__:
@@ -251,6 +353,9 @@ def main():
             play_config_change(port, cli, run, env, seed(port, "10"))
         elif args.scenario == "export":
             play_export(port, cli, run, env)
+        elif args.scenario == "export-recovery":
+            with read_proxy(port) as proxy:
+                play_export_recovery(port, client_command(java, isolated_jar, proxy.server_port), run, env, proxy)
         else:
             seed(port, "from-h2")
             smoke_client(cli, client_home, run, env)

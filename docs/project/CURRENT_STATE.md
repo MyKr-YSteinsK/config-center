@@ -1,5 +1,20 @@
 # 当前状态
 
+## Config-Plan28 · 2026-12-02
+
+同一个 Java 导出进程在配置补读连续收到 503 时仍能处理批次。补读恢复后，它自行采用已提交的上限。演练从 Plan27 交付 `e83e69341e54779122a4d203c65a4c0b53818ba7` 开始，使用指纹与 Plan27 记录一致的服务端和客户端 JAR。写入与独立读回直连隔离 H2 服务，只有消费端的 GET 经过 loopback 测试代理。 [复跑命令](../../README.md#export-during-a-configuration-read-outage) · [Plan27 构建身份](#config-plan27--2026-12-02)
+
+| 时刻 | Watch 观察 / 已确认游标 | 对同一批 15 个 ID 的实际导出 |
+| --- | --- | --- |
+| 已采用 v1，上限 10 | 1 / 1，已同步 | v1，前 10 条 |
+| 已提交 v2，上限 20，列表 GET 连续三次返回 503 | 2 / 1，待同步，列表读取回退到旧缓存 | v1，原先采纳的策略继续交付相同的 10 条 |
+| 恢复列表读取 | 2 / 2，HTTP 200，已同步 | v2，全部 15 条 |
+| 在线提交 v3，值为 `invalid` | 3 / 3，HTTP 200，已同步 | 提示 `export limit must be a positive integer`，仍按合法的 v2 交付 15 条 |
+
+Windows、JDK 17.0.12、Python 3.14.6 的最终演练中，PID 5792 的四批结果均逐项核对 ID 和顺序，EOF 后退出 0。代理记录显示，从 `sinceVersion=1` 的 Watch 通知到补读成功，只出现配置列表重试。解除故障前后分别直读当前值、历史和 revision，结果均为 v2/20、历史 [v2/20, v1/10]、revision 2。随后才单独写入非法的 v3。断路器等待期间仍可导出，此次 Watch 报告的恢复耗时为 5065 ms。
+
+新增的 `export-recovery` 实包检查接入 `build-test`。本机另行复跑了 Plan27 正常导出，以及 Plan06 原 CLI 代理的离线、首次在线 200、有效 304 路径。原始输出保存在 Git 忽略的 `docs/delete/Config-Plan28/`。本轮调整限于测试夹具、CI 和文档。验收的故障是配置列表补读返回 503，Watch 和服务端仍然可用。
+
 ## Config-Plan27 · 2026-12-02
 
 Java 客户端可显式开启 `--demo.export.key=<精确键名>`，按照读到的上限导出输入记录。在 Windows、JDK 17.0.12 和 Python 3.14.6 上，隔离 H2 服务与一个持续运行的消费进程完成下表。每次从标准输入发送同一批 15 个非排序的合成 ID，夹具逐项比对标准输出的 ID、顺序及键版本，并通过 HTTP 独立读取当前值、历史与 namespace revision。审查基线为 `53d1cddf59284cb7a1e8cdf15050634eb1e78baf`。 [交互用法和实包复跑](../../README.md#export-records-with-a-live-configuration-limit)

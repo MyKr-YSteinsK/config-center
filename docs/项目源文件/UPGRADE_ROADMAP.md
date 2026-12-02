@@ -1,6 +1,6 @@
 # config-center 审查与升级提案
 
-2026-12-02，Plan27 已完成单仓 Java 消费者的正常变更演练。下一轮候选聚焦同一消费者的故障恢复，由所有者选择。Plan18 快照保留其原审查基线。 [当前验收入口](../project/CURRENT_STATE.md) · [待审优先级](#待审优先级) · [固定证据索引](PROJECT_CONTEXT.md#固定证据索引)
+2026-12-02，Plan27 和 Plan28 已完成单仓 Java 消费者的正常变更与故障恢复演练。后续扩展由所有者按使用需求选择。Plan18 快照保留其原审查基线。 [当前验收入口](../project/CURRENT_STATE.md) · [待审优先级](#待审优先级) · [固定证据索引](PROJECT_CONTEXT.md#固定证据索引)
 
 ## 单仓已验收范围
 
@@ -21,6 +21,7 @@
 | 客户端缓存落盘 | Plan16 已验证每次保存独占临时文件、可回退替换和替换失败清理。多实例共用路径时，最后一次成功替换决定磁盘快照。 [Plan16](../project/CURRENT_STATE.md#config-plan16--2026-12-01) |
 | CLI 观察变更 | Plan25/26 用同一 CLI 进程确认配置值 `10 → 20 → 10`，并独立读回旧编号重放后的当前值、历史和 revision。该场景已进入 CI。 [实包步骤](../../README.md#rehearse-a-configuration-change) · [Plan26 双作业 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/46828356542) |
 | Java 业务消费 | Plan27 在一个消费进程中逐个核对导出的记录 ID。创建、更新、冲突、回滚和旧编号重放分别交付 10、15、15、10、10 条。 [实测记录](../project/CURRENT_STATE.md#config-plan27--2026-12-02) · [复跑命令](../../README.md#export-records-with-a-live-configuration-limit) |
+| 导出期间的故障恢复 | Plan28 在补读收到 503 期间用 v1 导出 10 条，恢复后无需再写即用 v2 导出 15 条。随后确认读到了非法 v3，同一进程继续用合法 v2。 [实测记录](../project/CURRENT_STATE.md#config-plan28--2026-12-02) · [复跑命令](../../README.md#export-during-a-configuration-read-outage) |
 
 文末的跨仓方案保留作历史备查。近期提案只使用本仓库、隔离服务和合成数据。
 
@@ -46,9 +47,7 @@
 
 ### 待审优先级
 
-**下一轮建议验证导出期间的断连和恢复。** 在消费端已采纳上限 10 时把服务端改为 20，让 Watch 收到通知，再受控阻断配置补读。故障窗口内应能再次发起导出，观察实际交付的 10 条及所用配置的来源。恢复后无需再次写入，重新导出应得到 15 条。另测在线收到非法业务值时保留最近合法上限，并能说明原因。Watch 的读结果回调也会收到旧缓存，传输层确认的游标与业务实际采纳的键版本须分别核对。这个失败策略仅适用于这里的导出示例。 [现有 Watch 读取顺序](../../config-center-client/src/main/java/com/example/democlient/WatchSession.java) · [恢复合同](../project/DECISIONS.md#config-plan04)
-
-**完成上述验证后再选扩展方向。**
+导出示例的正常操作、补读失败与非法上限已有实包证据。下面的候选按实际使用需求选取。
 
 | 使用需求 | 最小投入与进入条件 |
 | --- | --- |

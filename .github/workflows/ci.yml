@@ -33,6 +33,9 @@ jobs:
       - name: Verify the records exported after a configuration change
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export
 
+      - name: Verify exports during a configuration read outage and recovery
+        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-recovery
+
       - name: Upload CLI fixture logs
         if: failure()
         uses: actions/upload-artifact@v6

@@ -271,7 +271,7 @@ From the repository root, use JDK 17 and Python 3.11 or newer. On Linux or macOS
 python -B config-center-server/src/test/fixtures/standalone_cli.py --scenario config-change
 ```
 
-The walkthrough starts an isolated loopback H2 server and runs a copy of the client JAR with its own cache. One Watch session confirms revisions `1`, `2` and `3` and reads the values `10`, `20` and `10`. The script checks that an out-of-date write returns `409` and that replaying the original numbered update returns v2 while the rolled-back v3 stays current. It prints the HTTP results, history, Watch confirmations and both JAR fingerprints. Server and client logs are under `target/standalone-cli-*/`. The `build-test` CI job runs the standalone CLI smoke test, this walkthrough and the export walkthrough, and uploads fixture logs on failure. [Verified results](docs/project/CURRENT_STATE.md#config-plan25--2026-12-02)
+The walkthrough starts an isolated loopback H2 server and runs a copy of the client JAR with its own cache. One Watch session confirms revisions `1`, `2` and `3` and reads the values `10`, `20` and `10`. The script checks that an out-of-date write returns `409` and that replaying the original numbered update returns v2 while the rolled-back v3 stays current. It prints the HTTP results, history, Watch confirmations and both JAR fingerprints. Server and client logs are under `target/standalone-cli-*/`. The `build-test` CI job runs the CLI smoke test and the configuration and export walkthroughs, and uploads fixture logs on failure. [Verified results](docs/project/CURRENT_STATE.md#config-plan25--2026-12-02)
 
 ### Export records with a live configuration limit
 
@@ -290,6 +290,16 @@ java -jar config-center-client/target/config-center-client-1.0.0.jar --demo.expo
 ```
 
 The limit accepts ASCII decimal digits in the range `1..2147483647`. After the `Export policy` line shows the adopted key version and limit, enter a JSON array of string IDs on one UTF-8 line, such as `["r-3","r-1","r-2"]`. The `Export result` line contains the key version and the first two IDs in input order. Duplicate IDs are preserved. Edit the limit in another terminal, wait for the new policy, then submit the same batch again. A missing key or invalid limit at startup produces an explanatory error when you request an export. Export mode watches until standard input ends (Ctrl+Z then Enter on Windows, Ctrl+D on Unix) or Watch encounters a terminal failure.
+
+### Export during a configuration read outage
+
+After building both JARs, run the recovery scenario from the repository root:
+
+```powershell
+python -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-recovery
+```
+
+A loopback proxy returns HTTP 503 for configuration-list reads while Watch can still reach the isolated server. The consumer sees revision 2, keeps its confirmed cursor at 1, and exports the first 10 IDs with its previously adopted v1 limit. Once reads resume, it picks up v2 and exports all 15 IDs without another write. The fixture also submits an invalid limit. Watch can confirm that it read revision 3 while the exporter explains the invalid value and continues using v2. The version on each `Export result` identifies the policy used for that batch. [Acceptance results](docs/project/CURRENT_STATE.md#config-plan28--2026-12-02)
 
 ## Concurrent writes and lost responses
 

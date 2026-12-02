@@ -261,12 +261,15 @@ def exercise_http(jars, port, sql, baseline_bucket):
 
 
 class CliProxy(BaseHTTPRequestHandler):
+    def should_block(self, path):
+        return self.server.offline
+
     def do_GET(self):
         target = self.server
         validator = self.headers.get("If-None-Match")
         route = urlsplit(self.path)
         status, headers, body = 503, [], b"temporarily unavailable"
-        if not target.offline:
+        if not self.should_block(route.path):
             with closing(http.client.HTTPConnection("127.0.0.1", target.upstream, timeout=6)) as upstream:
                 upstream.request("GET", self.path, headers={"If-None-Match": validator} if validator else {})
                 response = upstream.getresponse()
@@ -277,8 +280,13 @@ class CliProxy(BaseHTTPRequestHandler):
             if name.lower() in ("content-type", "etag", "x-trace-id"):
                 self.send_header(name, value)
         self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # The CLI may exit on EOF while its last long poll is still in flight.
+            if route.path != "/api/configs/watch":
+                raise
 
     def log_message(self, fmt, *args):
         pass
