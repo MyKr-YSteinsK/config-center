@@ -1,17 +1,20 @@
 """Verify the history page against a packaged server and an isolated H2 database."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import tempfile
 from threading import Barrier
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
-from jar_process import resolve_java
-from standalone_cli import KEY, SCOPE, post_scoped, serve_local_h2
+from jar_process import LoggedProcess, resolve_java
+from standalone_cli import (CACHE_FILE, CLIENT_JAR, FEATURES, KEY, SCOPE, USER, client_command, config_value,
+                            pending_waiters, post_scoped, serve_local_h2, wait_for_confirmed_round)
 from write_outcome import CONFIGS, JAR, ROOT, TRACE, drop, request
 
 
@@ -20,6 +23,10 @@ PAGED_NAME = " Export/档案+% "
 DIFF_NAME = " Draft/对照+% "
 RACE_NAME = " Export/同步+% "
 WRITE_STORY_NAME = "write-safety.demo"
+MULTI_SCOPE = {**SCOPE, "env": "multi-key"}
+MULTI_SCOPE_API_KEY = "history-multi-key-fixture-only"
+BATCH_LIMIT = "batch.limit"
+NOTICE_MODE = "notice.mode"
 HISTORY = CONFIGS + "/history"
 SCOPE_URL = urlencode(SCOPE)
 KEY_URL = urlencode({**SCOPE, "key": CONFIG_NAME})
@@ -406,9 +413,9 @@ def check_paginated_history(page, port, run):
     print("Switched to a different key during pagination. Exactly one older-page request was cancelled.", flush=True)
 
 
-def assert_lookup_pairs(requests, key, count):
+def assert_lookup_pairs(requests, key, count, *, scope=SCOPE):
     urls = [urlsplit(url) for _, url, _ in requests]
-    list_query = parse_qs(SCOPE_URL)
+    list_query = {name: [value] for name, value in scope.items()}
     history_query = {**list_query, "key": [key], "limit": ["50"]}
     assert [parse_qs(url.query) for url in urls if url.path == CONFIGS] == [list_query] * count, urls
     assert [parse_qs(url.query) for url in urls if url.path == HISTORY] == [history_query] * count, urls
@@ -496,7 +503,90 @@ def check_write_story(page, port):
     return before_retry
 
 
-def run_browser(browser, port, run, rows, history):
+def check_key_history(page, requests, key, versions):
+    lookup_start = len(requests)
+    with page.expect_response(lambda reply: urlsplit(reply.url).path == HISTORY) as event:
+        search(page, key)
+    reply = event.value
+    body = reply.json()
+    assert reply.ok and body["code"] == 0, body
+    rows = body["data"]
+    assert [config_value(row) for row in rows] == versions, rows
+    expect(page.locator("#loaded-scope")).to_have_text(
+        f'应用 "{MULTI_SCOPE["app"]}" · 环境 "{MULTI_SCOPE["env"]}" · 键 "{key}"')
+    version, value = versions[0]
+    expect(page.locator("#target [data-version]")).to_have_text(f"v{version}")
+    expect(page.locator("#target [data-value]")).to_have_text(value)
+    expect(page.locator("#history strong[data-version]")).to_have_text([f"v{n}" for n, _ in versions])
+    assert_lookup_pairs(requests[lookup_start:], key, 1, scope=MULTI_SCOPE)
+    return rows[0]
+
+
+def check_multiple_keys(page, port, run, requests, java, env):
+    save = partial(post_scoped, port, scope=MULTI_SCOPE, api_key=MULTI_SCOPE_API_KEY)
+    created = save(CONFIGS, key=BATCH_LIMIT, value="10").expect()
+    assert config_value(created) == (1, "10"), created
+    save(FEATURES, name="smoke-feature", enabled=True, rolloutPercentage=0, allowlist=[USER]).expect()
+    page.locator('[name="app"]').fill(MULTI_SCOPE["app"])
+    page.locator('[name="env"]').fill(MULTI_SCOPE["env"])
+
+    client_home = run / "multi-key-client"
+    client_home.mkdir()
+    isolated_jar = client_home / CLIENT_JAR.name
+    shutil.copyfile(CLIENT_JAR, isolated_jar)
+    command = client_command(java, isolated_jar, port, scope=MULTI_SCOPE)
+    command.extend(("--demo.watch.enabled=true", "--demo.watch.rounds=5", "--demo.watch.timeoutSeconds=30"))
+    versions = {BATCH_LIMIT: [(1, "10")], NOTICE_MODE: []}
+    scope_url = urlencode(MULTI_SCOPE)
+
+    def check_revision(child, revision):
+        expected = sorted((key, *history[0]) for key, history in versions.items() if history)
+        source = wait_for_confirmed_round(child, port, revision, expected, rounds=5, wait_for_next=revision < 5)
+        assert source == ("etag-304" if revision == 1 else "http-200"), source
+        current = request(port, "GET", f"{CONFIGS}?{scope_url}").expect()
+        assert [(row["key"], *config_value(row)) for row in current] == expected, current
+        for key, history in versions.items():
+            if history:
+                check_key_history(page, requests, key, history)
+        return expected
+
+    reason = "Restore the original batch limit"
+    edits = (
+        (NOTICE_MODE, CONFIGS, {"value": "normal"}, (1, "normal")),
+        (BATCH_LIMIT, CONFIGS, {"value": "20", "expectedVersion": 1}, (2, "20")),
+        (NOTICE_MODE, CONFIGS, {"value": "compact", "expectedVersion": 1}, (2, "compact")),
+        (BATCH_LIMIT, CONFIGS + "/rollback", {"targetVersion": 1, "reason": reason}, (3, "10")),
+    )
+    log = run / "client-multi-key.log"
+    with LoggedProcess(command, log, stage="multi-key configuration Watch", cwd=run, env=env, stop_timeout=10) as child:
+        last_snapshot = check_revision(child, 1)
+        for revision, (key, path, intent, expected_value) in enumerate(edits, start=2):
+            saved = save(path, key=key, **intent).expect()
+            assert (saved["key"], *config_value(saved)) == (key, *expected_value), saved
+            versions[key].insert(0, expected_value)
+            last_snapshot = check_revision(child, revision)
+        assert child.wait(15) == 0, log
+    summary = log.read_text(encoding="utf-8", errors="replace")
+    assert "Watch ended: reason=completed, observedRevision=5, confirmedCursor=5, pendingSync=false" in summary, log
+    assert pending_waiters(port) == 0, "The CLI left a pending Watch request"
+
+    cached, = json.loads((client_home / CACHE_FILE).read_text(encoding="utf-8")).values()
+    cached_rows = json.loads(cached["body"])["data"]
+    assert [(row["key"], *config_value(row)) for row in cached_rows] == last_snapshot, cached_rows
+    expect(page.locator("#selected [data-value]")).to_have_text("normal")
+    latest_limit = check_key_history(page, requests, BATCH_LIMIT, versions[BATCH_LIMIT])
+    assert latest_limit["action"] == "ROLLBACK" and reason in latest_limit["reason"], latest_limit
+    expect(page.locator("#history [data-reason]").first).to_contain_text(reason)
+    expect(page.locator("#selected [data-value]")).to_have_text("20")
+    page.get_by_role("button", name="将 v1 设为起始版本").click()
+    expect(page.locator("#selected [data-version]")).to_have_text("v1")
+    expect(page.locator("#selected [data-value]")).to_have_text("10")
+    expect(page.locator("#comparison-status")).to_contain_text("值相同，版本不同")
+    print("Multi-key check: CLI, HTTP and history page agreed through revision 5. "
+          "The cache holds batch.limit v3/10 and notice.mode v2/compact.", flush=True)
+
+
+def run_browser(browser, port, run, rows, history, java, env):
     origin = f"http://127.0.0.1:{port}"
     page = browser.new_page(viewport={"width": 1440, "height": 900})
     requests, page_errors = [], []
@@ -615,6 +705,7 @@ def run_browser(browser, port, run, rows, history):
     check_paginated_history(page, port, run)
     check_value_diff(page, port, run)
     check_write_story(page, port)
+    check_multiple_keys(page, port, run, requests, java, env)
     assert not page_errors, page_errors
     assert requests and all(method == "GET" and url.startswith(origin + "/") and "x-api-key" not in headers
                             for method, url, headers in requests), requests
@@ -630,19 +721,25 @@ def main():
     if not __debug__:
         parser.error("Run with Python assertions enabled.")
     assert JAR.is_file(), "Build the server JAR with the Maven Wrapper first."
+    assert CLIENT_JAR.is_file(), "Build the client JAR with the Maven Wrapper first."
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="config-history-", dir=target))
     print(f"Logs and screenshots: {run}", flush=True)
-    with JAR.open("rb") as artifact:
-        print(f"Server JAR SHA-256: {hashlib.file_digest(artifact, 'sha256').hexdigest()}", flush=True)
-    with sync_playwright() as playwright, serve_local_h2(resolve_java(), run) as (port, _):
+    for label, path in (("Server", JAR), ("Client", CLIENT_JAR)):
+        with path.open("rb") as artifact:
+            print(f"{label} JAR SHA-256: {hashlib.file_digest(artifact, 'sha256').hexdigest()}", flush=True)
+    java = resolve_java()
+    multi_scope_options = (f"--security.api-keys[1].key={MULTI_SCOPE_API_KEY}",
+                           f"--security.api-keys[1].app={MULTI_SCOPE['app']}",
+                           f"--security.api-keys[1].env={MULTI_SCOPE['env']}")
+    with sync_playwright() as playwright, serve_local_h2(java, run, *multi_scope_options) as (port, env):
         rows, history = seed_history(port)
         engine = playwright.webkit if args.browser == "webkit" else playwright.chromium
         options = {"channel": "msedge"} if args.browser == "msedge" else {}
         with engine.launch(**options) as browser:
             print(f"Browser: {args.browser} {browser.version}", flush=True)
-            run_browser(browser, port, run, rows, history)
+            run_browser(browser, port, run, rows, history, java, env)
 
 
 if __name__ == "__main__":

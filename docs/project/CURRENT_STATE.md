@@ -1,5 +1,21 @@
 # 当前状态
 
+## Config-Plan49 · 2026-12-03
+
+在同一个隔离 H2 应用环境中，用实包 CLI 持续观察整组配置，并对照独立 HTTP 读取和浏览器历史页。审查基线 `60a59e2b2d3321eacfd1202742d5869f2356199f`。首次保存之后，每次写入前等 CLI 确认上一轮并进入下一轮等待。 [运行手册](RUNBOOK.md#config-plan21-cli-独立-jar)
+
+| 整组 revision | 操作 | `batch.limit` | `notice.mode` |
+| --- | --- | --- | --- |
+| 1 | 创建批量上限，首次观察时用 304 确认已有配置 | v1 `10` | 尚未创建 |
+| 2 | 创建通知模式 | v1 `10` | v1 `normal` |
+| 3 | 把批量上限改为 `20` | v2 `20` | v1 `normal` |
+| 4 | 把通知模式改为 `compact` | v2 `20` | v2 `compact` |
+| 5 | 把批量上限回滚到 v1 的值 | v3 `10` | v2 `compact` |
+
+后四轮均通过 HTTP 200 补读整组。历史页每次查询核对精确组与键名、当前值和历史版本。最后批量上限历史为 v3/v2/v1，选 v1 与当前 v3 可看到值相同和回滚原因。通知模式历史为 v2/v1。CLI 在确认 revision 5 后退出 0，磁盘缓存保有两项最终值，等待位归零。
+
+Windows、JDK 17.0.12 和 Edge 158.0.4370.45 上用基线 JAR 和重建 JAR 分别通过完整浏览器夹具。原单键配置变更场景也通过复跑。Maven 通过服务端 113 项和客户端 128 项。重建的服务端 JAR SHA-256 为 `2a0efbc96901b1b2d0fb19b5dd02b8e18766239a8bef7550861aeeb2e5a8d907`，客户端为 `85eb9b952d411b3841d4486d0a9cead850cc06ca767804a0d659e00989b8fb75`。本机日志保存在 Git 忽略目录 `docs/delete/Config-Plan49/`。联合场景加入 H2 作业的 Chromium 浏览器验收。 [CI 工作流](../../.github/workflows/ci.yml)
+
 ## Config-Plan48 · 2026-12-03
 
 将 Watch 的组内名额、全服务名额和提前断开回收加入实包自动验收。审查基线 `3d8ddd1c3ea2a647522b1c9132675f228815ac29`。两轮均使用 Windows、JDK 17.0.12、内置 Tomcat 10.1.50 和独立 loopback H2。测试设置为每组 2 个名额，全服务 3 个。 [运行手册](RUNBOOK.md#config-plan12-watch-异步回包与限流)

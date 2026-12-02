@@ -77,7 +77,7 @@ jobs:
         with:
           name: config-history-browser
           path: |
-            target/config-history-*/server.log
+            target/config-history-*/*.log
             target/config-history-*/*.png
           if-no-files-found: ignore
 

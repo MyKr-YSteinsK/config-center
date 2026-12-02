@@ -50,6 +50,8 @@ java -jar config-center-client/target/config-center-client-1.0.0.jar --demo.base
 
 配合已经构建的两个 JAR，从项目根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py`。夹具启动一个临时 loopback H2 服务，从检出目录外两次运行复制出的 CLI。第一次根地址读取返回 200。夹具向隔离缓存加入一个类型错误的无关条目，第二次读取核对原条目的 304、旗标评估和进程退出。随后通过只接收指定编码路径前缀的 loopback 代理运行一次 CLI，核对配置、Watch、补读和旗标求值。日志和隔离缓存位于 `target/standalone-cli-*/`。GitHub CI 的 `build-test` 也执行这项检查。
 
+同一个应用环境里保存多项配置时，Watch 的 revision 记录整组发生了几次配置变更，历史页的版本号按每个键单独递增。README 的浏览器验收会在同一隔离 H2 中同时启用 CLI，通过创建、更新和单键回滚核对整组 revision 1 到 5。日志位于 `target/config-history-*/server.log` 和 `target/config-history-*/client-multi-key.log`。 [浏览器验收入口](../../README.md#browse-configuration-history) · [Plan49 实测](CURRENT_STATE.md#config-plan49--2026-12-03)
+
 遇到 `WARN: failed to load cache file`，可按提示的路径定位损坏文件，并在服务可读时重跑。有效的 HTTP 200 可以重建缓存。遇到 `WARN: failed to save cache file`，先检查占用和目录写权限。本次运行可以使用新下载的值。服务不可读时，重启后的客户端只能从上次保存的有效文件读取。恢复文件写入后，再联网取新值并重启，核对能否用缓存验证读取。
 
 在同一夹具命令末尾加 `--scenario cache-recovery`，可用合成数据验证写入失败、服务返回 503、损坏文件及重启。Windows 用打开的文件句柄阻止替换，Linux CI 临时移除隔离缓存目录的写权限。两种方法都允许读取原文件。 [Plan47 实测](CURRENT_STATE.md#config-plan47--2026-12-03)

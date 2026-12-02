@@ -34,11 +34,11 @@ URL_PREFIX = "/config%20demo/%E5%8C%BA"
 EXPORT_IDS = [f"record-{i:02d}" for i in (14, 3, 12, 7, 1, 15, 4, 9, 11, 2, 10, 13, 6, 8, 5)]
 
 
-def post_scoped(port, path, *, number=None, **intent):
-    headers = {"Content-Type": "application/json", "X-API-Key": KEY}
+def post_scoped(port, path, *, number=None, scope=SCOPE, api_key=KEY, **intent):
+    headers = {"Content-Type": "application/json", "X-API-Key": api_key}
     if number is not None:
         headers["Idempotency-Key"] = number
-    return request(port, "POST", path, json.dumps({**SCOPE, **intent}), headers)
+    return request(port, "POST", path, json.dumps({**scope, **intent}), headers)
 
 
 def write_config(port, path=CONFIGS, *, number=None, **intent):
@@ -52,11 +52,11 @@ def seed(port, value):
     return created
 
 
-def client_command(java, isolated_jar, port, *, prefix=""):
+def client_command(java, isolated_jar, port, *, prefix="", scope=SCOPE):
     home = isolated_jar.parent
     return [str(java), f"-Duser.home={home}", "-jar", str(isolated_jar),
             "--spring.config.location=classpath:/", f"--demo.baseUrl=http://127.0.0.1:{port}{prefix}",
-            f"--demo.app={SCOPE['app']}", f"--demo.env={SCOPE['env']}",
+            f"--demo.app={scope['app']}", f"--demo.env={scope['env']}",
             "--demo.featureName=smoke-feature", f"--demo.userId={USER}"]
 
 
@@ -157,8 +157,8 @@ def pending_waiters(port):
     return metrics["measurements"][0]["value"]
 
 
-def wait_for_confirmed_round(child, port, revision, value, *, wait_for_next=False):
-    marker = (f"\nWatch round {revision}/3 complete: observedRevision={revision}, "
+def wait_for_confirmed_round(child, port, revision, expected_rows, *, rounds=3, wait_for_next=False):
+    marker = (f"\nWatch round {revision}/{rounds} complete: observedRevision={revision}, "
               f"confirmedCursor={revision}, pendingSync=false, source=")
     deadline = time.monotonic() + 25
     while True:
@@ -170,11 +170,10 @@ def wait_for_confirmed_round(child, port, revision, value, *, wait_for_next=Fals
             assert refresh, f"Missing configuration refresh for revision {revision}"
             result = json.loads(rendered.split("\n", 1)[1])
             assert result["code"] == 0, result
-            assert [(row["key"], *config_value(row)) for row in result["data"]] == [
-                (CONFIG_KEY, revision, value)], result
+            assert [(row["key"], *config_value(row)) for row in result["data"]] == expected_rows, result
             assert source == "http-200" or (revision == 1 and source == "etag-304"), source
-            print(f"CLI confirmed revision {revision}: value={value}, source={source}", flush=True)
-            return
+            print(f"CLI confirmed revision {revision}: rows={expected_rows}, source={source}", flush=True)
+            return source
         exit_code = child.process.poll()
         if exit_code is not None:
             raise RuntimeError(f"CLI exited {exit_code} while waiting for revision {revision}. Log: {child.log}")
@@ -226,7 +225,8 @@ def play_config_change(port, command, run, env, created):
                        cwd=run, env=env, stop_timeout=10) as child:
         for stage, revision, value in verified_config_changes(port, created):
             if stage in ("create", "update", "rollback"):
-                wait_for_confirmed_round(child, port, revision, value, wait_for_next=revision < 3)
+                wait_for_confirmed_round(child, port, revision, [(CONFIG_KEY, revision, value)],
+                                         wait_for_next=revision < 3)
             if stage == "rollback":
                 assert child.wait(35) == 0, f"CLI exited unsuccessfully. Log: {child.log}"
                 end = child.log.read_text(encoding="utf-8", errors="replace")

@@ -299,7 +299,9 @@ python -X utf8 -B config-center-server/src/test/fixtures/config_history_browser.
 
 The fixture starts a loopback H2 server, compares two historical versions after a rollback, and loads 105 versions across three pages. It verifies exact line changes, including a final newline change, and checks desktop and narrow browser viewports. Screenshots and the server log are under `target/config-history-*/`. [Initial page acceptance](docs/project/CURRENT_STATE.md#config-plan30--2026-12-02) · [Pagination acceptance](docs/project/CURRENT_STATE.md#config-plan31--2026-12-02) · [Line diff acceptance](docs/project/CURRENT_STATE.md#config-plan32--2026-12-02) · [Historical pair acceptance](docs/project/CURRENT_STATE.md#config-plan33--2026-12-02)
 
-GitHub Actions runs the fixture in headless Chromium against the JAR built in `build-test`. If the browser step fails, the job uploads the available service log and screenshots as `config-history-browser`. [CI workflow](.github/workflows/ci.yml) · [CI acceptance](docs/project/CURRENT_STATE.md#config-plan34--2026-12-02)
+The fixture also connects the packaged CLI and the history page to the same server. After two keys in one environment are created and updated, it rolls back one of them and compares the whole list, the two histories, and the final client cache. The batch limit ends at v3 with its original value, and the notice mode retains its v2 value. [Multi-key acceptance](docs/project/CURRENT_STATE.md#config-plan49--2026-12-03)
+
+GitHub Actions runs the fixture in headless Chromium with the server and client JARs built in `build-test`. If the browser step fails, the job uploads the available service and CLI logs and screenshots as `config-history-browser`. [CI workflow](.github/workflows/ci.yml) · [CI acceptance](docs/project/CURRENT_STATE.md#config-plan34--2026-12-02)
 
 ## Run the demo client
 
