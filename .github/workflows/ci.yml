@@ -47,6 +47,28 @@ jobs:
           path: target/standalone-cli-*/*.log
           if-no-files-found: ignore
 
+      - name: Verify the configuration history page in Chromium
+        id: history-browser
+        timeout-minutes: 6
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/config-history-browsers
+        run: |
+          python3 -m venv "$RUNNER_TEMP/config-history-venv"
+          browser_python="$RUNNER_TEMP/config-history-venv/bin/python"
+          "$browser_python" -m pip install --disable-pip-version-check playwright==1.61.0
+          "$browser_python" -m playwright install --with-deps --only-shell chromium
+          "$browser_python" -X utf8 -B config-center-server/src/test/fixtures/config_history_browser.py
+
+      - name: Upload history browser fixture outputs
+        if: failure() && steps.history-browser.outcome == 'failure'
+        uses: actions/upload-artifact@v6
+        with:
+          name: config-history-browser
+          path: |
+            target/config-history-*/server.log
+            target/config-history-*/*.png
+          if-no-files-found: ignore
+
       # 即使构建失败，也尽量把测试报告和覆盖率报告带出来，方便回看。
       - name: Upload surefire reports
         if: always()

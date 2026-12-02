@@ -1,5 +1,11 @@
 # 当前状态
 
+## Config-Plan34 · 2026-12-02
+
+GitHub Actions 的 `build-test` 使用当次 `clean verify` 构建的服务端 JAR，启动隔离 H2，运行原有历史页浏览器用例。CI 在 runner 临时目录安装 Playwright 1.61.0 和 Chromium Headless Shell。若浏览器步骤失败，作业失败并归档已有的服务日志和截图。审查基线 `6b8105ec4997251cb4a09b156cf2cffa2a15b6ea` 的 CI 实跑覆盖了构建与 CLI 场景。 [基线 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/46848075619/job/143345381087) · [工作流](../../.github/workflows/ci.yml) · [本机复跑](../../README.md#browse-configuration-history)
+
+在 Windows、JDK 17.0.12、Python 3.14.6 上，使用 Plan33 同指纹的服务端 JAR，Chromium 149.0.7827.55 完整通过精确查询、分页、回滚、版本互比和逐行差异。另用仅缺少历史页入口 HTML 的包副本启动隔离 H2，确认配置数据可读，页面返回 404，用例退出 1，服务进程已退出。原始日志位于 Git 忽略目录 `docs/delete/Config-Plan34/`。交付提交的 Linux 端执行结果见 CI 的 `Verify the configuration history page in Chromium` 步骤。 [CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml)
+
 ## Config-Plan33 · 2026-12-02
 
 本地配置历史页可以比较任意两个已加载的历史版本。两个选择框指定起始版本和对照版本，逐行差异按这个顺序计算。默认对照本次查询的当前快照，选「当前 v…」可返回该快照。审查基线 `7acc0239afd1c2d47de473dce84d71c637560aa0` 的 Edge 实包只有一个选择框。隔离服务独立读回了 v1、v2、v3，选中 v1 时另一侧始终显示 v3。 [页面用法与复跑](../../README.md#browse-configuration-history)

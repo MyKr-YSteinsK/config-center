@@ -238,14 +238,18 @@ Use **加载更早版本** to append up to 50 earlier entries to both selectors.
 
 Open **逐行差异** when the values differ. The view lists removed and added lines from the starting version to the target version. Each change shows its source line number and ending, including CRLF, LF, CR or no ending. After a rollback, equal values can appear under different version numbers.
 
-To reproduce the browser check, build the server JAR, then run the fixture with Python 3.11+, Playwright and its Chromium browser. On Windows, pass `--browser msedge` to use an installed Microsoft Edge instead.
+To reproduce the browser check on Windows, install JDK 17 and use a Python 3.11+ virtual environment. For an installed Microsoft Edge, use `--browser msedge` and omit the Chromium installation command.
 
 ```powershell
+python -m pip install playwright==1.61.0
+python -m playwright install --only-shell chromium
 .\mvnw.cmd -q -B clean verify
 python -X utf8 -B config-center-server/src/test/fixtures/config_history_browser.py
 ```
 
 The fixture starts a loopback H2 server, compares two historical versions after a rollback, and loads 105 versions across three pages. It verifies exact line changes, including a final newline change, and checks desktop and narrow browser viewports. Screenshots and the server log are under `target/config-history-*/`. [Initial page acceptance](docs/project/CURRENT_STATE.md#config-plan30--2026-12-02) · [Pagination acceptance](docs/project/CURRENT_STATE.md#config-plan31--2026-12-02) · [Line diff acceptance](docs/project/CURRENT_STATE.md#config-plan32--2026-12-02) · [Historical pair acceptance](docs/project/CURRENT_STATE.md#config-plan33--2026-12-02)
+
+GitHub Actions runs the fixture in headless Chromium against the JAR built in `build-test`. If the browser step fails, the job uploads the available service log and screenshots as `config-history-browser`. [CI workflow](.github/workflows/ci.yml) · [CI acceptance](docs/project/CURRENT_STATE.md#config-plan34--2026-12-02)
 
 ## Run the demo client
 
