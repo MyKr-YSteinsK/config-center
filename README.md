@@ -284,6 +284,8 @@ The client retries 5xx and network failures and may use a structurally valid cac
 
 Fresh HTTP 200 responses must contain integral `code: 0` and non-null `data`. Configuration data must be an array, while Watch data requires boolean `changed` and a non-negative integral `latestVersion`. A cached body with a missing or unusable ETag remains eligible for transient-failure fallback and sends an unconditional request. Accepting 304 requires a valid cached body and its concrete validator on the request. An ETag returned with the 304 must weakly match that validator. Malformed successful responses are protocol errors. Cache writes use a completed file in the same directory and atomic replacement when supported. The CLI encodes query values once. With the walkthrough data, `--demo.userId=a+b` gives the same allowlist decision as a direct HTTP request using `userId=a%2Bb`.
 
+The demo and export modes both validate the flag name, user ID, Boolean `enabled`, bucket and decision text in an evaluation response. The demo reports an invalid response as `ERROR: evaluate failed` after the configuration read. Export reports the error with the affected batch and keeps its duplicate IDs. [Evaluation response acceptance](docs/project/CURRENT_STATE.md#config-plan39--2026-12-02)
+
 ### Watch recovery
 
 If the service reports a change while the configuration read is failing, the CLI can show the old cached value and keep the update pending. When reads work again, it fetches directly and applies the result even if the service has received no further writes.

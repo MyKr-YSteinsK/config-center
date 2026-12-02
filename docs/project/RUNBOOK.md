@@ -48,6 +48,8 @@ java -jar config-center-client/target/config-center-client-1.0.0.jar --demo.base
 
 配合已经构建的两个 JAR，从项目根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py`。夹具启动一个临时 loopback H2 服务，从检出目录外两次运行复制出的 CLI。第一次根地址读取返回 200。夹具向隔离缓存加入一个类型错误的无关条目，第二次读取核对原条目的 304、旗标评估和进程退出。随后通过只接收指定编码路径前缀的 loopback 代理运行一次 CLI，核对配置、Watch、补读和旗标求值。日志和隔离缓存位于 `target/standalone-cli-*/`。GitHub CI 的 `build-test` 也执行这项检查。
 
+普通模式收到无效的旗标决定时输出 `ERROR: evaluate failed`。导出模式将同类失败写入该批次的 `deduplication.error`，并保留重复记录。两个入口都核对 HTTP 状态、响应字段和请求里的旗标名、用户 ID。
+
 ## Config-Plan20 固定名单的 64 与 256 条带对照
 
 在仓库根使用 JDK 17、Maven Wrapper、Python 3.11+ 和 PATH 上同版本的 `mysqld`、`mysql`、`mysqladmin`、`mysqldump`。夹具需要本地 Git 历史中的审查基线 `c31fedefaf7e101f5d85331a10ca4a9c863489d0`。它归档该提交，只在归档副本更新条带数，从两份源码构建普通 JAR。当前工作树的生产源码不参与实验构建。

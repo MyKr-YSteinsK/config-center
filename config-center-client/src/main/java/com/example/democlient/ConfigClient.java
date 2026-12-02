@@ -149,7 +149,26 @@ public class ConfigClient {
         return new WatchObservation(changedNode.booleanValue(), latestVersionNode.longValue());
     }
 
-    JsonNode requireSuccessfulData(String body, String responseType) {
+    JsonNode requireFeatureEvaluation(ResponseEntity<String> response, String name, String userId) {
+        int status = response.getStatusCode().value();
+        if (status != 200) {
+            throw new HttpRequestFailedException("HTTP_" + status + "_UNEXPECTED_FEATURE_STATUS", status, false);
+        }
+
+        JsonNode data = requireSuccessfulData(response.getBody(), "FEATURE_EVALUATION");
+        JsonNode enabled = data.path("enabled");
+        JsonNode bucket = data.path("bucket");
+        JsonNode decision = data.path("decision");
+        if (!name.equals(data.path("name").textValue()) || !userId.equals(data.path("userId").textValue())
+                || !enabled.isBoolean() || !bucket.isIntegralNumber() || !bucket.canConvertToInt()
+                || bucket.intValue() < -1 || bucket.intValue() > 99
+                || !decision.isTextual() || decision.textValue().isBlank()) {
+            throw new HttpRequestFailedException("invalid feature evaluation", status, false);
+        }
+        return data;
+    }
+
+    private JsonNode requireSuccessfulData(String body, String responseType) {
         if (body == null) {
             throw protocolError(responseType + "_WITHOUT_BODY");
         }

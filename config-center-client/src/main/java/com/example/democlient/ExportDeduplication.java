@@ -22,20 +22,9 @@ final class ExportDeduplication {
         try {
             var response = http.getWithRetry(evaluationUrl.apply(userId), null);
             ReliableHttp.checkInterrupted();
-            if (response.getStatusCode().value() != 200) {
-                return Decision.unavailable("HTTP_" + response.getStatusCode().value() + "_UNEXPECTED_FEATURE_STATUS");
-            }
-            var data = configClient.requireSuccessfulData(response.getBody(), "FEATURE_EVALUATION");
-            var enabled = data.path("enabled");
-            var bucket = data.path("bucket");
-            var decision = data.path("decision");
-            if (!flag.equals(data.path("name").textValue()) || !userId.equals(data.path("userId").textValue())
-                    || !enabled.isBoolean() || !bucket.isIntegralNumber() || !bucket.canConvertToInt()
-                    || bucket.intValue() < -1 || bucket.intValue() > 99
-                    || !decision.isTextual() || decision.textValue().isBlank()) {
-                return Decision.unavailable("invalid feature evaluation");
-            }
-            return new Decision(enabled.booleanValue(), bucket.intValue(), decision.textValue(), null);
+            var data = configClient.requireFeatureEvaluation(response, flag, userId);
+            return new Decision(data.get("enabled").booleanValue(),
+                    data.get("bucket").intValue(), data.get("decision").textValue(), null);
         } catch (HttpRequestFailedException failure) {
             ReliableHttp.checkInterrupted();
             return Decision.unavailable(failure.getMessage());

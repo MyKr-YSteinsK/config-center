@@ -340,7 +340,24 @@ class WatchCliTest {
 
         assertThat(cli.cursors).isEmpty();
         assertThat(cli.configTimes).hasSize(1);
-        assertThat(output).contains("Evaluating feature...", "cacheHit=0, etag304=0").doesNotContain("Watch ended");
+        assertThat(output).contains("Evaluating feature...", "\"enabled\" : false", "cacheHit=0, etag304=0")
+                .doesNotContain("Watch ended", "ERROR: evaluate failed");
+    }
+
+    @Test
+    void oneShotReportsMalformedFeatureDecision(CapturedOutput output) throws Exception {
+        Fixture cli = new Fixture();
+        cli.list(config("old", OLD));
+        cli.featureResponse = ResponseEntity.ok("""
+                {"code":0,"data":{"name":"demo","userId":"user","enabled":"true","bucket":-1,"decision":"allowlist"}}
+                """);
+
+        cli.run(false, 0);
+
+        assertThat(output).contains("source=http-200", "ERROR: evaluate failed: invalid feature evaluation",
+                        "cacheHit=0, etag304=0")
+                .doesNotContain("\"enabled\" : \"true\"");
+        assertThat(cli.cached().body).isEqualTo(OLD);
     }
 
     private static Supplier<ResponseEntity<String>> offline() {
@@ -369,6 +386,9 @@ class WatchCliTest {
         final List<Long> watchTimes = new ArrayList<>();
         final List<Long> sleeps = new ArrayList<>();
         final List<String> validators = new ArrayList<>();
+        ResponseEntity<String> featureResponse = ResponseEntity.ok("""
+                {"code":0,"data":{"name":"demo","userId":"user","enabled":false,"bucket":-1,"decision":"disabled"}}
+                """);
         long elapsedNanos;
         WatchSession.Sleeper sleeper = nanos -> {
             sleeps.add(TimeUnit.NANOSECONDS.toMillis(nanos));
@@ -408,7 +428,7 @@ class WatchCliTest {
         void run(boolean watchEnabled, int rounds) throws Exception {
             HttpFetcher standard = (url, etag) -> {
                 if (url.contains("/evaluate?")) {
-                    return ResponseEntity.ok("{\"code\":0,\"data\":{}}");
+                    return featureResponse;
                 }
                 assertThat(url).isEqualTo(CONFIG_URL);
                 configTimes.add(TimeUnit.NANOSECONDS.toMillis(elapsedNanos));

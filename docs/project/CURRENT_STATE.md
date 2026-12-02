@@ -1,5 +1,19 @@
 # 当前状态
 
+## Config-Plan39 · 2026-12-02
+
+普通 CLI 和导出模式共用旗标求值校验。求值需返回 HTTP 200、匹配请求的精确旗标名和用户 ID、布尔 `enabled`、范围为 -1 至 99 的整数 `bucket`，决定说明须包含非空白字符。 [CLI 用法](../../README.md#run-the-demo-client) · [导出灰度复跑](../../README.md#roll-out-export-deduplication)
+
+隔离 H2 真实返回白名单命中。代理使用这份决定作为样本，将 `enabled` 改成字符串 `"true"`，再以受控 HTTP 200 返回给两个入口。
+
+| 验收 | 实包结果 |
+| --- | --- |
+| 普通模式 | 审查基线 `59c853ba575a2163c1009453ff516a9ee168540a` 打印了异常结果。候选打印 `ERROR: evaluate failed: invalid feature evaluation`，成功的配置读取仍在输出中，进程退出 0。恢复正常响应后，重跑打印布尔决定和白名单桶 -1。 |
+| 导出模式 | 受控异常批次保留 `[record-a, record-a, record-b]`，报告 `invalid feature evaluation`。恢复响应后，同一进程对相同输入输出 `[record-a, record-b]`。 |
+| 正常灰度与故障回退 | `export-rollout` 实包通过关闭、白名单、50% 的桶 49 与 50、回滚和三次求值 503 的逐批结果核对。 |
+
+Windows、JDK 17.0.12 下 Maven `clean verify` 通过服务端 113 项、客户端 116 项。候选客户端 JAR SHA-256 为 `79403415d7493699db0275e2ed3cba897a46c025a9488a91df6551516d0f60f1`。隔离实包日志和故障复跑脚本位于 Git 忽略目录 `docs/delete/Config-Plan39/`。 [CI 工作流](../../.github/workflows/ci.yml)
+
 ## Config-Plan38 · 2026-12-02
 
 CLI 校验配置列表的每一项都是 JSON 对象。这一规则用于在线响应和磁盘缓存，空列表可正常使用。在线响应含非对象元素时报告 `HTTP_200_PROTOCOL_ERROR: CONFIG_ROW_TYPE`。 [CLI 用法](../../README.md#run-the-demo-client) · [Watch 运行手册](RUNBOOK.md#config-plan04-watch-演练)

@@ -122,7 +122,7 @@ public class DemoRunner implements CommandLineRunner {
         try {
             var response = standardHttp.getWithRetry(evalUrl, null);
             ReliableHttp.checkInterrupted();
-            configClient.requireSuccessfulData(response.getBody(), "FEATURE_EVALUATION");
+            configClient.requireFeatureEvaluation(response, featureName, userId);
             System.out.println(mapper.readTree(response.getBody()).toPrettyString());
         } catch (InterruptedException cancelled) {
             throw cancelled;
