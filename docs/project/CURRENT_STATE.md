@@ -1,5 +1,17 @@
 # 当前状态
 
+## Config-Plan40 · 2026-12-02
+
+普通导出和按用户去重都接受标准输入开头的一个 UTF-8 BOM。在 Windows 和 JDK 17.0.12 上，将同组 UTF-8 合成文件重定向给基线和候选客户端 JAR。配置上限 3 和白名单旗标由隔离 H2 实包提供。 [导出使用方式](../../README.md#export-records-with-a-live-configuration-limit)
+
+| 验收 | 审查基线 `96f468c7c80ecfcbac5f9d3228915912f404981f` | 候选实包 |
+| --- | --- | --- |
+| 带 BOM 的首行 | 两种模式均返回原有的无效批次错误。 | 普通导出保留重复的中文 ID。按用户去重取得白名单决定，导出三个不同 ID。引号内的 U+FEFF 在两种模式都按原值导出。 |
+| 后续行及 EOF | 第二行行首的 U+FEFF 触发无效批次错误，第三行正常导出。 | 第二行报告同一错误。第三行无末尾换行，仍正常导出。两种 CLI 退出码均为 0。 |
+| 只含 BOM | 产生一次无效批次错误。 | 按空输入处理，无批次输出，退出码为 0。 |
+
+Maven `clean verify` 通过服务端 113 项、客户端 118 项。新增首行用例先在旧实现复现失败。候选客户端 JAR SHA-256 为 `26b297f0f8e932402f60330ab4d892531ee7bc0c2620b738e21356505ecc799e`。重定向回放脚本及日志位于 Git 忽略目录 `docs/delete/Config-Plan40/`。 [回归入口](RUNBOOK.md#config-plan21-cli-独立-jar)
+
 ## Config-Plan39 · 2026-12-02
 
 普通 CLI 和导出模式共用旗标求值校验。求值需返回 HTTP 200、匹配请求的精确旗标名和用户 ID、布尔 `enabled`、范围为 -1 至 99 的整数 `bucket`，决定说明须包含非空白字符。 [CLI 用法](../../README.md#run-the-demo-client) · [导出灰度复跑](../../README.md#roll-out-export-deduplication)

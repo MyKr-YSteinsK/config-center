@@ -323,6 +323,8 @@ java -jar config-center-client/target/config-center-client-1.0.0.jar --demo.expo
 
 The limit accepts ASCII decimal digits in the range `1..2147483647`. After the `Export policy` line shows the adopted key version and limit, enter a JSON array of string IDs on one UTF-8 line, such as `["r-3","r-1","r-2"]`. The `Export result` line contains the key version and the first two IDs in input order. Duplicate IDs are preserved. Edit the limit in another terminal, wait for the new policy, then submit the same batch again. A missing key or invalid limit at startup produces an explanatory error when you request an export. Export mode watches until standard input ends (Ctrl+Z then Enter on Windows, Ctrl+D on Unix) or Watch encounters a terminal failure.
 
+When redirecting a UTF-8 batch file to either export mode, the file may begin with a single byte-order mark (BOM).
+
 ### Export during a configuration read outage
 
 After building both JARs, run the recovery scenario from the repository root:

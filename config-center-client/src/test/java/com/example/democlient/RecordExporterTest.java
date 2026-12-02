@@ -114,6 +114,27 @@ class RecordExporterTest {
     }
 
     @Test
+    void acceptsOnlyTheLeadingUtf8Bom() throws Exception {
+        exporter.accept("initial", read(List.of(row("limit", 1, "2")), false, false));
+        String lines = "\uFEFF[\"记录\",\"\uFEFFvalue\"]\r\n"
+                + "\uFEFF[\"invalid-later-line\"]\r\n"
+                + "[\"last\"]";
+        exporter.exportLines(new ByteArrayInputStream(lines.getBytes(StandardCharsets.UTF_8)));
+
+        String prefix = "Export result ";
+        var results = buffer.toString(StandardCharsets.UTF_8).lines()
+                .filter(line -> line.startsWith(prefix))
+                .map(line -> line.substring(prefix.length()))
+                .toList();
+        assertThat(results).hasSize(3);
+        assertThat(mapper.readTree(results.get(0))).isEqualTo(
+                mapper.readTree("{\"version\":1,\"ids\":[\"记录\",\"\uFEFFvalue\"]}"));
+        assertThat(mapper.readTree(results.get(1)).path("error").textValue())
+                .isEqualTo("expected a JSON array of string IDs");
+        assertThat(mapper.readTree(results.get(2))).isEqualTo(mapper.readTree("{\"version\":1,\"ids\":[\"last\"]}"));
+    }
+
+    @Test
     void aPipedBatchBeforeTheFirstReadUsesTheInitialPolicyAndExitsOnEof() throws Exception {
         var received = new CountDownLatch(1);
         var input = new ByteArrayInputStream("[\"a\",\"b\"]\n".getBytes(StandardCharsets.UTF_8)) {
@@ -136,14 +157,15 @@ class RecordExporterTest {
         assertThat(lastResult()).isEqualTo(mapper.readTree("{\"version\":4,\"ids\":[\"a\"]}"));
     }
 
-    @Test
-    void emptyInputCanExitBeforeFirstPolicy() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"", "\uFEFF"})
+    void emptyInputCanExitBeforeFirstPolicy(String input) throws Exception {
         var watch = mock(WatchSession.class);
         doAnswer(call -> {
             new CountDownLatch(1).await();
             return null;
         }).when(watch).runUntilCancelled();
-        exporter.run(watch, new ByteArrayInputStream(new byte[0]));
+        exporter.run(watch, new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)));
         assertThat(buffer.size()).isZero();
     }
 

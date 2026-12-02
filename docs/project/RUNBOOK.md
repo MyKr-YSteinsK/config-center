@@ -50,6 +50,8 @@ java -jar config-center-client/target/config-center-client-1.0.0.jar --demo.base
 
 普通模式收到无效的旗标决定时输出 `ERROR: evaluate failed`。导出模式将同类失败写入该批次的 `deduplication.error`，并保留重复记录。两个入口都核对 HTTP 状态、响应字段和请求里的旗标名、用户 ID。
 
+普通导出和按用户去重都支持标准输入开头的一个 UTF-8 BOM。只含 BOM 的输入按空输入处理。可用 `./mvnw -q -B -pl config-center-client -Dtest=RecordExporterTest test` 验证首行、后续行和 EOF。 [导出使用方式](../../README.md#export-records-with-a-live-configuration-limit)
+
 ## Config-Plan20 固定名单的 64 与 256 条带对照
 
 在仓库根使用 JDK 17、Maven Wrapper、Python 3.11+ 和 PATH 上同版本的 `mysqld`、`mysql`、`mysqladmin`、`mysqldump`。夹具需要本地 Git 历史中的审查基线 `c31fedefaf7e101f5d85331a10ca4a9c863489d0`。它归档该提交，只在归档副本更新条带数，从两份源码构建普通 JAR。当前工作树的生产源码不参与实验构建。

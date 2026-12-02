@@ -103,6 +103,12 @@ final class RecordExporter {
 
     void exportLines(InputStream input) throws IOException, InterruptedException {
         var reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8));
+        // A UTF-8 file may start with a BOM before any JSON content.
+        reader.mark(1);
+        if (reader.read() != '\uFEFF') {
+            reader.reset();
+        }
+
         String line;
         while ((line = reader.readLine()) != null) {
             firstRead.await();
