@@ -1,5 +1,13 @@
 # 当前状态
 
+## Config-Plan42 · 2026-12-02
+
+README 的历史页演示接在原有本地操作之后。原步骤只留下 `v1 = 10`。补上的两次保存依次得到 `v2 = 20`、`v3 = 10`。两次隔离 H2 实跑分别使用 Windows PowerShell 5.1 和 PowerShell 7 执行文档原步骤及新增步骤。独立 HTTP 读取确认当前为 v3，历史按 v3、v2、v1 返回，v3 的回滚原因记录了目标版本 1。 [说明正文](../../README.md#browse-configuration-history)
+
+Edge 158.0.4370.45 在两个实例均验证页面默认对照 v2 与 v3，逐行差异显示移除 `20`、新增 `10`。换到 v1 则显示「值相同，版本不同」。历史栏显示回滚、更新、创建及回滚原因，浏览器请求均为同源 GET。
+
+审查基线为 `0589ef6e15a03164a5859608217fcab565ba82c0`。本轮更新文档，沿用服务端 JAR，SHA-256 为 `391c5852471da488f4b282b59960a83a43d6eb9fd43a22a87687e3b6fb69b16c`。本机日志保存在 Git 忽略目录 `docs/delete/Config-Plan42/`。
+
 ## Config-Plan41 · 2026-12-02
 
 修正 README 的 PowerShell 本地演示。旧示例在 Windows PowerShell 5.1 的非交互运行中因网页解析确认而中止。在 PowerShell 7.6.9 中，第一次读取的 ETag 是字符串数组。旧示例直接用该数组作请求头，格式错误被误报为状态 `0`。中间复跑还确认 5.1 默认解码会把旗标决定的中文显示成乱码。 [示例正文](../../README.md#local-walkthrough)

@@ -238,7 +238,43 @@ The example works in Windows PowerShell 5.1 and PowerShell 7. The first read tak
 
 ### Browse configuration history
 
-With the server running locally, enter the exact app, env and key in the history page. The page reads the current configuration and the latest 50 history entries. Use **起始版本** and **对照版本** to compare values and descriptions. The target starts at the current snapshot. Choose an earlier entry to compare two historical versions, or choose **当前 v…** to return to the current snapshot. The history list shows the action, timestamp and reason for each entry. [Open the local history page](http://127.0.0.1:8080/config-history/index.html)
+Complete the [local walkthrough](#local-walkthrough) on a fresh H2 demo first. It saves `db.pool.size` with the value `10` as version 1. In the same PowerShell window, change it to `20` and then restore the value from version 1.
+
+```powershell
+$identity = @{
+  app = "demo-app"
+  env = "dev"
+  key = "db.pool.size"
+}
+$change = $identity + @{
+  value = "20"
+  description = "pool size"
+  expectedVersion = 1
+  reason = "Try a larger pool size"
+}
+$updated = Invoke-RestMethod -Method Post -Uri "$base/api/configs" `
+  -Headers $writeHeaders -ContentType "application/json" -ErrorAction Stop `
+  -Body ($change | ConvertTo-Json)
+
+$restore = $identity + @{
+  targetVersion = 1
+  reason = "Restore the original pool size"
+}
+$restored = Invoke-RestMethod -Method Post -Uri "$base/api/configs/rollback" `
+  -Headers $writeHeaders -ContentType "application/json" -ErrorAction Stop `
+  -Body ($restore | ConvertTo-Json)
+
+$updated.data | Select-Object version, value
+$restored.data | Select-Object version, value
+```
+
+The update returns `v2 = 20`. Restoring the original value creates `v3 = 10` and keeps both earlier versions in the history.
+
+1. Enter `demo-app` in **应用**, `dev` in **环境**, and `db.pool.size` in **配置键**. Click **查询**. [Open the local history page](http://127.0.0.1:8080/config-history/index.html)
+2. The first comparison shows **v2** (`20`) beside **当前 v3** (`10`). Open **逐行差异** to see `20` removed and `10` added. Look for the rollback reason under **v3** in **变更历史**.
+3. Switch **起始版本** to **v1**. Both sides show `10` and the page says **值相同，版本不同**. The two versions record separate saves.
+
+The page reads the latest 50 history entries for the exact app, env and key. Each entry shows the action, timestamp and any recorded reason. Choose a previous entry in **对照版本** to compare two historical versions. Choose **当前 v…** to return to the current snapshot.
 
 If the current configuration and the latest history entry disagree, the page reads both again once. If the second pair still disagrees, the page asks you to run a new search before showing a comparison. [Lookup recovery acceptance](docs/project/CURRENT_STATE.md#config-plan35--2026-12-02)
 
