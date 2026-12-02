@@ -27,6 +27,9 @@ jobs:
       - name: Smoke-test the standalone CLI JAR
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py
 
+      - name: Verify CLI cache when saving fails and after repair
+        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario cache-recovery
+
       - name: Rehearse configuration changes with the standalone CLI
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario config-change
 

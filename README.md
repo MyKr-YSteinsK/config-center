@@ -326,7 +326,9 @@ Remove the argument to use the configured five Watch rounds. A normal no-change 
 
 The client reads and writes `${user.home}/.config-center-client-cache-exact-v1.json`. Both earlier files, `.config-center-client-cache.json` and `.config-center-demo-client-cache.json`, stay on disk. The first request in the new cache generation has no validator and requires an online 200. Confirm that 200 comes from the V4 server for the approved exact name before relying on cached reads. [CLI cutover](docs/project/RUNBOOK.md#config-plan06-精确名称与迁移)
 
-When the cache file is readable as a JSON object, the CLI skips individual entries it cannot decode. Other entries can still supply a validated ETag or a stale fallback on temporary HTTP failures. [Cache recovery acceptance](docs/project/CURRENT_STATE.md#config-plan37--2026-12-02)
+The cache file contains one complete JSON object. If the file is damaged, the CLI shows its path and tries to fetch the configuration from the service. A successful download can replace the damaged file. Within a readable cache object, the CLI skips individual entries it cannot decode. Other entries can still supply a validated ETag or a stale fallback on temporary HTTP failures. [Damaged file and restart acceptance](docs/project/CURRENT_STATE.md#config-plan47--2026-12-03) · [Partial cache recovery](docs/project/CURRENT_STATE.md#config-plan37--2026-12-02)
+
+If the CLI reads a new configuration and prints `WARN: failed to save cache file`, it can use the new value for this run. After a restart while the service is unavailable, it can use the last valid copy saved on disk. Check the reported file and directory, then run the CLI with the service reachable so it can save a fresh copy. [Cache troubleshooting](docs/project/RUNBOOK.md#config-plan21-cli-独立-jar)
 
 The CLI checks that each configuration list entry is a JSON object before caching the list or using it to confirm Watch progress. An HTTP 200 containing a non-object entry produces `HTTP_200_PROTOCOL_ERROR: CONFIG_ROW_TYPE`. [Watch and cache acceptance](docs/project/CURRENT_STATE.md#config-plan38--2026-12-02)
 

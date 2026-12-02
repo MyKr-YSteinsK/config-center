@@ -50,6 +50,10 @@ java -jar config-center-client/target/config-center-client-1.0.0.jar --demo.base
 
 配合已经构建的两个 JAR，从项目根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py`。夹具启动一个临时 loopback H2 服务，从检出目录外两次运行复制出的 CLI。第一次根地址读取返回 200。夹具向隔离缓存加入一个类型错误的无关条目，第二次读取核对原条目的 304、旗标评估和进程退出。随后通过只接收指定编码路径前缀的 loopback 代理运行一次 CLI，核对配置、Watch、补读和旗标求值。日志和隔离缓存位于 `target/standalone-cli-*/`。GitHub CI 的 `build-test` 也执行这项检查。
 
+遇到 `WARN: failed to load cache file`，可按提示的路径定位损坏文件，并在服务可读时重跑。有效的 HTTP 200 可以重建缓存。遇到 `WARN: failed to save cache file`，先检查占用和目录写权限。本次运行可以使用新下载的值。服务不可读时，重启后的客户端只能从上次保存的有效文件读取。恢复文件写入后，再联网取新值并重启，核对能否用缓存验证读取。
+
+在同一夹具命令末尾加 `--scenario cache-recovery`，可用合成数据验证写入失败、服务返回 503、损坏文件及重启。Windows 用打开的文件句柄阻止替换，Linux CI 临时移除隔离缓存目录的写权限。两种方法都允许读取原文件。 [Plan47 实测](CURRENT_STATE.md#config-plan47--2026-12-03)
+
 普通模式收到无效的旗标决定时输出 `ERROR: evaluate failed`。导出模式将同类失败写入该批次的 `deduplication.error`，并保留重复记录。两个入口都核对 HTTP 状态、响应字段和请求里的旗标名、用户 ID。
 
 普通导出和按用户去重都支持标准输入开头的一个 UTF-8 BOM。只含 BOM 的输入按空输入处理。可用 `./mvnw -q -B -pl config-center-client -Dtest=RecordExporterTest test` 验证首行、后续行和 EOF。 [导出使用方式](../../README.md#export-records-with-a-live-configuration-limit)

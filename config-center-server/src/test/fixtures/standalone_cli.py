@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import tempfile
 import threading
@@ -21,6 +22,7 @@ from write_outcome import CONFIGS, JAR, ROOT, request
 
 
 CLIENT_JAR = ROOT / "config-center-client/target/config-center-client-1.0.0.jar"
+CACHE_FILE = ".config-center-client-cache-exact-v1.json"
 SCOPE = {"app": "cli-smoke", "env": "dev"}
 KEY = "cli-fixture-only"
 USER = "smoke-user"
@@ -81,11 +83,11 @@ def smoke_startup_diagnostics(command, home, run, env):
             else:
                 assert "Network request failed" not in output, log
             print(f"{stage}: actionable hint, nonzero exit", flush=True)
-    assert not (home / ".config-center-client-cache-exact-v1.json").exists()
+    assert not (home / CACHE_FILE).exists()
 
 
 def smoke_client(command, home, run, env):
-    cache_file = home / ".config-center-client-cache-exact-v1.json"
+    cache_file = home / CACHE_FILE
     for attempt, source, hits in ((1, "http-200", 0), (2, "etag-304", 1)):
         log = run / f"client-{attempt}.log"
         with LoggedProcess([*command, "--demo.watch.enabled=false"], log,
@@ -333,6 +335,95 @@ def read_proxy(port, blocked_path=None, *, prefix=""):
             worker.join()
 
 
+@contextmanager
+def block_cache_write(cache_file):
+    if os.name == "nt":
+        # An open CRT read handle shares reads but denies replacing the file on Windows.
+        with cache_file.open("rb"):
+            yield
+    else:
+        home = cache_file.parent
+        original_mode = stat.S_IMODE(home.stat().st_mode)
+        home.chmod(original_mode & ~0o222)
+        try:
+            yield
+        finally:
+            home.chmod(original_mode)
+
+
+def read_cache_cli(command, run, env, proxy, stage, *, status, validator=None, expected=None):
+    log = run / f"cache-{stage}.log"
+    before = len(proxy.reads)
+    with LoggedProcess([*command, "--demo.watch.enabled=false"], log, stage=stage,
+                       cwd=run, env=env, stop_timeout=10) as child:
+        code = child.wait(30)
+    reads = [(tag, response) for path, _, tag, response in proxy.reads[before:] if path == CONFIGS]
+    output = log.read_text(encoding="utf-8", errors="replace")
+    _, marker, tail = output.partition("\ninitial fetch: ")
+    headline, _, rendered = tail.partition("\n")
+    print(f"{stage}: exit={code}, list HTTP={reads}, result={headline or 'no configuration'}", flush=True)
+    assert reads == [(validator, status)] * (3 if status == 503 else 1), (reads, log)
+    if expected is None:
+        assert code == 1 and not marker and "HTTP_503 after 3 attempts" in output, log
+    else:
+        source = {200: "http-200", 304: "etag-304", 503: "stale-cache"}[status]
+        assert code == 0 and marker and headline.endswith(f"source={source}"), log
+        body, _ = json.JSONDecoder().raw_decode(rendered)
+        assert body["code"] == 0 and [(row["key"], *config_value(row)) for row in body["data"]] == [
+            (CONFIG_KEY, *expected)], (body, log)
+    return output
+
+
+def cached_etag(cache_file, expected):
+    entry, = json.loads(cache_file.read_text(encoding="utf-8")).values()
+    body = json.loads(entry["body"])
+    assert body["code"] == 0 and [config_value(row) for row in body["data"]] == [expected], body
+    assert entry["etag"], entry
+    return entry["etag"]
+
+
+def play_cache_recovery(port, command, home, run, env, proxy):
+    cache_file = home / CACHE_FILE
+    v1, v2 = (1, "saved-v1"), (2, "updated-v2")
+    assert config_value(seed(port, v1[1]).expect()) == v1
+    read_cache_cli(command, run, env, proxy, "seed", status=200, expected=v1)
+    old_tag = cached_etag(cache_file, v1)
+    old_bytes = cache_file.read_bytes()
+    changed = write_config(port, value=v2[1], expectedVersion=v1[0])
+    assert config_value(changed.expect()) == v2
+
+    with block_cache_write(cache_file):
+        blocked = read_cache_cli(command, run, env, proxy, "blocked-save", status=200, validator=old_tag, expected=v2)
+        assert "WARN: failed to save cache file" in blocked and cache_file.read_bytes() == old_bytes
+        assert not list(home.glob("config-cache-*.tmp")), "Failed save left a temporary file"
+
+    proxy.block_reads.set()
+    read_cache_cli(command, run, env, proxy, "restart-outage", status=503, validator=old_tag, expected=v1)
+    assert cache_file.read_bytes() == old_bytes
+    proxy.block_reads.clear()
+    restored = read_cache_cli(command, run, env, proxy, "restore-save", status=200, validator=old_tag, expected=v2)
+    assert "WARN: failed to save cache file" not in restored
+    new_tag = cached_etag(cache_file, v2)
+    assert new_tag != old_tag
+
+    # A valid prefix followed by another JSON value is a corrupted cache file.
+    damaged = cache_file.read_bytes() + b"\n{}"
+    cache_file.write_bytes(damaged)
+    proxy.block_reads.set()
+    damaged_outage = read_cache_cli(command, run, env, proxy, "damaged-outage", status=503)
+    assert cache_file.read_bytes() == damaged
+    proxy.block_reads.clear()
+    repaired = read_cache_cli(command, run, env, proxy, "damaged-online", status=200, expected=v2)
+    assert cached_etag(cache_file, v2) == new_tag
+    read_cache_cli(command, run, env, proxy, "restart-after-repair", status=304, validator=new_tag, expected=v2)
+
+    assert f"WARN: failed to save cache file {cache_file}" in blocked
+    assert "After restart, offline reads use the last saved copy if available." in blocked
+    for output in (damaged_outage, repaired):
+        assert f"WARN: failed to load cache file {cache_file}" in output
+        assert "The client will try to read configuration from the service." in output
+
+
 def play_export_recovery(port, command, run, env, proxy):
     v1, v2, invalid = (1, "10"), (2, "20"), (3, "invalid")
     first = write_config(port, value=v1[1])
@@ -481,9 +572,10 @@ def serve_local_h2(java, run):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scenario", choices=("smoke", "config-change", "export", "export-recovery", "export-rollout"),
+    parser.add_argument("--scenario", choices=("smoke", "config-change", "cache-recovery",
+                                                "export", "export-recovery", "export-rollout"),
                         default="smoke",
-                        help="exercise standalone reads, watched changes, or configuration-driven exports")
+                        help="exercise standalone reads, cache recovery, watched changes, or exports")
     args = parser.parse_args()
     if not __debug__:
         parser.error("Run without Python optimization to keep the acceptance checks enabled.")
@@ -505,6 +597,10 @@ def main():
         cli = client_command(java, isolated_jar, port)
         if args.scenario == "config-change":
             play_config_change(port, cli, run, env, seed(port, "10"))
+        elif args.scenario == "cache-recovery":
+            with read_proxy(port, CONFIGS) as proxy:
+                play_cache_recovery(port, client_command(java, isolated_jar, proxy.server_port), client_home,
+                                    run, env, proxy)
         elif args.scenario == "export":
             play_export(port, cli, run, env)
         elif args.scenario == "export-recovery":
