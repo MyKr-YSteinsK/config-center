@@ -40,8 +40,8 @@ class Reply:
         return self.body["data"]
 
 
-def request(port, method, route, body=None, headers=None):
-    client = http.client.HTTPConnection("127.0.0.1", port, timeout=8)
+def request(port, method, route, body=None, headers=None, *, timeout=8):
+    client = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
         client.request(method, route, body=body, headers=headers or {})
         response = client.getresponse()

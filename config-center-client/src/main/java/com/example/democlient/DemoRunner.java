@@ -88,7 +88,12 @@ public class DemoRunner implements CommandLineRunner {
             if (watchEnabled && rounds > 0) {
                 watchSession(configUrl, output::print).run(rounds);
             } else {
-                output.print("initial fetch", configClient.fetchConfigs(configUrl));
+                var read = configClient.readConfigs(configUrl);
+                output.print("initial fetch", read.result());
+                var fallback = read.fallbackFailure();
+                if (fallback != null && fallback.traceId() != null) {
+                    System.err.println("WARN: configuration read used cached data: " + fallback.displayMessage());
+                }
             }
             evaluateFeature();
         } catch (HttpRequestFailedException failure) {
@@ -141,7 +146,7 @@ public class DemoRunner implements CommandLineRunner {
             throw cancelled;
         } catch (Exception failure) {
             ReliableHttp.checkInterrupted();
-            System.out.println("ERROR: evaluate failed: " + failure.getMessage());
+            System.out.println("ERROR: evaluate failed: " + HttpRequestFailedException.displayMessage(failure));
         }
     }
 

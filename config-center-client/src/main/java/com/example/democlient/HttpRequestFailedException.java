@@ -1,14 +1,20 @@
 package com.example.democlient;
 
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.ResourceAccessException;
 
 import java.net.ConnectException;
 import java.net.UnknownHostException;
+import java.util.regex.Pattern;
 
 public class HttpRequestFailedException extends RuntimeException {
 
+    private static final Pattern DISPLAYABLE_TRACE = Pattern.compile("[A-Za-z0-9._-]{1,128}");
+
     private final Integer statusCode;
     private final FailureKind kind;
+    private final String traceId;
 
     public HttpRequestFailedException(String message, Integer statusCode, boolean cacheFallbackAllowed) {
         this(message, statusCode, cacheFallbackAllowed, null);
@@ -20,17 +26,40 @@ public class HttpRequestFailedException extends RuntimeException {
 
     public HttpRequestFailedException(
             String message, Integer statusCode, boolean cacheFallbackAllowed, Throwable cause) {
-        this(message, statusCode, cacheFallbackAllowed ? FailureKind.TRANSIENT : FailureKind.TERMINAL, cause);
+        this(message, statusCode, cacheFallbackAllowed, cause, HttpHeaders.EMPTY);
     }
 
-    private HttpRequestFailedException(String message, Integer statusCode, FailureKind kind, Throwable cause) {
+    HttpRequestFailedException(String message, Integer statusCode, boolean cacheFallbackAllowed,
+                               Throwable cause, HttpHeaders headers) {
+        this(message, statusCode, cacheFallbackAllowed ? FailureKind.TRANSIENT : FailureKind.TERMINAL,
+                cause, traceFrom(headers));
+    }
+
+    private HttpRequestFailedException(String message, Integer statusCode, FailureKind kind,
+                                       Throwable cause, String traceId) {
         super(message, cause);
         this.statusCode = statusCode;
         this.kind = kind;
+        this.traceId = traceId;
+    }
+
+    static HttpRequestFailedException forResponse(String message, ResponseEntity<?> response, boolean cacheFallbackAllowed) {
+        return new HttpRequestFailedException(message, response.getStatusCode().value(),
+                cacheFallbackAllowed, null, response.getHeaders());
+    }
+
+    private static String traceFrom(HttpHeaders headers) {
+        var values = headers.get("X-Trace-Id");
+        if (values == null || values.size() != 1) {
+            return null;
+        }
+        String value = values.get(0);
+        return value != null && DISPLAYABLE_TRACE.matcher(value).matches() ? value : null;
     }
 
     static HttpRequestFailedException circuitOpen(String breakerSnapshot) {
-        return new HttpRequestFailedException("CIRCUIT_OPEN: " + breakerSnapshot, null, FailureKind.CIRCUIT_OPEN, null);
+        return new HttpRequestFailedException("CIRCUIT_OPEN: " + breakerSnapshot,
+                null, FailureKind.CIRCUIT_OPEN, null, null);
     }
 
     public Integer getStatusCode() {
@@ -45,17 +74,26 @@ public class HttpRequestFailedException extends RuntimeException {
         return kind != FailureKind.TERMINAL;
     }
 
+    String traceId() {
+        return traceId;
+    }
+
+    static String displayMessage(Throwable failure) {
+        return failure instanceof HttpRequestFailedException http ? http.displayMessage() : failure.getMessage();
+    }
+
     String displayMessage() {
+        String message = traceId == null ? getMessage() : getMessage() + ", traceId=" + traceId;
         if (getCause() instanceof ResourceAccessException transport) {
             Throwable problem = transport.getMostSpecificCause();
             if (problem instanceof ConnectException) {
-                return getMessage() + ". Check that Config Center is running and the port in --demo.baseUrl is correct.";
+                return message + ". Check that Config Center is running and the port in --demo.baseUrl is correct.";
             }
             if (problem instanceof UnknownHostException) {
-                return getMessage() + ". Check the host name in --demo.baseUrl.";
+                return message + ". Check the host name in --demo.baseUrl.";
             }
         }
-        return getMessage();
+        return message;
     }
 
     private enum FailureKind { TRANSIENT, CIRCUIT_OPEN, TERMINAL }

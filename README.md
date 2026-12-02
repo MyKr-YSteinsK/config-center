@@ -336,6 +336,8 @@ Fresh HTTP 200 responses must contain integral `code: 0` and non-null `data`. Co
 
 The demo and export modes both validate the flag name, user ID, Boolean `enabled`, bucket and decision text in an evaluation response. The demo reports an invalid response as `ERROR: evaluate failed` after the configuration read. Export reports the error with the affected batch and keeps its duplicate IDs. [Evaluation response acceptance](docs/project/CURRENT_STATE.md#config-plan39--2026-12-02)
 
+When an HTTP failure includes a usable `X-Trace-Id` response header, the CLI includes `traceId=…` in its diagnostic. A Watch can receive HTTP 429 when requests are arriving too fast or when no waiting slot is available. With the two server loggers set to `DEBUG`, searching for the same ID shows which limit rejected the request. [Watch logs and rejection counters](docs/project/RUNBOOK.md#config-plan12-watch-异步回包与限流)
+
 ### Watch recovery
 
 If the service reports a change while the configuration read is failing, the CLI can show the old cached value and keep the update pending. When reads work again, it fetches directly and applies the result even if the service has received no further writes.

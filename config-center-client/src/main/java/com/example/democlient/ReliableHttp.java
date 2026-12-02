@@ -76,17 +76,17 @@ public class ReliableHttp implements HttpFetcher {
                         backoff(attempt);
                         continue;
                     }
-                    throw new HttpRequestFailedException(
-                            "HTTP_" + status + " after " + attempt + " attempts", status, true);
+                    throw HttpRequestFailedException.forResponse(
+                            "HTTP_" + status + " after " + attempt + " attempts", response, true);
                 }
 
                 // 4xx（包括 429）证明服务可达，不污染仅描述可用性的断路器。
                 breaker.recordSuccess();
                 if (status == 429) {
-                    throw new HttpRequestFailedException("HTTP_429_TOO_MANY_REQUESTS", status, false);
+                    throw HttpRequestFailedException.forResponse("HTTP_429_TOO_MANY_REQUESTS", response, false);
                 }
 
-                throw new HttpRequestFailedException("HTTP_" + status, status, false);
+                throw HttpRequestFailedException.forResponse("HTTP_" + status, response, false);
             } catch (HttpRequestFailedException e) {
                 throw e;
             } catch (ResourceAccessException e) {

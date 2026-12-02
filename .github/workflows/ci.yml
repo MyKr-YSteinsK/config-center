@@ -39,12 +39,17 @@ jobs:
       - name: Verify feature rollout and rollback on exported records
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-rollout
 
+      - name: Verify Watch rejection reasons and CLI trace IDs
+        run: python3 -B config-center-server/src/test/fixtures/watch_rate_limit.py --check-cli
+
       - name: Upload CLI fixture logs
         if: failure()
         uses: actions/upload-artifact@v6
         with:
           name: standalone-cli-logs
-          path: target/standalone-cli-*/*.log
+          path: |
+            target/standalone-cli-*/*.log
+            target/watch-limit-*/*.log
           if-no-files-found: ignore
 
       - name: Verify the configuration history page in Chromium

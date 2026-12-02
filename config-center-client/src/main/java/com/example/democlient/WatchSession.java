@@ -164,7 +164,7 @@ final class WatchSession {
 
     private void reportEnd(String reason, Throwable failure) {
         System.out.println("Watch ended: reason=" + reason + ", " + progress() + recoveryTime()
-                + (failure == null ? "" : ", failure=" + failure.getMessage())
+                + (failure == null ? "" : ", failure=" + HttpRequestFailedException.displayMessage(failure))
                 + (terminalFailureStage == null ? "" : ", failureStage=" + terminalFailureStage));
     }
 

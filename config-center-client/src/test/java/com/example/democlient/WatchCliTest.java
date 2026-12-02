@@ -254,7 +254,9 @@ class WatchCliTest {
     void terminalClientErrorsStopWithoutRecovery(int status, String stage, CapturedOutput output) {
         Fixture cli = new Fixture();
         String message = status == 429 ? "HTTP_429_TOO_MANY_REQUESTS" : "HTTP_" + status;
-        var failure = new HttpRequestFailedException(message, status, false);
+        String trace = "trace-" + stage;
+        var failure = HttpRequestFailedException.forResponse(
+                message, ResponseEntity.status(status).header("X-Trace-Id", trace).build(), false);
         Supplier<ResponseEntity<String>> fail = () -> { throw failure; };
         boolean initial = stage.equals("initial-fetch");
         boolean poll = stage.equals("watch-poll");
@@ -288,7 +290,7 @@ class WatchCliTest {
         };
         assertThat(output.getOut().lines().filter(line -> line.startsWith("Watch ended:")).toList())
                 .containsExactly("Watch ended: reason=terminal-error, " + progress
-                        + ", failure=" + message + ", failureStage=" + stage);
+                        + ", failure=" + message + ", traceId=" + trace + ", failureStage=" + stage);
         assertThat(output).doesNotContain("Evaluating feature...", "Watch recovery pending", "Using stale configuration");
     }
 
@@ -298,7 +300,8 @@ class WatchCliTest {
         Fixture cli = new Fixture();
         cli.initiallyConfirmOldConfig(1);
         cli.watch(true, 2);
-        cli.list(ResponseEntity.ok("{\"code\":0,\"data\":" + data + "}"));
+        cli.list(ResponseEntity.ok().header("X-Trace-Id", "trace-malformed-refresh")
+                .body("{\"code\":0,\"data\":" + data + "}"));
 
         String message = "HTTP_200_PROTOCOL_ERROR: " + detail;
         var error = assertThrows(HttpRequestFailedException.class, () -> cli.run(2));
@@ -309,8 +312,8 @@ class WatchCliTest {
         assertThat(cli.cached().body).isEqualTo(OLD);
         assertThat(cli.cached().etag).isEqualTo("\"old\"");
         assertThat(output).contains("Watch ended: reason=terminal-error, observedRevision=2, confirmedCursor=1,"
-                        + " pendingSync=true, source=etag-304, failure=" + message + ","
-                        + " failureStage=watch-refresh")
+                        + " pendingSync=true, source=etag-304, failure=" + message
+                        + ", traceId=trace-malformed-refresh, failureStage=watch-refresh")
                 .doesNotContain("Using stale configuration", "Evaluating feature...");
     }
 
@@ -348,13 +351,14 @@ class WatchCliTest {
     void oneShotReportsMalformedFeatureDecision(CapturedOutput output) throws Exception {
         Fixture cli = new Fixture();
         cli.list(config("old", OLD));
-        cli.featureResponse = ResponseEntity.ok("""
+        cli.featureResponse = ResponseEntity.ok().header("X-Trace-Id", "trace-malformed-feature").body("""
                 {"code":0,"data":{"name":"demo","userId":"user","enabled":"true","bucket":-1,"decision":"allowlist"}}
                 """);
 
         cli.run(false, 0);
 
-        assertThat(output).contains("source=http-200", "ERROR: evaluate failed: invalid feature evaluation",
+        assertThat(output).contains("source=http-200", "ERROR: evaluate failed: invalid feature evaluation,"
+                        + " traceId=trace-malformed-feature",
                         "cacheHit=0, etag304=0")
                 .doesNotContain("\"enabled\" : \"true\"");
         assertThat(cli.cached().body).isEqualTo(OLD);

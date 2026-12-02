@@ -1,5 +1,17 @@
 # 当前状态
 
+## Config-Plan46 · 2026-12-03
+
+CLI 在收到带可用追踪号的 HTTP 错误时，把 `traceId` 打到诊断里。服务端可按该号在 DEBUG 日志中区分请求发得太快和 Watch 等待位已满。审查基线 `5899d917895f1c994dbb87e7b9eeff2e2db4903b` 的两组隔离 H2 实包均在 HTTP 响应中带号，旧 CLI 摘要仅有 429 和失败阶段。 [排查方法](RUNBOOK.md#config-plan12-watch-异步回包与限流)
+
+| 场景 | Windows 隔离实包结果 |
+| --- | --- |
+| 普通限流 | 第一条 Watch 等待到期正常返回 200；后续直接请求和 CLI 各收到 429。CLI 以 1 退出，报告 `watch-poll` 和 `dce516d2107e4078a94bf9d5ad88a896`。服务日志同号记录 `Rate limit rejected request`，普通拒绝由 1 增至 2，容量拒绝为 0。 |
+| Watch 等待位已满 | 保留一条正在等待的请求，再用直接请求和 CLI 各触发一次 429。CLI 同样以 1 退出，报告 `watch-poll` 和 `a865d3bdda494c75bb1d7bafb5ae4c86`。服务日志同号记录 `Watch waiting limit rejected request`，容量拒绝由 1 增至 2，普通拒绝为 0。先前登记的请求在保存后返回 200 和 revision 1，等待位归零。 |
+| 兼容回归 | 旧夹具默认模式也通过。Java 测试核对 429 的三种失败阶段、重试耗尽后显示最后一次响应号、编号缺失或格式不适用时的表现，以及导出的批次错误字段仍采用原消息。 |
+
+Windows、JDK 17.0.12 上 Maven 通过服务端 113 项和客户端 128 项。候选服务端 JAR SHA-256 为 `25ca46e44e3ce617994b7a8df54f7ee0b8ceeb24ee1bd1d37a39b2ba5747f1a1`，客户端为 `a0b402bb14e109a3bae436416dd654d3b0f420b0decd0a6f5ad1c409d6324dd1`。基线、默认夹具和 CLI 版日志在 Git 忽略目录 `docs/delete/Config-Plan46/`。两组 CLI 检查加入 H2 构建作业。 [CI 工作流](../../.github/workflows/ci.yml)
+
 ## Config-Plan45 · 2026-12-02
 
 将并发保存、写入回信丢失、原编号重试和历史页核对串为实包浏览器回归。审查基线 `76741d8de65a57e2577262bb5114a4e3d8fdaec3`。同一服务端 JAR 分别连接独立内存 H2 和 loopback MySQL 8.0.46，使用 Windows、JDK 17.0.12 与 Edge 158.0.4370.45。 [历史页说明](../../README.md#follow-a-save-in-the-history-page)

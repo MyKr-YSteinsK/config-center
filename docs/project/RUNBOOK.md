@@ -123,6 +123,10 @@ python -B config-center-server/src/test/fixtures/watch_rate_limit.py
 
 查看 `docs/delete/Config-Plan12/watch-limit-*/` 中的 JVM 日志。夹具输出 JAR 指纹、dispatch、HTTP 状态、trace 和现有指标。前一个 Watch 的等待位证明首次进入已准入，同一条请求回包前后的普通拒绝计数用于判断实际副作用。提交后通知和容量拒绝在同一实包中分别核对。 [验收记录](CURRENT_STATE.md#config-plan12--2026-12-01)
 
+客户端报 429 时，按 `traceId=` 后的编号查服务端日志。需要复查时，把 `com.example.configcenter.web.RateLimitInterceptor` 和 `com.example.configcenter.service.ConfigWatchNotifier` 的日志级别设为 `DEBUG`。`Rate limit rejected request` 表示该类请求发得太快，对应 `config_center_rate_limit_blocked`。`Watch waiting limit rejected request` 表示等待位已满，对应 `config_center_watch_rejected`。两个计数是进程内累计值，单次拒绝用同一个追踪号核对。
+
+构建当前服务端与客户端 JAR 后，在上述夹具命令末尾加 `--check-cli`，可让同一测试用真实 CLI 触发这两种错误并核对同号日志。日志位于 `target/watch-limit-*/`。 [Plan46 实测](CURRENT_STATE.md#config-plan46--2026-12-03)
+
 ## Config-Plan11 MySQL 配置并发写入基线
 
 本节是 64 条带的历史实验。完整复跑使用 [Plan11 交付的源码及夹具](https://github.com/MyKr-YSteinsK/config-center/tree/d7788ff70d5de728673ff9ac3dbf0b200bdcecf8)。

@@ -3,6 +3,8 @@ package com.example.configcenter.service;
 import com.example.configcenter.dto.ApiResponse;
 import com.example.configcenter.dto.response.ConfigWatchDto;
 import com.example.configcenter.exception.ErrorCode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
@@ -21,6 +23,8 @@ import java.util.concurrent.atomic.LongAdder;
  */
 @Component
 public class ConfigWatchNotifier {
+
+    private static final Logger log = LoggerFactory.getLogger(ConfigWatchNotifier.class);
 
     private final ConfigWatchProperties properties;
     private final Object monitor = new Object();
@@ -55,6 +59,7 @@ public class ConfigWatchNotifier {
                     || (namespaceWaiters != null
                     && namespaceWaiters.size() >= properties.getMaxPendingPerNamespace())) {
                 rejectedCount.increment();
+                log.debug("Watch waiting limit rejected request");
                 result.setResult(tooManyPendingWaiters(traceId));
                 return Registration.rejected(result);
             }

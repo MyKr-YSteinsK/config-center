@@ -5,6 +5,8 @@ import com.example.configcenter.exception.ErrorCode;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.stereotype.Component;
@@ -21,6 +23,7 @@ import java.util.concurrent.atomic.LongAdder;
 @Component
 public class RateLimitInterceptor implements HandlerInterceptor {
 
+    private static final Logger log = LoggerFactory.getLogger(RateLimitInterceptor.class);
     private static final String ADMITTED_ATTRIBUTE = RateLimitInterceptor.class.getName() + ".admitted";
 
     private final RateLimitProperties props;
@@ -57,6 +60,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
 
         if (!bucket.tryConsume(1)) {
             blockedCount.increment();
+            log.debug("Rate limit rejected request");
             throw new BizException(ErrorCode.RATE_LIMIT, "请求过于频繁，请稍后再试");
         }
 

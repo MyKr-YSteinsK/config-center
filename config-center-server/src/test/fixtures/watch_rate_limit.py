@@ -1,14 +1,17 @@
 """Exercise Watch dispatch through real loopback HTTP with an isolated H2 JAR."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 import time
 
 from jar_process import LoggedProcess, resolve_java
+from standalone_cli import CLIENT_JAR
 from write_outcome import CONFIGS, JAR, ROOT, TRACE, request
 
 
@@ -43,7 +46,7 @@ def await_pending(port, future):
 
 def watch(port, trace, timeout):
     return request(port, "GET", f"{WATCH}?app={APP}&env={ENV}&sinceVersion=0&timeoutSeconds={timeout}",
-                   headers={TRACE: trace})
+                   headers={TRACE: trace}, timeout=timeout + 5)
 
 
 def check_response(reply, trace, status, data=None, *, baseline_masked=False):
@@ -63,7 +66,31 @@ def check_dispatch(log, requests, async_responses):
         print(line, flush=True)
 
 
-def timeout_case(port, log, pool, baseline):
+def check_cli_rejection(port, log, reason, *, java, run, env):
+    home = run / (log.stem + "-home")
+    home.mkdir()
+    cli_log = run / (log.stem + "-cli.log")
+    command = [str(java), f"-Duser.home={home}", "-jar", str(CLIENT_JAR), "--spring.config.location=classpath:/",
+               f"--demo.baseUrl=http://127.0.0.1:{port}", f"--demo.app={APP}", f"--demo.env={ENV}",
+               "--demo.watch.enabled=true", "--demo.watch.rounds=1", "--demo.watch.timeoutSeconds=1"]
+    with LoggedProcess(command, cli_log, stage=f"CLI {reason}", cwd=run, env=env, stop_timeout=10) as child:
+        code = child.wait(30)
+    output = cli_log.read_text(encoding="utf-8", errors="replace")
+    summaries = [line for line in output.splitlines() if line.startswith("Watch ended:")]
+    assert code != 0 and len(summaries) == 1 and "Watch recovery pending" not in output, cli_log
+    summary = summaries[0]
+    assert summary.startswith("Watch ended: reason=terminal-error,"), summary
+    assert ", failure=HTTP_429_TOO_MANY_REQUESTS," in summary, summary
+    assert summary.endswith(", failureStage=watch-poll"), summary
+    match = re.search(r", traceId=([a-f0-9]{32}),", summary)
+    assert match, summary
+    matching = [line for line in log.read_text(encoding="utf-8", errors="replace").splitlines()
+                if f"traceId={match[1]} " in line and line.endswith(reason)]
+    assert len(matching) == 1, (summary, log, matching)
+    print(f"{summary}\n{matching[0]}\nCLI exited {code}", flush=True)
+
+
+def timeout_case(port, log, pool, baseline, cli_check):
     trace = "plan12-timeout"
     pending = pool.submit(watch, port, trace, 3)
     await_pending(port, pending)
@@ -79,15 +106,24 @@ def timeout_case(port, log, pool, baseline):
     check_response(watch(port, trace, 1), trace, 429)
     check_dispatch(log, 2, 1)
     check_metrics(port, (1 + int(baseline), 0, 0, 0))
+    if cli_check:
+        cli_check(port, log, "Rate limit rejected request")
+        check_dispatch(log, 3, 1)
+        check_metrics(port, (2, 0, 0, 0))
 
 
-def capacity_case(port, log, pool, baseline):
+def capacity_case(port, log, pool, baseline, cli_check):
     trace = "plan12-change"
-    pending = pool.submit(watch, port, trace, 7)
+    pending = pool.submit(watch, port, trace, 30 if cli_check else 7)
     await_pending(port, pending)
     capacity_trace = "plan12-full"
     check_response(watch(port, capacity_trace, 1), capacity_trace, 429, baseline_masked=baseline)
     check_metrics(port, (int(baseline), 1, 1, 1))
+    rejections = 1
+    if cli_check:
+        cli_check(port, log, "Watch waiting limit rejected request")
+        rejections += 1
+        check_metrics(port, (0, rejections, 1, 1))
     assert not pending.done()
     saved = request(port, "POST", CONFIGS,
                     json.dumps(dict(app=APP, env=ENV, key="test-key", value="test-value")),
@@ -98,28 +134,35 @@ def capacity_case(port, log, pool, baseline):
         check_response(reply, trace, 429, baseline_masked=True)
     else:
         check_response(reply, trace, 200, {"changed": True, "latestVersion": 1})
-    check_dispatch(log, 2, 2)
-    check_metrics(port, (2 * int(baseline), 1, 0, 0))
+    check_dispatch(log, 1 + rejections, 1 + rejections)
+    check_metrics(port, (2 * int(baseline), rejections, 0, 0))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jar", type=Path, default=JAR)
-    parser.add_argument("--baseline", action="store_true", help="expect redispatch to reach ordinary rate limiting")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--baseline", action="store_true", help="expect redispatch to reach ordinary rate limiting")
+    mode.add_argument("--check-cli", action="store_true", help="match CLI traces to both server rejection reasons")
     args = parser.parse_args()
     jar = args.jar.resolve()
     if not jar.is_file():
         parser.error("Build the packaged server first.")
-    qa = ROOT / "docs/delete/Config-Plan12"
+    if args.check_cli and not CLIENT_JAR.is_file():
+        parser.error("Build the packaged client first.")
+    qa = ROOT / ("target" if args.check_cli else "docs/delete/Config-Plan12")
     qa.mkdir(parents=True, exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="watch-limit-", dir=qa))
     print(f"Evidence: {run}\nJAR SHA-256: {hashlib.sha256(jar.read_bytes()).hexdigest()}", flush=True)
+    if args.check_cli:
+        print(f"CLI JAR SHA-256: {hashlib.sha256(CLIENT_JAR.read_bytes()).hexdigest()}", flush=True)
     java = resolve_java()
     excluded = ("SPRING_", "SERVER_", "SECURITY_", "LOGGING_", "MANAGEMENT_", "RATE_LIMIT_",
-                "CONFIG_WATCH_", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
+                "CONFIG_WATCH_", "DEMO_", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith(excluded)}
     env["JAVA_TOOL_OPTIONS"] = f'-Djava.io.tmpdir="{run.as_posix()}" -Dfile.encoding=UTF-8'
-    for case, tokens in ((timeout_case, 1), (capacity_case, 2)):
+    cli_check = partial(check_cli_rejection, java=java, run=run, env=env) if args.check_cli else None
+    for case, tokens in ((timeout_case, 1), (capacity_case, 3 if args.check_cli else 2)):
         log = run / (case.__name__ + ".log")
         command = [str(java), "-jar", str(jar), "--spring.profiles.active=local",
                    "--spring.config.location=classpath:/", "--server.address=127.0.0.1", "--server.port=0",
@@ -130,11 +173,14 @@ def main():
                    "--logging.level.org.springframework.web.servlet.DispatcherServlet=DEBUG",
                    f"--security.api-keys[0].key={API_KEY}",
                    f"--security.api-keys[0].app={APP}", f"--security.api-keys[0].env={ENV}"]
+        if args.check_cli:
+            command.extend(("--logging.level.com.example.configcenter.web.RateLimitInterceptor=DEBUG",
+                            "--logging.level.com.example.configcenter.service.ConfigWatchNotifier=DEBUG"))
         child = LoggedProcess(command, log, stage=case.__name__, cwd=ROOT, env=env, stop_timeout=15)
         with child.serving(80) as port, ThreadPoolExecutor(max_workers=1) as pool:
             print(f"{case.__name__}, capacity={tokens}, refill=0, port={port}", flush=True)
             check_metrics(port, (0, 0, 0, 0))
-            case(port, log, pool, args.baseline)
+            case(port, log, pool, args.baseline, cli_check)
 
 
 if __name__ == "__main__":

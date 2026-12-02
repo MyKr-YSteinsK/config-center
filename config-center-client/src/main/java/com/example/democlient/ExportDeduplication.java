@@ -27,6 +27,9 @@ final class ExportDeduplication {
                     data.get("bucket").intValue(), data.get("decision").textValue(), null);
         } catch (HttpRequestFailedException failure) {
             ReliableHttp.checkInterrupted();
+            if (failure.traceId() != null) {
+                System.err.println("WARN: export feature evaluation failed: " + failure.displayMessage());
+            }
             return Decision.unavailable(failure.getMessage());
         }
     }

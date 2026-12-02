@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -62,7 +63,8 @@ class ReliableHttpTest {
     @ParameterizedTest
     @ValueSource(ints = {400, 403, 404, 429})
     void clientErrors_failWithoutRetry(int status) {
-        when(exchange()).thenReturn(ResponseEntity.status(status).body("error"));
+        String trace = "trace-http-" + status;
+        when(exchange()).thenReturn(ResponseEntity.status(status).header("X-Trace-Id", trace).body("error"));
 
         HttpRequestFailedException error = assertThrows(
                 HttpRequestFailedException.class,
@@ -70,6 +72,9 @@ class ReliableHttpTest {
         );
 
         assertEquals(status, error.getStatusCode());
+        String message = status == 429 ? "HTTP_429_TOO_MANY_REQUESTS" : "HTTP_" + status;
+        assertEquals(message, error.getMessage());
+        assertEquals(message + ", traceId=" + trace, error.displayMessage());
         assertFalse(error.isCacheFallbackAllowed());
         assertTrue(sleeps.isEmpty());
         verify(restOperations).exchange(
@@ -117,7 +122,9 @@ class ReliableHttpTest {
 
     @Test
     void exhaustedServerErrors_allowCacheFallback() {
-        when(exchange()).thenReturn(ResponseEntity.status(500).body("error"));
+        when(exchange()).thenReturn(ResponseEntity.status(500).header("X-Trace-Id", "first").body("error"),
+                ResponseEntity.status(500).header("X-Trace-Id", "second").body("error"),
+                ResponseEntity.status(500).header("X-Trace-Id", "third").body("error"));
 
         HttpRequestFailedException error = assertThrows(
                 HttpRequestFailedException.class,
@@ -125,9 +132,24 @@ class ReliableHttpTest {
         );
 
         assertTrue(error.isCacheFallbackAllowed());
+        assertEquals("HTTP_500 after 3 attempts", error.getMessage());
+        assertEquals("HTTP_500 after 3 attempts, traceId=third", error.displayMessage());
         assertEquals(2, sleeps.size());
         verify(restOperations, times(3)).exchange(
                 eq(URI.create("http://test")), eq(HttpMethod.GET), any(HttpEntity.class), eq(String.class));
+    }
+
+    @Test
+    void traceRequiresOneBoundedTokenFromTheHeader() {
+        for (ResponseEntity<?> response : List.of(
+                ResponseEntity.status(429).body("{\"traceId\":\"body-id\"}"),
+                ResponseEntity.status(429).header("X-Trace-Id", "one", "two").build(),
+                ResponseEntity.status(429).header("X-Trace-Id", "two words").build(),
+                ResponseEntity.status(429).header("X-Trace-Id", "a".repeat(129)).build())) {
+            var failure = HttpRequestFailedException.forResponse("HTTP_429_TOO_MANY_REQUESTS", response, false);
+            assertNull(failure.traceId());
+            assertEquals(failure.getMessage(), failure.displayMessage());
+        }
     }
 
     @Test

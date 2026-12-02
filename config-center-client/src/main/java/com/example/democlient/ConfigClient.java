@@ -56,23 +56,23 @@ public class ConfigClient {
         int status = response.getStatusCode().value();
         if (status == 304) {
             if (cached == null) {
-                throw new HttpRequestFailedException("HTTP_304_WITHOUT_VALID_CACHE", 304, false);
+                throw HttpRequestFailedException.forResponse("HTTP_304_WITHOUT_VALID_CACHE", response, false);
             }
             if (validator == null) {
-                throw new HttpRequestFailedException("HTTP_304_WITHOUT_REQUEST_VALIDATOR", 304, false);
+                throw HttpRequestFailedException.forResponse("HTTP_304_WITHOUT_REQUEST_VALIDATOR", response, false);
             }
             String responseTag = response.getHeaders().getFirst(HttpHeaders.ETAG);
             if (responseTag != null && !weakTagMatches(validator, entityTag(responseTag))) {
-                throw new HttpRequestFailedException("HTTP_304_ETAG_MISMATCH", 304, false);
+                throw HttpRequestFailedException.forResponse("HTTP_304_ETAG_MISMATCH", response, false);
             }
             return new ReadResult(new FetchResult(cached.body, true, true), null);
         }
         if (status != 200) {
-            throw new HttpRequestFailedException("HTTP_" + status, status, false);
+            throw HttpRequestFailedException.forResponse("HTTP_" + status, response, false);
         }
 
         String body = response.getBody();
-        requireConfigList(body);
+        requireConfigList(body, response.getHeaders());
         ReliableHttp.checkInterrupted();
         cache.put(url, response.getHeaders().getETag(), body);
         return new ReadResult(new FetchResult(body, false, false), null);
@@ -97,21 +97,21 @@ public class ConfigClient {
         }
 
         try {
-            requireConfigList(cached.body);
+            requireConfigList(cached.body, HttpHeaders.EMPTY);
             return cached;
         } catch (HttpRequestFailedException ignored) {
             return null;
         }
     }
 
-    private void requireConfigList(String body) {
-        JsonNode rows = requireSuccessfulData(body, "CONFIG");
+    private void requireConfigList(String body, HttpHeaders headers) {
+        JsonNode rows = requireSuccessfulData(body, "CONFIG", headers);
         if (!rows.isArray()) {
-            throw protocolError("CONFIG_DATA_TYPE");
+            throw protocolError("CONFIG_DATA_TYPE", headers);
         }
         for (JsonNode row : rows) {
             if (!row.isObject()) {
-                throw protocolError("CONFIG_ROW_TYPE");
+                throw protocolError("CONFIG_ROW_TYPE", headers);
             }
         }
     }
@@ -129,21 +129,22 @@ public class ConfigClient {
         ReliableHttp.checkInterrupted();
         int status = response.getStatusCode().value();
         if (status != 200) {
-            throw new HttpRequestFailedException("HTTP_" + status + "_UNEXPECTED_WATCH_STATUS", status, false);
+            throw HttpRequestFailedException.forResponse("HTTP_" + status + "_UNEXPECTED_WATCH_STATUS", response, false);
         }
-        JsonNode data = requireSuccessfulData(response.getBody(), "WATCH");
+        HttpHeaders headers = response.getHeaders();
+        JsonNode data = requireSuccessfulData(response.getBody(), "WATCH", headers);
         if (!data.isObject()) {
-            throw protocolError("WATCH_DATA_TYPE");
+            throw protocolError("WATCH_DATA_TYPE", headers);
         }
 
         JsonNode changedNode = data.get("changed");
         JsonNode latestVersionNode = data.get("latestVersion");
         if (changedNode == null || !changedNode.isBoolean()) {
-            throw protocolError("WATCH_CHANGED_TYPE");
+            throw protocolError("WATCH_CHANGED_TYPE", headers);
         }
         if (latestVersionNode == null || !latestVersionNode.isIntegralNumber()
                 || !latestVersionNode.canConvertToLong() || latestVersionNode.longValue() < 0) {
-            throw protocolError("WATCH_LATEST_VERSION_TYPE");
+            throw protocolError("WATCH_LATEST_VERSION_TYPE", headers);
         }
 
         return new WatchObservation(changedNode.booleanValue(), latestVersionNode.longValue());
@@ -152,10 +153,10 @@ public class ConfigClient {
     JsonNode requireFeatureEvaluation(ResponseEntity<String> response, String name, String userId) {
         int status = response.getStatusCode().value();
         if (status != 200) {
-            throw new HttpRequestFailedException("HTTP_" + status + "_UNEXPECTED_FEATURE_STATUS", status, false);
+            throw HttpRequestFailedException.forResponse("HTTP_" + status + "_UNEXPECTED_FEATURE_STATUS", response, false);
         }
 
-        JsonNode data = requireSuccessfulData(response.getBody(), "FEATURE_EVALUATION");
+        JsonNode data = requireSuccessfulData(response.getBody(), "FEATURE_EVALUATION", response.getHeaders());
         JsonNode enabled = data.path("enabled");
         JsonNode bucket = data.path("bucket");
         JsonNode decision = data.path("decision");
@@ -163,46 +164,46 @@ public class ConfigClient {
                 || !enabled.isBoolean() || !bucket.isIntegralNumber() || !bucket.canConvertToInt()
                 || bucket.intValue() < -1 || bucket.intValue() > 99
                 || !decision.isTextual() || decision.textValue().isBlank()) {
-            throw new HttpRequestFailedException("invalid feature evaluation", status, false);
+            throw HttpRequestFailedException.forResponse("invalid feature evaluation", response, false);
         }
         return data;
     }
 
-    private JsonNode requireSuccessfulData(String body, String responseType) {
+    private JsonNode requireSuccessfulData(String body, String responseType, HttpHeaders headers) {
         if (body == null) {
-            throw protocolError(responseType + "_WITHOUT_BODY");
+            throw protocolError(responseType + "_WITHOUT_BODY", headers);
         }
 
         JsonNode root;
         try {
             root = json.readTree(body);
         } catch (Exception e) {
-            throw protocolError(responseType + "_INVALID_JSON", e);
+            throw protocolError(responseType + "_INVALID_JSON", headers, e);
         }
 
         if (root == null || !root.isObject()) {
-            throw protocolError(responseType + "_ROOT_TYPE");
+            throw protocolError(responseType + "_ROOT_TYPE", headers);
         }
 
         JsonNode code = root.get("code");
         JsonNode data = root.get("data");
         if (code == null || !code.isIntegralNumber()
                 || !code.canConvertToInt() || code.intValue() != 0) {
-            throw protocolError(responseType + "_CODE");
+            throw protocolError(responseType + "_CODE", headers);
         }
         if (data == null || data.isNull()) {
-            throw protocolError(responseType + "_DATA_MISSING");
+            throw protocolError(responseType + "_DATA_MISSING", headers);
         }
         return data;
     }
 
-    private HttpRequestFailedException protocolError(String detail) {
-        return new HttpRequestFailedException("HTTP_200_PROTOCOL_ERROR: " + detail, 200, false);
+    private HttpRequestFailedException protocolError(String detail, HttpHeaders headers) {
+        return protocolError(detail, headers, null);
     }
 
-    private HttpRequestFailedException protocolError(String detail, Throwable cause) {
+    private HttpRequestFailedException protocolError(String detail, HttpHeaders headers, Throwable cause) {
         return new HttpRequestFailedException(
-                "HTTP_200_PROTOCOL_ERROR: " + detail, 200, false, cause);
+                "HTTP_200_PROTOCOL_ERROR: " + detail, 200, false, cause, headers);
     }
 
     public record FetchResult(String body, boolean fromCache, boolean notModified) {
