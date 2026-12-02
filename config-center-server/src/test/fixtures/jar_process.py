@@ -25,19 +25,20 @@ def resolve_java(*, report=True):
 
 
 class LoggedProcess:
-    def __init__(self, command, log, *, stage, cwd, env, stop_timeout):
+    def __init__(self, command, log, *, stage, cwd, env, stop_timeout, stdin=None):
         self.command = command
         self.log = log.resolve()
         self.stage = stage
         self.cwd = cwd
         self.env = env
         self.stop_timeout = stop_timeout
+        self.stdin = stdin
 
     def __enter__(self):
         try:
             with self.log.open("wb") as output:
                 self.process = subprocess.Popen(self.command, cwd=self.cwd, env=self.env,
-                                                stdout=output, stderr=subprocess.STDOUT)
+                                                stdin=self.stdin, stdout=output, stderr=subprocess.STDOUT)
         except (OSError, ValueError) as error:
             raise RuntimeError(self._diagnostic(f"could not launch child ({type(error).__name__})")) from None
         return self

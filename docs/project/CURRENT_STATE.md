@@ -1,5 +1,22 @@
 # 当前状态
 
+## Config-Plan27 · 2026-12-02
+
+Java 客户端可显式开启 `--demo.export.key=<精确键名>`，按照读到的上限导出输入记录。在 Windows、JDK 17.0.12 和 Python 3.14.6 上，隔离 H2 服务与一个持续运行的消费进程完成下表。每次从标准输入发送同一批 15 个非排序的合成 ID，夹具逐项比对标准输出的 ID、顺序及键版本，并通过 HTTP 独立读取当前值、历史与 namespace revision。审查基线为 `53d1cddf59284cb7a1e8cdf15050634eb1e78baf`。 [交互用法和实包复跑](../../README.md#export-records-with-a-live-configuration-limit)
+
+| 操作 | 消费者实际交付 | 服务端独立证据 |
+| --- | --- | --- |
+| 尚未创建配置 | 返回 `export key missing` | 随后创建 v1，同一进程继续接收批次 |
+| 创建上限 10 | v1，输入中的前 10 个 ID | 当前 v1/10，revision 1 |
+| 带编号更新为 20 | v2，全部 15 个 ID | 首次写入该编号，当前 v2/20，revision 2 |
+| 以旧版本再次写入 | v2，仍为原 15 个 ID | HTTP 409/4091，当前、历史和 revision 均与冲突前相同 |
+| 回滚至 v1 内容 | v3，与首次导出相同的 10 个 ID | 当前 v3/10，历史版本为 3、2、1，revision 3 |
+| 重放 v2 的原编号和原内容 | v3，仍为相同的 10 个 ID | `Idempotency-Replayed: true`，返回原 v2/20，当前、历史和 revision 与回滚后相同 |
+
+消费进程 PID 27772 完成五次成功导出后，在输入结束时退出 0。额外实包验证了初始非法上限、含占位符样式字符的字面键名、UTF-8 ID、空数组、非法批次后继续导出、管道输入及空输入退出。导出结果使用配置项自身的业务版本，同一命名空间的其他键也会推进 revision。
+
+本机 `clean verify` 通过，最终客户端调整后重跑模块 `clean verify`。服务端 H2 113 项、客户端 102 项（含 17 项导出回归）均通过，零失败、错误或跳过。Python 进程生命周期 7 项通过。同批 JAR 的默认 CLI 冒烟和 Plan25 配置变更场景均通过。服务端 SHA-256 为 `eb9255f00b77d13b547767c13fb56fbd1089187bb4c0b01b02aae9d4541147a8`，客户端为 `e4869a246e71156735f69b64126abacd65ff8edcd4080c0cf4bce0b1eadff663`。本机演练记录在 Git 忽略的 `docs/delete/Config-Plan27/`，子进程日志在 `target/standalone-cli-*/`。CI 的 `build-test` 使用当次构建运行相同的导出场景。故障期间继续处理批次与恢复后的业务效果留待下一轮实包验收。
+
 ## Config-Plan26 · 2026-12-02
 
 `build-test` 在 JDK 17 构建与原独立 CLI 冒烟通过后，使用同批 JAR 运行 Plan25 的 `--scenario config-change`。若该作业失败，现有 `standalone-cli-logs` 归档收集两个场景目录中的 JVM 日志。审查基线 `baecde69e15efc94b29a5b993f0c235a01ab2694` 的 CI 只跑了原冒烟。 [基线 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/46827057659) · [工作流](../../.github/workflows/ci.yml) · [本机复跑命令](../../README.md#rehearse-a-configuration-change)

@@ -33,6 +33,14 @@ final class WatchSession {
     }
 
     void run(int rounds) throws InterruptedException, JsonProcessingException {
+        runRounds(rounds);
+    }
+
+    void runUntilCancelled() throws InterruptedException, JsonProcessingException {
+        runRounds(null);
+    }
+
+    private void runRounds(Integer rounds) throws InterruptedException, JsonProcessingException {
         terminalFailureStage = null;
         try {
             try {
@@ -42,9 +50,10 @@ final class WatchSession {
             }
 
             System.out.println("\nWatching config changes (long polling) ...");
-            for (int completed = 0; completed < rounds; completed++) {
+            String count = rounds == null ? "" : "/" + rounds;
+            for (long completed = 0; rounds == null || completed < rounds; completed++) {
                 completeRound();
-                System.out.println("Watch round " + (completed + 1) + "/" + rounds + " complete: "
+                System.out.println("Watch round " + (completed + 1) + count + " complete: "
                         + progress() + recoveryTime());
                 recoveryStartedAt = null;
                 lastFailure = null;

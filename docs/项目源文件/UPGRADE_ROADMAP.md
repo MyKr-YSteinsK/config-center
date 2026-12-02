@@ -1,6 +1,6 @@
 # config-center 审查与升级提案
 
-2026-12-02，按 Plan26 交付 `bb2f986c77135529d5d71093cc5b9cd83026516f` 复核。近期范围是 config-center 单仓 Java 后端。下一轮建议和验收条件见[待审优先级](#待审优先级)，实施由所有者选择。Plan18 快照保留其原审查基线。 [当前验收入口](../project/CURRENT_STATE.md) · [固定证据索引](PROJECT_CONTEXT.md#固定证据索引)
+2026-12-02，Plan27 已完成单仓 Java 消费者的正常变更演练。下一轮候选聚焦同一消费者的故障恢复，由所有者选择。Plan18 快照保留其原审查基线。 [当前验收入口](../project/CURRENT_STATE.md) · [待审优先级](#待审优先级) · [固定证据索引](PROJECT_CONTEXT.md#固定证据索引)
 
 ## 单仓已验收范围
 
@@ -20,6 +20,7 @@
 | 恢复、启动与读回 | Plan13 已验证 V5 跨独立 MySQL 恢复及旧编号重放。Plan14 已验证空卷与保卷重建。Plan15 已验证启用 CRLF 转换的 Windows 检出直接构建和 HTTP 健康。 [Plan13](../project/CURRENT_STATE.md#config-plan13--2026-12-01) · [Plan14](../project/CURRENT_STATE.md#config-plan14--2026-12-01) · [Plan15](../project/CURRENT_STATE.md#config-plan15--2026-12-01) |
 | 客户端缓存落盘 | Plan16 已验证每次保存独占临时文件、可回退替换和替换失败清理。多实例共用路径时，最后一次成功替换决定磁盘快照。 [Plan16](../project/CURRENT_STATE.md#config-plan16--2026-12-01) |
 | CLI 观察变更 | Plan25/26 用同一 CLI 进程确认配置值 `10 → 20 → 10`，并独立读回旧编号重放后的当前值、历史和 revision。该场景已进入 CI。 [实包步骤](../../README.md#rehearse-a-configuration-change) · [Plan26 双作业 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/46828356542) |
+| Java 业务消费 | Plan27 在一个消费进程中逐个核对导出的记录 ID。创建、更新、冲突、回滚和旧编号重放分别交付 10、15、15、10、10 条。 [实测记录](../project/CURRENT_STATE.md#config-plan27--2026-12-02) · [复跑命令](../../README.md#export-records-with-a-live-configuration-limit) |
 
 文末的跨仓方案保留作历史备查。近期提案只使用本仓库、隔离服务和合成数据。
 
@@ -45,20 +46,7 @@
 
 ### 待审优先级
 
-**建议 Config-Plan27 让配置改变 Java 程序实际导出的记录。** 现有 CLI 能打印读到的配置和灰度评估结果。Plan25 已用实包证明配置更新和回滚可被同一进程观察到。下一步可以直接检验消费端交付了哪些记录。这能把一次 Java 后端演示讲完整，从操作员提交变更，到业务结果生效，再到回滚恢复。 [CLI 入口](../../config-center-client/src/main/java/com/example/democlient/DemoRunner.java) · [已验收的变更场景](../project/CURRENT_STATE.md#config-plan25--2026-12-02)
-
-建议先在现有客户端模块提供显式启动的 Java 导出示例。写入由独立夹具完成，消费进程只读一个配置键。用隔离 H2 和两份实包，给同一消费进程重复提交相同的 15 条有序合成记录。由夹具独立断言实际导出的记录 ID 和顺序，并从服务端读回当前版本。各步等消费者采纳配置后再触发导出。
-
-| 操作 | 业务验收 |
-| --- | --- |
-| 创建 v1，上限为 10 | 首次导出恰好交付前 10 条。 |
-| 带编号更新到 v2，上限为 20 | 同一进程交付全部 15 条。用过期版本再次保存收到 409，导出仍为这 15 条。 |
-| 回滚到 v1 的内容 | 当前版本为 v3。导出恢复为原来的 10 条，顺序一致。 |
-| 重放更新 v2 的原编号和原内容 | 写入响应返回原 v2，独立 GET 仍为 v3，下一次导出仍是原来的 10 条。 |
-
-导出上限由示例解释。建议首次确认有效正整数后才提供导出，缺键或非法值都应返回明确原因。首版复用客户端读取、ETag 和 Watch，把改动限于示例、必要的客户端内部接点和验收夹具。用现有实包回归核对默认 CLI 入口和 Plan25 场景。
-
-**第二步建议验证断连和恢复。** 首轮通过后，在消费端已采纳上限 10 时把服务端改为 20，让 Watch 收到通知，再受控阻断配置补读。故障窗口内应能再次发起导出，观察实际交付的 10 条及所用配置的来源。恢复后无需再次写入，重新导出应得到 15 条。另测在线收到非法业务值时保留最近合法上限，并能说明原因。Watch 的读结果回调也会收到旧缓存，传输层确认的游标与业务实际采纳的键版本须分别核对。这个失败策略仅适用于这里的导出示例。 [现有 Watch 读取顺序](../../config-center-client/src/main/java/com/example/democlient/WatchSession.java) · [恢复合同](../project/DECISIONS.md#config-plan04)
+**下一轮建议验证导出期间的断连和恢复。** 在消费端已采纳上限 10 时把服务端改为 20，让 Watch 收到通知，再受控阻断配置补读。故障窗口内应能再次发起导出，观察实际交付的 10 条及所用配置的来源。恢复后无需再次写入，重新导出应得到 15 条。另测在线收到非法业务值时保留最近合法上限，并能说明原因。Watch 的读结果回调也会收到旧缓存，传输层确认的游标与业务实际采纳的键版本须分别核对。这个失败策略仅适用于这里的导出示例。 [现有 Watch 读取顺序](../../config-center-client/src/main/java/com/example/democlient/WatchSession.java) · [恢复合同](../project/DECISIONS.md#config-plan04)
 
 **完成上述验证后再选扩展方向。**
 
@@ -81,7 +69,7 @@
 
 ### 2. 一个真实 Java 消费者
 
-近期优先评审上文的同仓导出示例。此前考察过 ACGN History Analyzer 的年度报告功能。它已有 Java 后端、React 界面及 Mock 分析说明，可以用合成数据做端到端回放。原设想是由其服务端在处理分析前评估 `analysis.annual-insights`，用专用 app/env 和稳定的演示用户标识。关闭时界面与后台行为一致，开启时固定一批用户得到 Mock 结果，配置服务不可达时执行已决定的默认策略。前端展示功能状态和可恢复提示，业务端保有最终的执行控制。 [Analyzer 项目说明](https://github.com/MyKr-YSteinsK/ACGN-History-Analyzer/tree/e9c8c2656e934fd1d0ccbe7ce694586483d97f42)
+同仓导出示例已完成正常变更验收。此前考察过 ACGN History Analyzer 的年度报告功能。它已有 Java 后端、React 界面及 Mock 分析说明，可以用合成数据做端到端回放。原设想是由其服务端在处理分析前评估 `analysis.annual-insights`，用专用 app/env 和稳定的演示用户标识。关闭时界面与后台行为一致，开启时固定一批用户得到 Mock 结果，配置服务不可达时执行已决定的默认策略。前端展示功能状态和可恢复提示，业务端保有最终的执行控制。 [Analyzer 项目说明](https://github.com/MyKr-YSteinsK/ACGN-History-Analyzer/tree/e9c8c2656e934fd1d0ccbe7ce694586483d97f42)
 
 建议先经现有 HTTP API 做薄适配。稳定消费方出现后，再评估是否提取 Java SDK 或提供 OpenFeature Provider。后者适合明确默认值、评估上下文和评估详情，需先验证现有语义映射与失败行为。 [OpenFeature 评估规范](https://openfeature.dev/specification/sections/flag-evaluation/)
 
@@ -115,6 +103,6 @@ config-center 已独立实测 **提交后响应丢失**。若需要联动，可�
 | 可靠变更 + RunProof | 工程可靠性或 AI 基础设施 | 同一业务效果的受控故障与独立执行读回、可追溯 SHA | 中到高，复用现有适配但需要新候选证据 |
 | 一页发布工作台 | 全栈岗位或人工维护流程 | 冲突、回滚、审计与生效的任务路径 | 中，公开发布前另审数据和鉴权 |
 
-Plan25/26 的实包演练已可在本地及 CI 复跑。当前可在简历中陈述「使用 Spring Boot、JPA 和 Flyway 实现配置版本、追加历史与回滚，提供提交后 Watch、ETag 缓存和 H2/MySQL 双路径回归」。业务导出的效果留待上述验收后再加入，届时可附同一提交的一条复现命令、预期导出记录和测试链接。
+Plan25/26 的实包演练已可在本地及 CI 复跑。当前可在简历中陈述「使用 Spring Boot、JPA 和 Flyway 实现配置版本、追加历史与回滚，提供提交后 Watch、ETag 缓存和 H2/MySQL 双路径回归」。Plan27 还可演示带版本更新、冲突与回滚如何改变一个 Java 导出程序交付的记录。 [复跑命令和预期结果](../../README.md#export-records-with-a-live-configuration-limit)
 
-待用户确定的争议点包括目标岗位、首个消费者、客户端故障的默认策略、回执保留期和操作员授权、以及只做本地展示还是另外设计公开演示。单仓后续范围按上表的实测维护成本、诊断价值与性能基线决定。
+待用户确定的争议点包括客户端故障的业务策略、回执保留期和操作员授权、以及只做本地展示还是另外设计公开演示。单仓后续范围按上表的实测维护成本、诊断价值与性能基线决定。

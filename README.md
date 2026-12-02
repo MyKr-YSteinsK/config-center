@@ -271,7 +271,25 @@ From the repository root, use JDK 17 and Python 3.11 or newer. On Linux or macOS
 python -B config-center-server/src/test/fixtures/standalone_cli.py --scenario config-change
 ```
 
-The walkthrough starts an isolated loopback H2 server and runs a copy of the client JAR with its own cache. One Watch session confirms revisions `1`, `2` and `3` and reads the values `10`, `20` and `10`. The script checks that an out-of-date write returns `409` and that replaying the original numbered update returns v2 while the rolled-back v3 stays current. It prints the HTTP results, history, Watch confirmations and both JAR fingerprints. Server and client logs are under `target/standalone-cli-*/`. The `build-test` CI job runs this walkthrough after the standalone CLI smoke test and uploads both fixtures' logs on failure. [Verified results](docs/project/CURRENT_STATE.md#config-plan25--2026-12-02)
+The walkthrough starts an isolated loopback H2 server and runs a copy of the client JAR with its own cache. One Watch session confirms revisions `1`, `2` and `3` and reads the values `10`, `20` and `10`. The script checks that an out-of-date write returns `409` and that replaying the original numbered update returns v2 while the rolled-back v3 stays current. It prints the HTTP results, history, Watch confirmations and both JAR fingerprints. Server and client logs are under `target/standalone-cli-*/`. The `build-test` CI job runs the standalone CLI smoke test, this walkthrough and the export walkthrough, and uploads fixture logs on failure. [Verified results](docs/project/CURRENT_STATE.md#config-plan25--2026-12-02)
+
+### Export records with a live configuration limit
+
+Run this walkthrough after building both JARs. It uses an isolated H2 server, a private client cache and 15 synthetic record IDs.
+
+```powershell
+python -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export
+```
+
+The same Java process takes the same ordered batch five times. It exports the first 10 IDs at v1, all 15 after the limit rises to 20, and the same 15 after a stale update receives HTTP 409. Rolling back produces v3 and restores the original 10 IDs. Replaying the numbered update returns its original v2 response. The next export still produces the first 10 IDs at v3. The fixture checks the IDs in order and independently reads the current value, history and namespace revision over HTTP.
+
+To try the consumer interactively, choose an existing configuration in your local server. For example, set `export.limit` to `2` in `demo-app/dev` and start the CLI:
+
+```powershell
+java -jar config-center-client/target/config-center-client-1.0.0.jar --demo.export.key=export.limit --demo.app=demo-app --demo.env=dev
+```
+
+The limit accepts ASCII decimal digits in the range `1..2147483647`. After the `Export policy` line shows the adopted key version and limit, enter a JSON array of string IDs on one UTF-8 line, such as `["r-3","r-1","r-2"]`. The `Export result` line contains the key version and the first two IDs in input order. Duplicate IDs are preserved. Edit the limit in another terminal, wait for the new policy, then submit the same batch again. A missing key or invalid limit at startup produces an explanatory error when you request an export. Export mode watches until standard input ends (Ctrl+Z then Enter on Windows, Ctrl+D on Unix) or Watch encounters a terminal failure.
 
 ## Concurrent writes and lost responses
 

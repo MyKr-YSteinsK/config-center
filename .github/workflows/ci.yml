@@ -30,6 +30,9 @@ jobs:
       - name: Rehearse configuration changes with the standalone CLI
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario config-change
 
+      - name: Verify the records exported after a configuration change
+        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export
+
       - name: Upload CLI fixture logs
         if: failure()
         uses: actions/upload-artifact@v6

@@ -5,8 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.stereotype.Component;
 import org.springframework.web.util.UriComponentsBuilder;
+
+import java.util.List;
 
 @Component
 public class DemoRunner implements CommandLineRunner {
@@ -52,15 +55,20 @@ public class DemoRunner implements CommandLineRunner {
 
     @Override
     public void run(String... args) throws Exception {
+        String exportKey = exportKey(args);
+        if (exportKey != null) {
+            var exporter = new RecordExporter(exportKey, mapper, System.out);
+            exporter.run(watchSession(buildConfigUrl(baseUrl, app, env), exporter::accept), System.in);
+            return;
+        }
+
         FetchOutput output = new FetchOutput();
         System.out.println("=== Config Center Client ===");
 
         try {
             String configUrl = buildConfigUrl(baseUrl, app, env);
             if (watchEnabled && rounds > 0) {
-                new WatchSession(configClient, configUrl,
-                        cursor -> buildWatchUrl(baseUrl, app, env, cursor, timeoutSeconds),
-                        watchTiming, output::print).run(rounds);
+                watchSession(configUrl, output::print).run(rounds);
             } else {
                 output.print("initial fetch", configClient.fetchConfigs(configUrl));
             }
@@ -71,6 +79,20 @@ public class DemoRunner implements CommandLineRunner {
         } finally {
             output.printMetrics();
         }
+    }
+
+    private WatchSession watchSession(String configUrl, WatchSession.ConfigOutput output) {
+        return new WatchSession(configClient, configUrl,
+                cursor -> buildWatchUrl(baseUrl, app, env, cursor, timeoutSeconds), watchTiming, output);
+    }
+
+    static String exportKey(String... args) {
+        List<String> values = new DefaultApplicationArguments(args).getOptionValues("demo.export.key");
+        if (values == null) return null;
+        if (values.size() != 1 || values.get(0).isBlank()) {
+            throw new IllegalArgumentException("pass one nonblank --demo.export.key=<key>");
+        }
+        return values.get(0);
     }
 
     private void evaluateFeature() throws InterruptedException {

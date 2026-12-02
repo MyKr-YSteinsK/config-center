@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 from urllib.parse import urlencode
@@ -116,51 +117,107 @@ def wait_for_confirmed_round(child, port, revision, value, *, wait_for_next=Fals
         time.sleep(0.1)
 
 
-def play_config_change(port, command, run, env, created):
+def verified_config_changes(port, created):
+    """Verify each write independently and let the caller observe its business effect."""
     first_version = [(1, "10")]
     updated_versions = [(2, "20"), *first_version]
     rolled_back_versions = [(3, "10"), *updated_versions]
     number = "config-change-update"
     intent = {"value": "20", "expectedVersion": 1}
+    assert config_value(created.expect()) == first_version[0], created
     check_state(port, "Create v1", created, revision=1, versions=first_version)
+    yield "create", 1, "10"
 
+    updated = write_config(port, number=number, **intent)
+    saved = updated.expect()
+    assert updated.replayed == "false" and config_value(saved) == (2, "20"), updated
+    committed = check_state(port, "Numbered update v2", updated, revision=2, versions=updated_versions)
+    yield "update", 2, "20"
+
+    conflict = write_config(port, value="stale-value", expectedVersion=1)
+    conflict.expect(409, 4091)
+    after_conflict = check_state(port, "Stale write rejected", conflict, revision=2, versions=updated_versions)
+    assert after_conflict == committed, "Stale write changed the committed state"
+    yield "conflict", 2, "20"
+
+    rolled_back = write_config(port, CONFIGS + "/rollback", targetVersion=1)
+    assert config_value(rolled_back.expect()) == (3, "10"), rolled_back
+    restored = check_state(port, "Rollback to original value", rolled_back, revision=3, versions=rolled_back_versions)
+    yield "rollback", 3, "10"
+
+    replay = write_config(port, number=number, **intent)
+    assert replay.expect() == saved and replay.replayed == "true" and replay.trace != updated.trace, replay
+    after_replay = check_state(port, "Replay original v2", replay, revision=3, versions=rolled_back_versions)
+    assert after_replay == restored, "Replay changed the rolled-back state"
+    yield "replay", 3, "10"
+
+
+def play_config_change(port, command, run, env, created):
     watch_command = [*command, "--demo.watch.enabled=true", "--demo.watch.rounds=3",
                      "--demo.watch.timeoutSeconds=30"]
     with LoggedProcess(watch_command, run / "client-watch.log", stage="config change Watch",
                        cwd=run, env=env, stop_timeout=10) as child:
-        wait_for_confirmed_round(child, port, 1, "10", wait_for_next=True)
-
-        updated = write_config(port, number=number, **intent)
-        saved = updated.expect()
-        assert updated.replayed == "false" and config_value(saved) == (2, "20"), updated
-        committed = check_state(port, "Numbered update v2", updated, revision=2, versions=updated_versions)
-        wait_for_confirmed_round(child, port, 2, "20", wait_for_next=True)
-
-        conflict = write_config(port, value="stale-value", expectedVersion=1)
-        conflict.expect(409, 4091)
-        after_conflict = check_state(port, "Stale write rejected", conflict, revision=2, versions=updated_versions)
-        assert after_conflict == committed, "Stale write changed the committed state"
-
-        rolled_back = write_config(port, CONFIGS + "/rollback", targetVersion=1)
-        assert config_value(rolled_back.expect()) == (3, "10"), rolled_back
-        restored = check_state(port, "Rollback to original value", rolled_back, revision=3, versions=rolled_back_versions)
-        wait_for_confirmed_round(child, port, 3, "10")
-        assert child.wait(35) == 0, f"CLI exited unsuccessfully. Log: {child.log}"
-        end = child.log.read_text(encoding="utf-8", errors="replace")
-        assert "Watch ended: reason=completed, observedRevision=3, confirmedCursor=3, pendingSync=false" in end, child.log
-
-        replay = write_config(port, number=number, **intent)
-        assert replay.expect() == saved and replay.replayed == "true" and replay.trace != updated.trace, replay
-        after_replay = check_state(port, "Replay original v2", replay, revision=3, versions=rolled_back_versions)
-        assert after_replay == restored, "Replay changed the rolled-back state"
+        for stage, revision, value in verified_config_changes(port, created):
+            if stage in ("create", "update", "rollback"):
+                wait_for_confirmed_round(child, port, revision, value, wait_for_next=revision < 3)
+            if stage == "rollback":
+                assert child.wait(35) == 0, f"CLI exited unsuccessfully. Log: {child.log}"
+                end = child.log.read_text(encoding="utf-8", errors="replace")
+                assert "Watch ended: reason=completed, observedRevision=3, confirmedCursor=3, pendingSync=false" in end, child.log
         assert pending_waiters(port) == 0, "Watch left a pending waiter after completion"
         print("PASS: CLI exited 0 after confirming revisions 1, 2 and 3; replay left v3 in place.", flush=True)
 
 
+def read_export_event(child, log, prefix, *, expected=None):
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        position = log.tell()
+        line = log.readline()
+        if line.endswith(b"\n"):
+            if line.startswith(prefix):
+                event = json.loads(line[len(prefix):])
+                if expected is None or event == expected:
+                    return event
+            continue
+        log.seek(position)
+        if child.process.poll() is not None:
+            raise RuntimeError(f"Export client exited while waiting for {prefix!r} {expected}. Log: {child.log}")
+        time.sleep(0.05)
+    raise RuntimeError(f"Timed out waiting for {prefix!r} {expected}. Log: {child.log}")
+
+
+def play_export(port, command, run, env):
+    # Non-sorted input detects exporters which reorder IDs before truncating.
+    ids = [f"record-{i:02d}" for i in (14, 3, 12, 7, 1, 15, 4, 9, 11, 2, 10, 13, 6, 8, 5)]
+    batch = (json.dumps(ids) + "\n").encode("utf-8")
+    command = [*command, f"--demo.export.key={CONFIG_KEY}", "--demo.watch.timeoutSeconds=2"]
+    with LoggedProcess(command, run / "client-export.log", stage="export consumer", cwd=run,
+                       env=env, stdin=subprocess.PIPE, stop_timeout=10) as child:
+        with child.process.stdin as batches, child.log.open("rb") as events:
+            missing = {"error": "export key missing"}
+            read_export_event(child, events, b"Export policy ", expected=missing)
+            batches.write(batch)
+            batches.flush()
+            assert read_export_event(child, events, b"Export result ") == missing
+            print(f"Consumer PID {child.process.pid}: export refused before key creation ({missing['error']})", flush=True)
+
+            for stage, version, value in verified_config_changes(port, write_config(port, value="10")):
+                if stage in ("create", "update", "rollback"):
+                    policy = {"version": version, "limit": int(value)}
+                    read_export_event(child, events, b"Export policy ", expected=policy)
+                batches.write(batch)
+                batches.flush()
+                result = read_export_event(child, events, b"Export result ")
+                assert result == {"version": version, "ids": ids[:int(value)]}, (stage, result, child.log)
+                print(f"{stage}: consumer PID {child.process.pid}, v{version}, exported {result['ids']}", flush=True)
+        assert child.wait(15) == 0, f"Consumer exited unsuccessfully on EOF. Log: {child.log}"
+        print("PASS: one Java consumer exported 10, 15, 15, 10, 10 records in input order and exited 0.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scenario", choices=("smoke", "config-change"), default="smoke",
-                        help="run the default CLI smoke or the configuration change walkthrough")
+    parser.add_argument("--scenario", choices=("smoke", "config-change", "export"), default="smoke",
+                        help="exercise standalone reads, watched changes, or configuration-driven exports")
     args = parser.parse_args()
     if not __debug__:
         parser.error("Run without Python optimization to keep the acceptance checks enabled.")
@@ -174,7 +231,7 @@ def main():
     shutil.copyfile(CLIENT_JAR, isolated_jar)
     print(f"Logs: {run}", flush=True)
     java = resolve_java()
-    if args.scenario == "config-change":
+    if args.scenario != "smoke":
         for label, path in (("Server", JAR), ("Client", isolated_jar)):
             with path.open("rb") as artifact:
                 print(f"{label} JAR SHA-256: {hashlib.file_digest(artifact, 'sha256').hexdigest()}", flush=True)
@@ -192,6 +249,8 @@ def main():
         cli = client_command(java, isolated_jar, port)
         if args.scenario == "config-change":
             play_config_change(port, cli, run, env, seed(port, "10"))
+        elif args.scenario == "export":
+            play_export(port, cli, run, env)
         else:
             seed(port, "from-h2")
             smoke_client(cli, client_home, run, env)
