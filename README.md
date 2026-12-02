@@ -271,7 +271,7 @@ From the repository root, use JDK 17 and Python 3.11 or newer. On Linux or macOS
 python -B config-center-server/src/test/fixtures/standalone_cli.py --scenario config-change
 ```
 
-The walkthrough starts an isolated loopback H2 server and runs a copy of the client JAR with its own cache. One Watch session confirms revisions `1`, `2` and `3` and reads the values `10`, `20` and `10`. The script checks that an out-of-date write returns `409` and that replaying the original numbered update returns v2 while the rolled-back v3 stays current. It prints the HTTP results, history, Watch confirmations and both JAR fingerprints. Server and client logs are under `target/standalone-cli-*/`. [Verified results](docs/project/CURRENT_STATE.md#config-plan25--2026-12-02)
+The walkthrough starts an isolated loopback H2 server and runs a copy of the client JAR with its own cache. One Watch session confirms revisions `1`, `2` and `3` and reads the values `10`, `20` and `10`. The script checks that an out-of-date write returns `409` and that replaying the original numbered update returns v2 while the rolled-back v3 stays current. It prints the HTTP results, history, Watch confirmations and both JAR fingerprints. Server and client logs are under `target/standalone-cli-*/`. The `build-test` CI job runs this walkthrough after the standalone CLI smoke test and uploads both fixtures' logs on failure. [Verified results](docs/project/CURRENT_STATE.md#config-plan25--2026-12-02)
 
 ## Concurrent writes and lost responses
 

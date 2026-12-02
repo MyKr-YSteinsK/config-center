@@ -27,7 +27,10 @@ jobs:
       - name: Smoke-test the standalone CLI JAR
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py
 
-      - name: Upload CLI smoke logs
+      - name: Rehearse configuration changes with the standalone CLI
+        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario config-change
+
+      - name: Upload CLI fixture logs
         if: failure()
         uses: actions/upload-artifact@v6
         with:

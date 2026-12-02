@@ -1,5 +1,11 @@
 # 当前状态
 
+## Config-Plan26 · 2026-12-02
+
+`build-test` 在 JDK 17 构建与原独立 CLI 冒烟通过后，使用同批 JAR 运行 Plan25 的 `--scenario config-change`。若该作业失败，现有 `standalone-cli-logs` 归档收集两个场景目录中的 JVM 日志。审查基线 `baecde69e15efc94b29a5b993f0c235a01ab2694` 的 CI 只跑了原冒烟。 [基线 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/46827057659) · [工作流](../../.github/workflows/ci.yml) · [本机复跑命令](../../README.md#rehearse-a-configuration-change)
+
+本机用 Plan25 的同批 JAR 复跑新增步骤所调用的场景。同一个 CLI 确认 revision `1`、`2`、`3`，读到 `10`、`20`、`10`，最终退出 `0`。过期写入返回 `409/4091`，重放返回原 v2，当前保持 `v3/10`。已解析候选工作流并核对步骤顺序、失败条件和日志路径。交付提交的实际运行以 `build-test` 中 `Rehearse configuration changes with the standalone CLI` 步骤为准。 [CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml)
+
 ## Config-Plan25 · 2026-12-02
 
 构建后可用 `standalone_cli.py --scenario config-change` 复演一条配置的写入、冲突、回滚和编号重放。夹具启动隔离的 loopback H2 实包，以独立缓存运行同一个 CLI JAR，在后续写入前核对已确认游标及下一轮 Watch 已登记。通过独立 HTTP 请求读回单条配置、完整的三条以内历史和命名空间 revision。初始审查基线与实际远端均为 `d4a42defa2a7f878e8169275db4f7319364827d5`。 [构建与复跑命令](../../README.md#rehearse-a-configuration-change)
