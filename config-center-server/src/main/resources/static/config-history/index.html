@@ -96,11 +96,12 @@
           <h2 id="history-heading">变更历史</h2>
           <span id="history-count" class="history-count"></span>
         </div>
+        <p id="history-help" class="history-help">点击版本号，将它作为起始版本。</p>
         <div class="history-pagination">
           <button id="load-older" type="button" aria-controls="history" hidden>加载更早版本</button>
           <p id="history-status" class="history-status" role="status"></p>
         </div>
-        <ol id="history" tabindex="0" aria-labelledby="history-heading"></ol>
+        <ol id="history" tabindex="0" aria-labelledby="history-heading" aria-describedby="history-help"></ol>
       </section>
     </div>
   </main>
@@ -113,7 +114,10 @@
   </template>
   <template id="history-row">
     <li class="history-row">
-      <div class="history-title"><strong data-version></strong><span data-action></span></div>
+      <div class="history-title">
+        <button type="button" class="history-version" aria-pressed="false"><strong data-version></strong></button>
+        <span data-action></span>
+      </div>
       <time></time>
       <p data-reason hidden></p>
       <p data-operator hidden></p>

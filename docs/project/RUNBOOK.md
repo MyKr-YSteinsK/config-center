@@ -37,6 +37,8 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 
 直接运行 JAR 由 `SERVER_ADDRESS` 控制监听，默认 `127.0.0.1`。持久 Compose 的 `0.0.0.0` 只在容器内监听，主机侧由 `SERVER_BIND_ADDRESS` 控制并默认为 loopback。Swagger、H2 Console、Actuator 以及实验用 API key 在这个边界内使用。
 
+用相同的两条写入实测了 H2 重启与隔离 Compose 保卷重建。临时模式重启后可重新执行本地演示来填入样例。长期保存模式重建时沿用原项目和数据库卷，再读当前值及历史确认结果。 [重启对照](CURRENT_STATE.md#config-plan43--2026-12-02)
+
 ## Config-Plan21 CLI 独立 JAR
 
 在仓库根用 JDK 17 打包。运行时可把客户端 JAR 复制到其他目录，带上服务地址直接执行。`-Duser.home` 放在 `-jar` 前，可将缓存写入一个已存在的隔离目录。

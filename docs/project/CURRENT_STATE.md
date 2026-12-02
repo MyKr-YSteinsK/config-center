@@ -1,5 +1,20 @@
 # 当前状态
 
+## Config-Plan43 · 2026-12-02
+
+历史页的版本号可用鼠标或键盘设为起始版本。列表选中态和下拉框同步，对照版本保持原选择。查询分别提示应用和环境下没有配置、当前范围里没有这个键、页面无法连接服务。基线 `3f706d3e6a4f299fd7a1ff6f7eb94441b54187f7` 的 Edge 实包中，版本号点击不改变所选版本，前两种查不到的情况显示同一句话。 [历史页用法](../../README.md#browse-configuration-history)
+
+同一组合成写入为 `v1 = 10`、`v2 = 20`。重启前后都用独立 HTTP 请求查当前值及历史，MySQL 另外做 SQL 对照。 [保存方式](../../README.md#persistent-start-mysql--docker-compose)
+
+| 重启场景 | 实测 |
+| --- | --- |
+| 临时 H2 | 重新启动同一 JAR，当前列表和历史均为空，Watch revision 回到 0。 |
+| MySQL 保卷重建 | Docker 29.7.2、Compose v5.5.1、MySQL 8.4.10 下，服务和数据库都换成新容器。原测试卷、MySQL UUID、当前 v2/20、历史 v2 与 v1、revision 2 均核对一致。Flyway 仍为 V1–V5。 |
+
+Compose 首次联网构建在 Maven 下载阶段因连接重置失败。重启对照改用同一运行环境打包已构建的基线 JAR，SHA-256 为 `391c5852471da488f4b282b59960a83a43d6eb9fd43a22a87687e3b6fb69b16c`。核对 Compose 的服务设置、端口和卷配置后完成对照。隔离容器及网络已清理，保留本轮新建测试卷 `config-center-plan43-6dd5e2e99c_mysql-data`。
+
+本机 JDK 17.0.12 的 Maven 回归通过服务端 113 项和客户端 118 项。候选服务端 JAR 的 SHA-256 为 `6fabc389764d27e0cef772f31c120bd35244136c0774945fe216ff7424948a1a`。Edge 158.0.4370.45 与 Playwright WebKit 26.5 均核对了点击、键盘焦点、19 位版本号、追加页、390×844 窄视口及断线后重新查询。同一入口用于 CI 的 Chromium。原始日志在 Git 忽略目录 `docs/delete/Config-Plan43/`，浏览器截图在 `target/config-history-*/`。 [CI 工作流](../../.github/workflows/ci.yml)
+
 ## Config-Plan42 · 2026-12-02
 
 README 的历史页演示接在原有本地操作之后。原步骤只留下 `v1 = 10`。补上的两次保存依次得到 `v2 = 20`、`v3 = 10`。两次隔离 H2 实跑分别使用 Windows PowerShell 5.1 和 PowerShell 7 执行文档原步骤及新增步骤。独立 HTTP 读取确认当前为 v3，历史按 v3、v2、v1 返回，v3 的回滚原因记录了目标版本 1。 [说明正文](../../README.md#browse-configuration-history)

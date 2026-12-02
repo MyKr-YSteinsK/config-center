@@ -289,7 +289,7 @@ def compare_long_versions(page, rows, history):
     button.click()
     expect(page.locator("#history-count")).to_have_text("100 个版本")
     expect(button).to_be_disabled()
-    page.locator("#version").select_option(str(maximum - 50))
+    page.get_by_role("button", name=f"将 v{maximum - 50} 设为起始版本").click()
     expect(page.locator("#selected [data-version]")).to_have_text(f"v{maximum - 50}")
     page.locator("#target-version").select_option(str(maximum - 51))
     expect(page.locator("#target [data-version]")).to_have_text(f"v{maximum - 51}")
@@ -363,7 +363,7 @@ def check_paginated_history(page, port, run):
     expect(page.locator("#selected [data-version]")).to_have_text("v80")
     target.select_option("")
     expect(page.locator("#target [data-version]")).to_have_text("v105")
-    page.locator("#version").select_option("1")
+    page.get_by_role("button", name="将 v1 设为起始版本").click()
     target.select_option("6")
     expect(page.locator("#target [data-version]")).to_have_text("v6")
     expect(page.locator("#target [data-value]")).to_have_text("6")
@@ -432,21 +432,64 @@ def run_browser(browser, port, run, rows, history):
     expect(page.locator("#selected [data-description]")).to_have_text("导出上限 <preview>")
     expect(page.locator("#selected preview")).to_have_count(0)
     page.screenshot(path=run / "history-desktop.png")
-    page.locator("#version").select_option("1")
+    first_version = page.get_by_role("button", name="将 v1 设为起始版本")
+    second_version = page.get_by_role("button", name="将 v2 设为起始版本")
+    latest_version = page.get_by_role("button", name="将 v3 设为起始版本")
+    expect(second_version).to_have_attribute("aria-pressed", "true")
+
+    page.locator("#history").focus()
+    page.keyboard.press("Tab")
+    expect(latest_version).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(latest_version).to_be_focused()
+    expect(latest_version).to_have_attribute("aria-pressed", "true")
+    version_comparison(page, 3, "10", "值相同，同一版本")
+
+    first_version.click()
+    expect(page.locator("#version")).to_have_value("1")
+    expect(first_version).to_have_attribute("aria-pressed", "true")
+    expect(latest_version).to_have_attribute("aria-pressed", "false")
     version_comparison(page, 1, "10", "值相同，版本不同")
-    print("Desktop 1440x900, keyboard submit: v2 differs from v3, v1 and v3 have equal values.", flush=True)
+
+    page.locator("#version").select_option("2")
+    version_comparison(page, 2, "20", "值不同，版本不同")
+    expect(second_version).to_have_attribute("aria-pressed", "true")
+    expect(first_version).to_have_attribute("aria-pressed", "false")
+    assert_lookup_pairs(requests[lookup_start:], CONFIG_NAME, 1)
+    print("Desktop 1440x900: click, keyboard and selector agree without another HTTP request.", flush=True)
 
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
     selected_box = page.locator("#selected").bounding_box()
     target_box = page.locator("#target").bounding_box()
     assert selected_box["y"] + selected_box["height"] <= target_box["y"], (selected_box, target_box)
+    version_box = first_version.bounding_box()
+    assert version_box and version_box["width"] >= 44 and version_box["height"] >= 44, version_box
     page.screenshot(path=run / "history-narrow.png", full_page=True)
     print("Narrow 390x844: stacked comparisons and no page-level horizontal overflow.", flush=True)
 
     search(page, " export/限额+% ")
-    expect(page.locator("#lookup-status")).to_contain_text("未找到该应用、环境和键名对应的配置")
+    expect(page.locator("#lookup-status")).to_contain_text("请核对键名的大小写和首尾空格")
     expect(page.locator("#results")).to_be_hidden()
+
+    page.locator('[name="env"]').fill("unseeded")
+    search(page, CONFIG_NAME)
+    expect(page.locator("#lookup-status")).to_contain_text("请核对应用和环境")
+    expect(page.locator("#results")).to_be_hidden()
+    page.locator('[name="env"]').fill(SCOPE["env"])
+
+    page.context.set_offline(True)
+    try:
+        search(page, CONFIG_NAME)
+        expect(page.locator("#lookup-status")).to_contain_text("请确认本机服务已启动")
+        expect(page.locator("#results")).to_be_hidden()
+    finally:
+        page.context.set_offline(False)
+    search(page, CONFIG_NAME)
+    version_comparison(page, 2, "20", "值不同，版本不同")
+    expect(page.locator("#lookup-status")).to_be_empty()
+    print("Missing key, empty scope and a disconnected page showed distinct messages. Repeating the lookup recovered.",
+          flush=True)
 
     page.route("**/api/configs/history?*", lambda route: route.fulfill(
         status=503, headers={"X-Trace-Id": "plan30-read"}, content_type="application/json",

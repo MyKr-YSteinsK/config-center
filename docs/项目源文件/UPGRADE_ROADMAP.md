@@ -36,6 +36,7 @@
 | CLI 导出文件兼容 | Plan40 实包通过标准输入重定向处理带 UTF-8 BOM 的文件，普通导出和按用户去重均接收首批记录。 [实测记录](../project/CURRENT_STATE.md#config-plan40--2026-12-02) |
 | Windows 本地上手 | Plan41 实跑 README 示例，确认两版 PowerShell 都能读到配置、核对 304、显示中文旗标决定和读到变更通知。 [实测记录](../project/CURRENT_STATE.md#config-plan41--2026-12-02) |
 | 历史页入门 | Plan42 在 Windows 上实跑 README 的保存、修改和回滚步骤。浏览器可对照 `10 → 20 → 10` 留下的三条版本并查看回滚原因。 [实测记录](../project/CURRENT_STATE.md#config-plan42--2026-12-02) |
+| 历史页操作与启动选择 | Plan43 支持点版本号选择起始版本，区分空范围、键名未命中和连接失败。实包对照 H2 重启与 MySQL 保卷重建，记录两种模式的数据保留结果。 [实测记录](../project/CURRENT_STATE.md#config-plan43--2026-12-02) |
 
 文末的跨仓方案保留作历史备查。近期提案只使用本仓库、隔离服务和合成数据。
 

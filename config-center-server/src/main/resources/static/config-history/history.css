@@ -197,6 +197,7 @@ time { display: block; color: var(--ink-soft); font-size: 12px; line-height: 1.5
 }
 #load-older:hover { background: #e4f4ef; }
 #load-older[aria-disabled="true"] { color: var(--ink-soft); background: #f2f6f6; cursor: default; }
+.history-help { margin-top: 7px; color: var(--ink-soft); font-size: 12px; line-height: 1.5; }
 .history-status { margin-top: 8px; color: var(--ink-soft); font-size: 13px; overflow-wrap: anywhere; }
 .history-status:empty { margin: 0; }
 #history {
@@ -208,7 +209,18 @@ time { display: block; color: var(--ink-soft); font-size: 12px; line-height: 1.5
 }
 .history-row { padding: 10px 11px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .history-row[data-selected="true"] { border-radius: 6px; background: #edf3f7; }
-.history-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 3px; }
+.history-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 3px; }
+.history-version {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px 8px;
+  border-color: var(--line);
+  background: #f6f9fa;
+  color: var(--accent);
+  text-align: start;
+}
+.history-version:hover { background: #e4f4ef; }
+.history-version[aria-pressed="true"] { border-color: #a4c6c3; background: #e4f4ef; }
 .history-title strong { font: 600 14px var(--mono); overflow-wrap: anywhere; min-width: 0; }
 .history-title span { flex-shrink: 0; color: #3a6364; font-size: 12px; }
 .history-row[data-action="ROLLBACK"] .history-title span { color: #8d4c25; }

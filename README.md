@@ -70,6 +70,8 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 Omitting `spring.profiles.active` also selects `local`. Automated server tests activate the isolated `test` profile.
 Direct local and MySQL JAR processes listen on `127.0.0.1` by default through `SERVER_ADDRESS`; change that process-level address only when a different direct-runtime boundary is intended.
 
+The local profile stores configuration and history in memory. After you stop and start the server, it begins with an empty list. Run the [local walkthrough](#local-walkthrough) again to recreate the demo data. Use [MySQL with Docker Compose](#persistent-start-mysql--docker-compose) when you want to keep data across restarts.
+
 For the deterministic request sequence below, disable only the local rate limiter while keeping all application behavior under demonstration:
 
 ```powershell
@@ -106,6 +108,8 @@ docker compose logs --no-color mysql
 ```
 
 `docker compose down` removes containers and the network but preserves MySQL data. `docker compose down -v` also deletes the named volume. Use it only for an authorized reset of development data. A fresh volume applies Flyway V1 through V5.
+
+To see persistence on a test stack, save a configuration and check its version in the history page. Run `docker compose down`, then `docker compose up -d --wait` from the same project. The same database volume keeps the saved value and its history. [H2 and MySQL restart results](docs/project/CURRENT_STATE.md#config-plan43--2026-12-02)
 
 ### Verify a numbered write across a volume-preserving rebuild
 
@@ -272,9 +276,11 @@ The update returns `v2 = 20`. Restoring the original value creates `v3 = 10` and
 
 1. Enter `demo-app` in **应用**, `dev` in **环境**, and `db.pool.size` in **配置键**. Click **查询**. [Open the local history page](http://127.0.0.1:8080/config-history/index.html)
 2. The first comparison shows **v2** (`20`) beside **当前 v3** (`10`). Open **逐行差异** to see `20` removed and `10` added. Look for the rollback reason under **v3** in **变更历史**.
-3. Switch **起始版本** to **v1**. Both sides show `10` and the page says **值相同，版本不同**. The two versions record separate saves.
+3. Click **v1** in **变更历史** to set it as **起始版本**. Both sides show `10` and the page says **值相同，版本不同**. The two versions record separate saves.
 
-The page reads the latest 50 history entries for the exact app, env and key. Each entry shows the action, timestamp and any recorded reason. Choose a previous entry in **对照版本** to compare two historical versions. Choose **当前 v…** to return to the current snapshot.
+The page reads the latest 50 history entries for the exact app, env and key. Each entry shows the action, timestamp and any recorded reason. You can also choose the starting version in the **起始版本** selector. Choose a previous entry in **对照版本** to compare two historical versions. Choose **当前 v…** to return to the current snapshot.
+
+If the page finds no configurations for the application and environment you entered, check both names and whether you saved a configuration there. If only the key is missing, check its case and any leading or trailing spaces. If the page cannot open or reports that it cannot reach the server, check that the local server is running. The health page shows `UP` when it is ready. [Check local server health](http://127.0.0.1:8080/actuator/health)
 
 If the current configuration and the latest history entry disagree, the page reads both again once. If the second pair still disagrees, the page asks you to run a new search before showing a comparison. [Lookup recovery acceptance](docs/project/CURRENT_STATE.md#config-plan35--2026-12-02)
 

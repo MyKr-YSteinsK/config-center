@@ -28,7 +28,7 @@ function showStatus(element, message, kind = "info") {
 }
 
 function readFailure(error) {
-  return error instanceof TypeError ? "无法连接配置中心，请重试。" : error.message;
+  return error instanceof TypeError ? "无法连接配置中心。请确认本机服务已启动，再重试。" : error.message;
 }
 
 function decodeVersion(key, value, context) {
@@ -118,6 +118,12 @@ function appendHistory(rows) {
     item.dataset.version = row.version;
     item.dataset.action = row.action ?? "";
     item.querySelector("[data-version]").textContent = `v${row.version}`;
+    const versionButton = item.querySelector(".history-version");
+    versionButton.setAttribute("aria-label", `将 v${row.version} 设为起始版本`);
+    versionButton.addEventListener("click", () => {
+      versionPicker.value = row.version;
+      renderComparison();
+    });
     item.querySelector("[data-action]").textContent = actionLabel(row);
     setTime(item.querySelector("time"), row.createdAt);
     const reason = item.querySelector("[data-reason]");
@@ -177,7 +183,9 @@ function renderComparison() {
   targetTitle.textContent = isCurrent ? "当前版本" : "对照历史";
   targetCard.classList.toggle("current", isCurrent);
   for (const item of historyList.children) {
-    item.dataset.selected = item.dataset.version === selected?.version;
+    const isSelected = item.dataset.version === selected?.version;
+    item.dataset.selected = isSelected;
+    item.querySelector(".history-version").setAttribute("aria-pressed", String(isSelected));
   }
   renderValueDiff(selected, target);
 
@@ -271,7 +279,9 @@ lookup.addEventListener("submit", async event => {
       const current = rows.find(row => row.key === key && row.app === app && row.env === env);
       const latest = history[0];
       if (!current && !latest) {
-        showStatus(lookupStatus, "未找到该应用、环境和键名对应的配置。");
+        showStatus(lookupStatus, rows.length === 0
+          ? "该应用和环境下未找到配置。请核对应用和环境，或先保存一条配置再查询。"
+          : "该应用和环境下未找到这个键。请核对键名的大小写和首尾空格。");
         return;
       }
       const matchesLatest = current && (!latest || (
