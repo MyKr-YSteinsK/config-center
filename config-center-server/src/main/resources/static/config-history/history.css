@@ -104,7 +104,7 @@ button {
   line-height: 1.4;
 }
 button:hover { background: #084c46; }
-:is(textarea, select, button, pre, #history):focus-visible { outline: 3px solid #208b78; outline-offset: 2px; }
+:is(textarea, select, button, pre, summary, #history, #diff-lines):focus-visible { outline: 3px solid #208b78; outline-offset: 2px; }
 #exact-name { grid-column: 1 / -1; color: var(--ink-soft); font-size: 12px; }
 .lookup-status { margin-block: 12px; color: var(--ink-soft); font-size: 14px; overflow-wrap: anywhere; }
 .lookup-status:empty { margin-block: 0; }
@@ -153,6 +153,40 @@ pre {
 }
 .description, .original-name { margin-block: 7px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 time { display: block; color: var(--ink-soft); font-size: 12px; line-height: 1.5; }
+
+#value-diff { margin-top: 14px; border: 1px solid var(--line); border-radius: 8px; }
+#value-diff summary { padding: 10px 12px; color: var(--accent); font-size: 14px; font-weight: 600; cursor: pointer; }
+#value-diff[open] summary { border-bottom: 1px solid var(--line); }
+#diff-summary { padding: 9px 12px; color: var(--ink-soft); font-size: 13px; }
+#diff-lines {
+  list-style: none;
+  max-height: 22rem;
+  overflow: auto;
+  padding: 0;
+  margin: 0 8px 8px;
+}
+#diff-lines:empty { display: none; }
+.diff-line {
+  display: grid;
+  grid-template-columns: 5.15rem minmax(0, 1fr);
+  gap: 8px;
+  padding: 6px 8px;
+  border-inline-start: 3px solid #24805c;
+  background: #e8f5ee;
+  color: #184f37;
+}
+.diff-line[data-change="removed"] { border-inline-start-color: #a45849; background: #faece9; color: #772c23; }
+.diff-line + .diff-line { margin-top: 2px; }
+[data-line-position] { font: 12px/1.6 var(--mono); }
+.diff-line code { font: 13px/1.55 var(--mono); white-space: break-spaces; overflow-wrap: anywhere; }
+.line-ending {
+  display: inline-block;
+  margin-inline-start: 6px;
+  padding-inline: 4px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-size: 10px;
+}
 
 #load-older {
   width: 100%;

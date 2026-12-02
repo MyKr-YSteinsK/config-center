@@ -15,6 +15,7 @@ from write_outcome import CONFIGS, JAR, ROOT, request
 
 CONFIG_NAME = " Export/限额+% "
 PAGED_NAME = " Export/档案+% "
+DIFF_NAME = " Draft/对照+% "
 HISTORY = CONFIGS + "/history"
 SCOPE_URL = urlencode(SCOPE)
 KEY_URL = urlencode({**SCOPE, "key": CONFIG_NAME})
@@ -62,6 +63,89 @@ def version_comparison(page, version, value, message):
 
 def fulfill_rows(route, rows):
     route.fulfill(content_type="application/json", body=json.dumps({"code": 0, "data": rows}))
+
+
+def check_value_diff(page, port, run):
+    before = 'head=相同\r\nlimit=10\r\nrepeat=value\r\nlegacy=on\r\nleave=<preview>\r\nrepeat=value\r\nfooter=ok\n'
+    after = 'head=相同\r\nlimit=20\r\nrepeat=value\r\nleave=<preview>\r\nadded=<preview>\r\nrepeat=value\r\nfooter=ok'
+    for version, value in ((1, before), (2, after)):
+        reply = post_scoped(port, CONFIGS, key=DIFF_NAME, value=value, reason=f"文本版本 {version}").expect()
+        assert (reply["version"], reply["value"]) == (version, value), reply
+    query = urlencode({**SCOPE, "key": DIFF_NAME})
+    history = request(port, "GET", f"{HISTORY}?{query}").expect()
+    assert [(row["version"], row["value"]) for row in history] == [(2, after), (1, before)], history
+
+    page.set_viewport_size({"width": 1440, "height": 900})
+    search(page, DIFF_NAME)
+    expect(page.locator("#current [data-version]")).to_have_text("v2")
+    assert page.locator("#current [data-value]").text_content() == after
+    assert page.locator("#selected [data-value]").text_content() == before
+    summary = page.locator("#value-diff summary")
+    changes = page.locator("#diff-lines .diff-line")
+    expect(changes).to_have_count(0)
+    summary.focus()
+    summary.press("Enter")
+    expect(summary).to_be_focused()
+    expect(page.locator("#diff-summary")).to_have_text("v1 → v2 · 删除 3 行 · 新增 3 行")
+    rendered = changes.evaluate_all("""
+        rows => rows.map(row => [
+            row.dataset.change,
+            row.querySelector("[data-line-position]").textContent,
+            row.querySelector("[data-line-text]").textContent,
+            row.querySelector("[data-line-ending]").textContent
+        ])
+    """)
+    assert rendered == [
+        ["removed", "删除 2", "limit=10", "CRLF"],
+        ["added", "新增 2", "limit=20", "CRLF"],
+        ["removed", "删除 4", "legacy=on", "CRLF"],
+        ["added", "新增 5", "added=<preview>", "CRLF"],
+        ["removed", "删除 7", "footer=ok", "LF"],
+        ["added", "新增 7", "footer=ok", "无换行"],
+    ], rendered
+    expect(page.locator("#diff-lines preview")).to_have_count(0)
+    page.screenshot(path=run / "value-diff-desktop.png", full_page=True)
+    print("The packaged page marked six exact line edits, including the removed final LF.", flush=True)
+
+    rolled_back = post_scoped(port, CONFIGS + "/rollback", key=DIFF_NAME, targetVersion=1,
+                              reason="恢复原始文本").expect()
+    assert (rolled_back["version"], rolled_back["value"]) == (3, before), rolled_back
+    search(page, DIFF_NAME)
+    expect(page.locator("#current [data-version]")).to_have_text("v3")
+    summary.click()
+    expect(page.locator("#diff-summary")).to_have_text("v2 → v3 · 删除 3 行 · 新增 3 行")
+    expect(page.locator("#diff-lines [data-change=added] [data-line-text]").first).to_have_text("limit=10")
+    page.locator("#version").select_option("1")
+    expect(page.locator("#comparison-status")).to_contain_text("值相同，版本不同")
+    expect(page.locator("#value-diff")).to_be_hidden()
+    expect(changes).to_have_count(0)
+    print("Rollback reversed the marked edits. Comparing two equal values hid and cleared the diff.", flush=True)
+
+    no_final_newline = before.removesuffix("\n")
+    updated = post_scoped(port, CONFIGS, key=DIFF_NAME, value=no_final_newline, expectedVersion=3).expect()
+    assert (updated["version"], updated["value"]) == (4, no_final_newline), updated
+    search(page, DIFF_NAME)
+    expect(page.locator("#current [data-version]")).to_have_text("v4")
+    summary.click()
+    expect(page.locator("#diff-summary")).to_have_text("v3 → v4 · 删除 1 行 · 新增 1 行")
+    expect(page.locator("#diff-lines [data-line-text]")).to_have_text(["footer=ok", "footer=ok"])
+    expect(page.locator("#diff-lines [data-line-ending]")).to_have_text(["LF", "无换行"])
+    print("When only the final newline changed, it was the only pair of marked rows.", flush=True)
+
+    long_value = "限" * 2000
+    for version, value in ((1, "original"), (2, long_value)):
+        reply = post_scoped(port, CONFIGS, key=DIFF_NAME + "wrap", value=value).expect()
+        assert (reply["version"], reply["value"]) == (version, value), reply
+    page.set_viewport_size({"width": 390, "height": 844})
+    search(page, DIFF_NAME + "wrap")
+    expect(page.locator("#current [data-version]")).to_have_text("v2")
+    summary.click()
+    expect(page.locator("#diff-summary")).to_have_text("v1 → v2 · 删除 1 行 · 新增 1 行")
+    assert page.locator("#diff-lines [data-change=added] [data-line-text]").text_content() == long_value
+    assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+    assert page.locator("#diff-lines").evaluate("list => list.scrollHeight > list.clientHeight")
+    page.screenshot(path=run / "value-diff-narrow.png", full_page=True)
+    print("A 2000-character line remained available in the scrollable narrow diff without horizontal page overflow.", flush=True)
 
 
 def check_overlapping_searches(page):
@@ -285,6 +369,7 @@ def run_browser(browser, port, run, rows, history):
     search(page, CONFIG_NAME)
     version_comparison(page, 2, "20", "值不同，版本不同")
     check_paginated_history(page, port, run)
+    check_value_diff(page, port, run)
     assert not page_errors, page_errors
     assert requests and all(method == "GET" and url.startswith(origin + "/") and "x-api-key" not in headers
                             for method, url, headers in requests), requests

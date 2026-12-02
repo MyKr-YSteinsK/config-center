@@ -7,6 +7,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <title>配置历史 · config-center</title>
   <link rel="stylesheet" href="history.css">
+  <script src="value-diff.js" defer></script>
   <script src="history.js" defer></script>
 </head>
 <body>
@@ -76,6 +77,11 @@
             <p id="original-name" class="original-name" hidden></p>
           </article>
         </div>
+        <details id="value-diff" hidden>
+          <summary>逐行差异</summary>
+          <p id="diff-summary" role="status"></p>
+          <ul id="diff-lines" role="list" tabindex="0" aria-label="配置值发生变化的行"></ul>
+        </details>
       </section>
 
       <section class="panel history" aria-labelledby="history-heading">
@@ -92,6 +98,12 @@
     </div>
   </main>
 
+  <template id="diff-row">
+    <li class="diff-line">
+      <span data-line-position></span>
+      <code><span data-line-text></span><span class="line-ending" data-line-ending></span></code>
+    </li>
+  </template>
   <template id="history-row">
     <li class="history-row">
       <div class="history-title"><strong data-version></strong><span data-action></span></div>

@@ -6,6 +6,10 @@ const lookupStatus = document.getElementById("lookup-status");
 const results = document.getElementById("results");
 const versionPicker = document.getElementById("version");
 const comparisonStatus = document.getElementById("comparison-status");
+const valueDiff = document.getElementById("value-diff");
+const diffSummary = document.getElementById("diff-summary");
+const diffLines = document.getElementById("diff-lines");
+const diffRow = document.getElementById("diff-row").content.firstElementChild;
 const historyList = document.getElementById("history");
 const loadOlder = document.getElementById("load-older");
 const historyStatus = document.getElementById("history-status");
@@ -122,6 +126,31 @@ function appendHistory(rows) {
   document.getElementById("history-count").textContent = `${historyList.childElementCount} 个版本`;
 }
 
+function renderValueDiff(selected, current) {
+  valueDiff.hidden = !selected || selected.value === current.value;
+  diffLines.replaceChildren();
+  diffSummary.textContent = "";
+  if (valueDiff.hidden || !valueDiff.open) return;
+
+  const changes = changedValueLines(selected.value, current.value);
+  if (changes === null) {
+    diffSummary.textContent = "配置值的行数超出对照范围，原文见上方。";
+    return;
+  }
+  let removed = 0;
+  diffLines.replaceChildren(...changes.map(change => {
+    const item = diffRow.cloneNode(true);
+    const isRemoval = change.type === "removed";
+    if (isRemoval) removed++;
+    item.dataset.change = change.type;
+    item.querySelector("[data-line-position]").textContent = `${isRemoval ? "删除" : "新增"} ${change.number}`;
+    item.querySelector("[data-line-text]").textContent = change.text;
+    item.querySelector("[data-line-ending]").textContent = change.ending;
+    return item;
+  }));
+  diffSummary.textContent = `v${selected.version} → v${current.version} · 删除 ${removed} 行 · 新增 ${changes.length - removed} 行`;
+}
+
 function renderComparison() {
   if (!view) return;
   const { scope, current, history } = view;
@@ -130,6 +159,7 @@ function renderComparison() {
   for (const item of historyList.children) {
     item.dataset.selected = item.dataset.version === selected?.version;
   }
+  renderValueDiff(selected, current);
 
   if (!selected) {
     comparisonStatus.dataset.kind = "info";
@@ -159,6 +189,7 @@ function renderView(scope, current, history) {
   loadOlder.hidden = view.beforeVersion === null;
   loadOlder.removeAttribute("aria-disabled");
   showStatus(historyStatus, "");
+  valueDiff.open = false;
   document.getElementById("version-label").hidden = history.length === 0;
   versionPicker.value = (history.find(row => row.version !== current.version) ?? history[0])?.version ?? "";
   renderComparison();
@@ -166,6 +197,10 @@ function renderView(scope, current, history) {
 }
 
 versionPicker.addEventListener("change", renderComparison);
+valueDiff.addEventListener("toggle", () => {
+  if (!view || !valueDiff.open || valueDiff.hidden) return;
+  renderValueDiff(view.history.find(row => row.version === versionPicker.value), view.current);
+});
 loadOlder.addEventListener("click", async () => {
   if (activeRequest || !view?.beforeVersion) return;
   const request = new AbortController();
