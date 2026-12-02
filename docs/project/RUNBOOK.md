@@ -131,6 +131,8 @@ python -B config-center-server/src/test/fixtures/watch_rate_limit.py
 
 构建当前服务端与客户端 JAR 后，在上述夹具命令末尾加 `--check-cli`，可让同一测试用真实 CLI 触发这两种错误并核对同号日志。日志位于 `target/watch-limit-*/`。 [Plan46 实测](CURRENT_STATE.md#config-plan46--2026-12-03)
 
+要检查等待名额和回收，构建服务端 JAR 后运行 `python -X utf8 -B config-center-server/src/test/fixtures/watch_capacity.py`。夹具在独立 H2 进程中设全服务 3 个名额，每组精确 `app/env` 2 个。它用真实 HTTP 先区分两种 429，再用 `config_center_watch_pending` 和 `config_center_watch_namespaces` 对照更新、自然超时、客户端提前断开与下一次入队。断开后可继续观察这两个数，直到该请求完成。测试输出记录实际回收耗时，服务日志位于 `target/watch-capacity-*/`。 [Plan48 实测](CURRENT_STATE.md#config-plan48--2026-12-03)
+
 ## Config-Plan11 MySQL 配置并发写入基线
 
 本节是 64 条带的历史实验。完整复跑使用 [Plan11 交付的源码及夹具](https://github.com/MyKr-YSteinsK/config-center/tree/d7788ff70d5de728673ff9ac3dbf0b200bdcecf8)。

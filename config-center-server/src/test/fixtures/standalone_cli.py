@@ -555,7 +555,7 @@ def play_export_rollout(port, command, run, env, proxy):
 
 
 @contextmanager
-def serve_local_h2(java, run):
+def serve_local_h2(java, run, *server_options):
     excluded = ("SPRING_", "SERVER_", "SECURITY_", "LOGGING_", "MANAGEMENT_", "RATE_LIMIT_", "CONFIG_WATCH_",
                 "CONFIG_CENTER_", "DEMO_", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS")
     env = {name: value for name, value in os.environ.items() if not name.upper().startswith(excluded)}
@@ -563,7 +563,8 @@ def serve_local_h2(java, run):
     command = [str(java), "-jar", str(JAR), "--spring.config.location=classpath:/",
                "--spring.profiles.active=local", "--server.address=127.0.0.1", "--server.port=0",
                "--rate-limit.enabled=false", f"--security.api-keys[0].key={KEY}",
-               f"--security.api-keys[0].app={SCOPE['app']}", f"--security.api-keys[0].env={SCOPE['env']}"]
+               f"--security.api-keys[0].app={SCOPE['app']}", f"--security.api-keys[0].env={SCOPE['env']}",
+               *server_options]
     server = LoggedProcess(command, run / "server.log", stage="standalone H2 server", cwd=run,
                            env=env, stop_timeout=15)
     with server.serving(80) as port:

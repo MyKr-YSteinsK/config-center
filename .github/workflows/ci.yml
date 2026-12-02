@@ -45,6 +45,9 @@ jobs:
       - name: Verify Watch rejection reasons and CLI trace IDs
         run: python3 -B config-center-server/src/test/fixtures/watch_rate_limit.py --check-cli
 
+      - name: Verify Watch slot limits and reuse
+        run: python3 -B config-center-server/src/test/fixtures/watch_capacity.py
+
       - name: Upload CLI fixture logs
         if: failure()
         uses: actions/upload-artifact@v6
@@ -53,6 +56,7 @@ jobs:
           path: |
             target/standalone-cli-*/*.log
             target/watch-limit-*/*.log
+            target/watch-capacity-*/*.log
           if-no-files-found: ignore
 
       - name: Verify the configuration history page in Chromium
