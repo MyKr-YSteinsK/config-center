@@ -140,7 +140,13 @@ public class ConfigController {
                         app, env, Duration.ofSeconds(timeoutSeconds), latest, sinceVersion, traceId);
 
         if (registration.accepted()) {
-            long latestAfterRegistration = service.latestVersion(app, env);
+            long latestAfterRegistration;
+            try {
+                latestAfterRegistration = service.latestVersion(app, env);
+            } catch (RuntimeException failure) {
+                notifier.cancelRegistration(registration);
+                throw failure;
+            }
             if (latestAfterRegistration > sinceVersion) {
                 notifier.completeChanged(registration, latestAfterRegistration);
             }

@@ -1,5 +1,23 @@
 # 当前状态
 
+## Config-Plan24 · 2026-12-02
+
+Watch 登记后补读 revision 抛出异常时，服务端立即释放该请求的等待位，再由原异常处理器返回 HTTP 500、`5000`、`系统异常`、`data: null` 和原 trace。队列复用带锁的移除操作，通知已移除该等待位时再次移除不会扣减计数。 [Issue #23](https://github.com/MyKr-YSteinsK/config-center/issues/23)
+
+开始时本机与实际远端均为审查基线 `6590d5929b174e7ac7f24aee0b80d3500ae68027`。在该基线上只加测试。MockMvc 首次读取时队列还未增加，补读时已增加一条。注入异常后请求没有进入 Servlet 异步处理，状态、错误体和 trace 均符合原契约。无其他等待者时，失败后等待位/命名空间仍为 `1/1`，预期为 `0/0`。同命名空间已有一条等待时，失败后为 `2/1`，预期为 `1/1`。这两个场景在触发通知或超时前就能断言残留。
+
+候选用同样的接缝验证，两个场景恢复为 `0/0` 和 `1/1`，拒绝数保持原值。测试还在异常前先通知并移除故障请求，确认再次清理不影响同命名空间的等待者。恢复读取后，新 Watch 在下一次成功提交后收到 `changed=true`、revision 1。原等待者在 revision 2 提交后才收到通知。另一个用例在首次读取与登记之间提交 revision 1，补读随即完成 Watch 并清空队列。
+
+Windows JDK 17.0.12 的 Watch 与限流专项 29 项通过，`clean verify` 服务端 H2 113 项、客户端 85 项均通过，零失败或跳过。Plan12 的 loopback H2 实包验证了超时和提交唤醒各返回 HTTP 200，普通限流与 Watch 容量拒绝各返回 HTTP 429、`4290`，各自只增加对应的拒绝计数。故障注入在 MockMvc/H2 完成，本机 MySQL 未运行。原始日志在 Git 忽略目录 `docs/delete/Config-Plan24/`，实包 JVM 日志在 `docs/delete/Config-Plan12/watch-limit-ccs01mey/`。 [CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml)
+
+在仓库根使用 JDK 17 执行以下命令。
+
+```powershell
+.\mvnw.cmd -q -B -pl config-center-server '-Dtest=ConfigWatchIntegrationTest,ConfigWatchCapacityIntegrationTest,RateLimitIntegrationTest' test
+.\mvnw.cmd -q -B clean verify
+python -B config-center-server/src/test/fixtures/watch_rate_limit.py
+```
+
 ## Config-Plan21 · 2026-12-02
 
 CLI 的 Maven `package` 现在生成 Java 17 可执行 JAR。拷出单个文件即可用 `java -jar` 连接已有服务，源码检出仍支持 `spring-boot:run`。审查基线和开始时实际远端均为 `fa77e201f64c4e2b218ffef6399fc9925b964d71`。旧包用 `java -jar` 复现了缺少启动清单。 [Issue #20](https://github.com/MyKr-YSteinsK/config-center/issues/20) · [启动与复验](RUNBOOK.md#config-plan21-cli-独立-jar)

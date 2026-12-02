@@ -12,6 +12,8 @@ import com.example.configcenter.service.NamespaceRevisionLock;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -26,6 +28,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -33,11 +36,13 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
@@ -55,7 +60,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class ConfigWatchIntegrationTest {
 
-    @Autowired
+    @SpyBean
     private ConfigService service;
 
     @Autowired
@@ -260,6 +265,82 @@ class ConfigWatchIntegrationTest {
                 .andExpect(jsonPath("$.traceId").value("watch-immediate"))
                 .andExpect(jsonPath("$.data.changed").value(true))
                 .andExpect(jsonPath("$.data.latestVersion").value(1));
+    }
+
+    @ParameterizedTest(name = "existing waiter={0}, notification before failure={1}")
+    @CsvSource({"false, false", "true, false", "true, true"})
+    void failedRevisionRecheck_releasesOnlyItsRegistration(boolean existingWaiter, boolean notified)
+            throws Exception {
+        MvcResult existing = existingWaiter ? startWatchSince("app", "dev", 1, "watch-existing", 30) : null;
+        int before = existingWaiter ? 1 : 0;
+        long rejectedBefore = notifier.rejectedCount();
+        doAnswer(invocation -> {
+            assertEquals(before, notifier.pendingWaiterCount(), "initial read happens before registration");
+            return invocation.callRealMethod();
+        }).doAnswer(invocation -> {
+            assertEquals(before + 1, notifier.pendingWaiterCount(), "recheck happens after registration");
+            assertEquals(1, notifier.pendingNamespaceCount());
+            if (notified) {
+                notifier.notifyChanged("app", "dev", 1);
+                assertEquals(before, notifier.pendingWaiterCount(), "notification already removed the failing waiter");
+            }
+            throw new IllegalStateException("synthetic Watch revision recheck failure");
+        }).doCallRealMethod().when(service).latestVersion("app", "dev");
+
+        try {
+            mockMvc.perform(get("/api/configs/watch")
+                            .param("app", "app")
+                            .param("env", "dev")
+                            .param("sinceVersion", "0")
+                            .param("timeoutSeconds", "30")
+                            .header(TraceIdFilter.HEADER, "watch-recheck-failure"))
+                    .andExpect(request().asyncNotStarted())
+                    .andExpect(status().isInternalServerError())
+                    .andExpect(header().string(TraceIdFilter.HEADER, "watch-recheck-failure"))
+                    .andExpect(jsonPath("$.traceId").value("watch-recheck-failure"))
+                    .andExpect(jsonPath("$.code").value(5000))
+                    .andExpect(jsonPath("$.message").value("系统异常"))
+                    .andExpect(jsonPath("$.data").doesNotExist());
+
+            assertAll(
+                    () -> assertEquals(before, notifier.pendingWaiterCount(), "pending waiters after failure"),
+                    () -> assertEquals(before, notifier.pendingNamespaceCount(), "pending namespaces after failure"),
+                    () -> assertEquals(rejectedBefore, notifier.rejectedCount(), "rejections after failure"));
+
+            MvcResult recovered = startWatch("app", "dev", "watch-recovered", 30);
+            assertEquals(before + 1, notifier.pendingWaiterCount());
+            service.upsert(config("key", "v1"));
+            recovered.getAsyncResult(2_000);
+            assertWatchChanged(recovered, "watch-recovered", 1);
+            assertEquals(before, notifier.pendingWaiterCount());
+            if (existing != null) {
+                service.upsert(config("key", "v2"));
+                existing.getAsyncResult(2_000);
+                assertWatchChanged(existing, "watch-existing", 2);
+            }
+            assertEquals(0, notifier.pendingWaiterCount());
+            assertEquals(0, notifier.pendingNamespaceCount());
+            assertEquals(rejectedBefore, notifier.rejectedCount());
+        } finally {
+            // Drain any remaining registrations even when this regression runs on the unfixed baseline.
+            notifier.notifyChanged("app", "dev", 2);
+        }
+    }
+
+    @Test
+    void revisionRecheck_catchesWriteCommittedBeforeRegistration() throws Exception {
+        doAnswer(invocation -> {
+            assertEquals(0, notifier.pendingWaiterCount());
+            service.upsert(config("key", "v1"));
+            return invocation.callRealMethod();
+        }).when(notifier).register("app", "dev", Duration.ofSeconds(30), 0, 0, "watch-recheck-changed");
+
+        MvcResult watcher = startWatch("app", "dev", "watch-recheck-changed", 30);
+
+        watcher.getAsyncResult(2_000);
+        assertWatchChanged(watcher, "watch-recheck-changed", 1);
+        assertEquals(0, notifier.pendingWaiterCount());
+        assertEquals(0, notifier.pendingNamespaceCount());
     }
 
     @Test

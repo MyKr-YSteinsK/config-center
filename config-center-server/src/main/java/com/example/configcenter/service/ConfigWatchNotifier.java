@@ -104,6 +104,12 @@ public class ConfigWatchNotifier {
         }
     }
 
+    public void cancelRegistration(Registration registration) {
+        if (registration.accepted()) {
+            remove(registration.waiter());
+        }
+    }
+
     public int pendingWaiterCount() {
         synchronized (monitor) {
             return pendingWaiterCount;
