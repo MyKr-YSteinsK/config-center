@@ -13,6 +13,7 @@
 - API Key authorization for configuration and Feature Flag writes
 - Optimistic-lock conflict handling and consistent HTTP error statuses
 - Java CLI client with retry, circuit breaking, ETag cache, transient-failure fallback, and watch refresh
+- Local read-only page for comparing the current configuration with a historical version
 - Trace IDs, rate limiting, Actuator, Micrometer/Prometheus, JaCoCo, and CI verification
 
 ## Architecture
@@ -229,6 +230,19 @@ changed=True, latestVersion=1
 
 `traceId`, timestamps, and the ETag hash are intentionally omitted because they vary by request or data state.
 
+### Browse configuration history
+
+With the server running locally, enter the exact app, env and key in the history page. The page reads the current configuration and the latest 50 history entries through the existing GET endpoints. Choose a historical version to compare the value and description, and see the action, timestamp and reason in the history list. After a rollback, equal values can appear under different version numbers. [Open the local history page](http://127.0.0.1:8080/config-history/index.html)
+
+To reproduce the browser check, build the server JAR, then run the fixture with Python 3.11+, Playwright and its Chromium browser. On Windows, pass `--browser msedge` to use an installed Microsoft Edge instead.
+
+```powershell
+.\mvnw.cmd -q -B clean verify
+python -X utf8 -B config-center-server/src/test/fixtures/config_history_browser.py
+```
+
+The fixture starts a loopback H2 server, creates a configuration, updates it and rolls back to the first value. It checks the page in a desktop and narrow browser viewport and saves screenshots and the server log under `target/config-history-*/`. [Acceptance results](docs/project/CURRENT_STATE.md#config-plan30--2026-12-02)
+
 ## Run the demo client
 
 Build the executable client JAR with the Maven Wrapper. After seeding the configuration and Feature Flag above, run the JAR with Java 17:
@@ -405,7 +419,7 @@ The local rate limiter groups requests by source address, HTTP method, and match
 - The client is a demonstration CLI, not a published SDK, and its Java package still uses the legacy name `com.example.democlient`.
 - The cache is a user-home JSON file without encryption or cross-process locking.
 - Successful numbered writes retain one private receipt each. Plan backups for both history and receipts. Replays depend on stored receipts and a server that supports numbered writes.
-- There is no RBAC, multi-tenancy, frontend administration UI, or distributed deployment support.
+- The browser history page provides local read-only inspection. Operator authentication, RBAC, multi-tenancy, and distributed deployment are outside the current scope.
 
 ## Project documentation
 

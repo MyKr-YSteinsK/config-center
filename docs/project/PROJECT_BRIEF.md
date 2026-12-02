@@ -4,7 +4,7 @@
 
 ## 现行范围
 
-- 一个 Spring Boot 服务端和一个 Java CLI 演示客户端。Java 17、Spring Boot 3、Maven 多模块、主机 loopback 默认值。
+- 一个 Spring Boot 服务端和一个 Java CLI 演示客户端。服务端内置本地只读配置历史页。Java 17、Spring Boot 3、Maven 多模块、主机 loopback 默认值。
 - 本地与自动化快测用 H2，持久化用 MySQL + Flyway。Compose 提供可重建的本地环境。
 - 配置按精确 `app + env + key` 管理，Feature Flag 按精确 `app + env + name` 管理。写权限及配置 Watch 使用同一精确 scope。服务提供版本历史、回滚、条件读取、配置 Watch、灰度决策和诊断指标。
 
@@ -21,6 +21,6 @@
 
 当前阶段为单仓后端迭代。Config-Plan03 已修复 CLI 查询传输、历史原因长度和条件读取。Config-Plan04 使 CLI 在 Watch 收到通知后按实际读取确认进度，并可在有限时间内从刷新失败恢复。使用 [运行手册](RUNBOOK.md) 从干净检出恢复，执行两个模块的验证，并能在本机演示写入、读取、灰度、回滚与客户端行为。 [当前状态](CURRENT_STATE.md) 记录实际运行证据。
 
-Config-Plan05 已验证真实 MySQL 写入竞争、409 锁冲突和断连读回。Config-Plan06 在隔离 MySQL 中验证了名称分离、旧历史、备份恢复，以及真实 CLI 的新缓存切换。Config-Plan07 做到了响应丢失后跨进程取回回执。Config-Plan08 收拢四条写入链，在相同数据上对照新旧 HTTP 和数据库，并在原 V5 库重放四类旧回执。Config-Plan09 统一了实包夹具的进程启动、端口判定和清理。后续可评估低基数诊断和固定数据集性能基线。前端、SDK、跨项目联动、发布流程、权限体系和分布式能力由用户按 [升级提案](../项目源文件/UPGRADE_ROADMAP.md) 选择。
+Config-Plan05 已验证真实 MySQL 写入竞争、409 锁冲突和断连读回。Config-Plan06 在隔离 MySQL 中验证了名称分离、旧历史、备份恢复，以及真实 CLI 的新缓存切换。Config-Plan07 做到了响应丢失后跨进程取回回执。Config-Plan08 收拢四条写入链，在相同数据上对照新旧 HTTP 和数据库，并在原 V5 库重放四类旧回执。Config-Plan09 统一了实包夹具的进程启动、端口判定和清理。后续可评估低基数诊断和固定数据集性能基线。可写管理端、SDK、跨项目联动、发布流程、权限体系和分布式能力由用户按 [升级提案](../项目源文件/UPGRADE_ROADMAP.md) 选择。
 
 长期理由见 [决定记录](DECISIONS.md)，具体行为见 [架构地图](../project-map.md)。

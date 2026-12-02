@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>配置历史 · config-center</title>
+  <link rel="stylesheet" href="history.css">
+  <script src="history.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <span class="brand"><span class="brand-mark" aria-hidden="true"></span>config-center</span>
+      <span class="access">只读浏览</span>
+    </div>
+  </header>
+
+  <main class="shell workspace">
+    <div class="page-heading">
+      <h1>配置历史</h1>
+      <p>选择一条配置，查看当前值、版本差异和回滚原因。</p>
+    </div>
+
+    <form id="lookup" class="lookup panel">
+      <label>
+        <span>应用 <span class="field-name">app</span></span>
+        <textarea name="app" rows="1" maxlength="100" required spellcheck="false" autocomplete="off">demo-app</textarea>
+      </label>
+      <label>
+        <span>环境 <span class="field-name">env</span></span>
+        <textarea name="env" rows="1" maxlength="50" required spellcheck="false" autocomplete="off">dev</textarea>
+      </label>
+      <label class="key-field">
+        <span>配置键 <span class="field-name">key</span></span>
+        <textarea name="key" rows="1" maxlength="200" required spellcheck="false" autocomplete="off"
+                  aria-describedby="exact-name" placeholder="例如 db.pool.size"></textarea>
+      </label>
+      <button type="submit">查询</button>
+      <small id="exact-name">按原样匹配应用、环境和键名，包含大小写和首尾空格。</small>
+    </form>
+    <p id="lookup-status" class="lookup-status" role="status"></p>
+
+    <div id="results" class="results" hidden>
+      <section class="panel comparison" aria-labelledby="comparison-heading">
+        <div class="section-heading">
+          <div>
+            <h2 id="comparison-heading">版本对照</h2>
+            <p id="loaded-scope" class="loaded-scope"></p>
+          </div>
+          <label id="version-label" class="version-label">
+            <span>历史版本</span>
+            <select id="version"></select>
+          </label>
+        </div>
+        <p id="comparison-status" class="comparison-status" role="status"></p>
+        <div class="snapshots">
+          <article id="current" class="snapshot current">
+            <div class="snapshot-heading">
+              <h3>当前版本</h3>
+              <strong data-version></strong>
+            </div>
+            <pre data-value tabindex="0" aria-label="当前配置值"></pre>
+            <p data-description class="description"></p>
+            <time></time>
+          </article>
+          <article id="selected" class="snapshot">
+            <div class="snapshot-heading">
+              <h3>所选历史</h3>
+              <strong data-version></strong>
+            </div>
+            <pre data-value tabindex="0" aria-label="所选版本的配置值"></pre>
+            <p data-description class="description"></p>
+            <time></time>
+            <p id="original-name" class="original-name" hidden></p>
+          </article>
+        </div>
+      </section>
+
+      <section class="panel history" aria-labelledby="history-heading">
+        <div class="section-heading">
+          <h2 id="history-heading">变更历史</h2>
+          <span id="history-count" class="history-count"></span>
+        </div>
+        <ol id="history"></ol>
+      </section>
+    </div>
+  </main>
+
+  <template id="history-row">
+    <li class="history-row">
+      <div class="history-title"><strong data-version></strong><span data-action></span></div>
+      <time></time>
+      <p data-reason hidden></p>
+      <p data-operator hidden></p>
+    </li>
+  </template>
+</body>
+</html>

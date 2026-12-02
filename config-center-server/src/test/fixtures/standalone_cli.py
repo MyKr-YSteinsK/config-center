@@ -390,6 +390,22 @@ def play_export_rollout(port, command, run, env, proxy):
     print("PASS: one Java consumer applied the current rollout per batch, including rollback and fallback.", flush=True)
 
 
+@contextmanager
+def serve_local_h2(java, run):
+    excluded = ("SPRING_", "SERVER_", "SECURITY_", "LOGGING_", "MANAGEMENT_", "RATE_LIMIT_", "CONFIG_WATCH_",
+                "CONFIG_CENTER_", "DEMO_", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS")
+    env = {name: value for name, value in os.environ.items() if not name.upper().startswith(excluded)}
+    env["JAVA_TOOL_OPTIONS"] = f'-Djava.io.tmpdir="{run.as_posix()}" -Dfile.encoding=UTF-8'
+    command = [str(java), "-jar", str(JAR), "--spring.config.location=classpath:/",
+               "--spring.profiles.active=local", "--server.address=127.0.0.1", "--server.port=0",
+               "--rate-limit.enabled=false", f"--security.api-keys[0].key={KEY}",
+               f"--security.api-keys[0].app={SCOPE['app']}", f"--security.api-keys[0].env={SCOPE['env']}"]
+    server = LoggedProcess(command, run / "server.log", stage="standalone H2 server", cwd=run,
+                           env=env, stop_timeout=15)
+    with server.serving(80) as port:
+        yield port, env
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", choices=("smoke", "config-change", "export", "export-recovery", "export-rollout"),
@@ -412,17 +428,7 @@ def main():
         for label, path in (("Server", JAR), ("Client", isolated_jar)):
             with path.open("rb") as artifact:
                 print(f"{label} JAR SHA-256: {hashlib.file_digest(artifact, 'sha256').hexdigest()}", flush=True)
-    excluded = ("SPRING_", "SERVER_", "SECURITY_", "LOGGING_", "MANAGEMENT_", "RATE_LIMIT_", "CONFIG_WATCH_",
-                "CONFIG_CENTER_", "DEMO_", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS")
-    env = {name: value for name, value in os.environ.items() if not name.upper().startswith(excluded)}
-    env["JAVA_TOOL_OPTIONS"] = f'-Djava.io.tmpdir="{run.as_posix()}" -Dfile.encoding=UTF-8'
-    command = [str(java), "-jar", str(JAR), "--spring.config.location=classpath:/",
-               "--spring.profiles.active=local", "--server.address=127.0.0.1", "--server.port=0",
-               "--rate-limit.enabled=false", f"--security.api-keys[0].key={KEY}",
-               f"--security.api-keys[0].app={SCOPE['app']}", f"--security.api-keys[0].env={SCOPE['env']}"]
-    server = LoggedProcess(command, run / "server.log", stage="standalone CLI H2 server", cwd=run,
-                           env=env, stop_timeout=15)
-    with server.serving(80) as port:
+    with serve_local_h2(java, run) as (port, env):
         cli = client_command(java, isolated_jar, port)
         if args.scenario == "config-change":
             play_config_change(port, cli, run, env, seed(port, "10"))
