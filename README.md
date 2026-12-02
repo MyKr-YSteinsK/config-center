@@ -425,6 +425,14 @@ The first success returns `Idempotency-Replayed: false`. Retrying the same numbe
 
 The four write handlers share a web adapter for authorization, request numbers and response envelopes. Each service uses one persistence path for saves and rollbacks. The packaged rehearsal compares both builds against identical data and replays the baseline's four receipts on the same V5 database. [Write architecture](docs/project-map.md#numbered-writes) · [Compatibility rehearsal](docs/project/RUNBOOK.md#config-plan08-写入调用链对照)
 
+### Follow a save in the history page
+
+On a fresh local demo, send the numbered requests for `receipt.demo` in order. Replaying the first request after saving the second value returns the saved result from version 1. The current-value and history requests then show that version 2 is active and there are two saves. [Numbered requests](examples.http)
+
+In the [history page](#browse-configuration-history), query `demo-app`, `dev`, and `receipt.demo`. Compare the current version 2 with version 1 to see the values `next` and `first`. Read **当前版本** when you need the value in use, and read the receipt when you need the result of one particular save.
+
+The automated browser check also has two clients save from version 1 at the same time. One creates version 2 and the other receives HTTP 409. It drops the reply to the successful version 3 write, then saves version 4. Repeating the original body and number returns version 3. The page shows version 4 as current and four saved versions in total. [Browser check](#browse-configuration-history) · [Measured results](docs/project/CURRENT_STATE.md#config-plan45--2026-12-02)
+
 ## Public API
 
 | Method | Path | Write authorization | Purpose |

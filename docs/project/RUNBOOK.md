@@ -297,6 +297,8 @@ Get-Content config-center-server/target/failsafe-reports/*Mysql*IT.txt
 
 用 [examples.http](../../examples.http) 也可手工验证首次写入、同编号重放、冲突和新编号。开始时使用空库与合成 key，按顺序发送请求。运行重启后的示例时保持同一隔离的 MySQL，先停止旧进程再启动当前 JAR。H2 内存库适合即时重放演示。
 
+用当前值和历史核对重放的影响。实包浏览器测试在同一条配置上先制造版本竞争，再丢弃已提交的响应，随后保存一条新版本。重试得到原回执，历史页显示后来生效的值和实际保存的次数。 [逐步验收](CURRENT_STATE.md#config-plan45--2026-12-02) · [入门说明](../../README.md#follow-a-save-in-the-history-page)
+
 ### V5 切换与恢复
 
 1. 在隔离复本确认实际 catalog、账号、当前 Flyway 版本及备份可恢复。对存量 V3 保持 V4 预检和映射步骤。V4 完整后，V5 执行单条 `CREATE TABLE`，既有五张业务表保持。

@@ -1,22 +1,25 @@
 """Verify the history page against a packaged server and an isolated H2 database."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
 import tempfile
+from threading import Barrier
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
 from jar_process import resolve_java
-from standalone_cli import SCOPE, post_scoped, serve_local_h2
-from write_outcome import CONFIGS, JAR, ROOT, request
+from standalone_cli import KEY, SCOPE, post_scoped, serve_local_h2
+from write_outcome import CONFIGS, JAR, ROOT, TRACE, drop, request
 
 
 CONFIG_NAME = " Export/限额+% "
 PAGED_NAME = " Export/档案+% "
 DIFF_NAME = " Draft/对照+% "
 RACE_NAME = " Export/同步+% "
+WRITE_STORY_NAME = "write-safety.demo"
 HISTORY = CONFIGS + "/history"
 SCOPE_URL = urlencode(SCOPE)
 KEY_URL = urlencode({**SCOPE, "key": CONFIG_NAME})
@@ -411,6 +414,88 @@ def assert_lookup_pairs(requests, key, count):
     assert [parse_qs(url.query) for url in urls if url.path == HISTORY] == [history_query] * count, urls
 
 
+def read_write_story(port):
+    current = request(port, "GET", f"{CONFIGS}/{WRITE_STORY_NAME}?{SCOPE_URL}").expect()
+    history_query = urlencode({**SCOPE, "key": WRITE_STORY_NAME})
+    history = request(port, "GET", f"{HISTORY}?{history_query}").expect()
+    revision = request(port, "GET", f"{CONFIGS}/watch?{SCOPE_URL}&sinceVersion=0&timeoutSeconds=1").expect()
+    return current, history, revision["latestVersion"]
+
+
+def check_write_story(page, port):
+    created = post_scoped(port, CONFIGS, key=WRITE_STORY_NAME, value="10",
+                          operator="seed", reason="Original value").expect()
+    assert created["version"] == 1, created
+    _, _, initial_revision = read_write_story(port)
+    ready = Barrier(2)
+
+    def save(operator, value):
+        read = request(port, "GET", f"{CONFIGS}/{WRITE_STORY_NAME}?{SCOPE_URL}").expect()
+        assert (read["version"], read["value"]) == (1, "10"), read
+        ready.wait(timeout=10)
+        return operator, value, post_scoped(port, CONFIGS, key=WRITE_STORY_NAME, value=value,
+                                            operator=operator, reason="Concurrent edit",
+                                            expectedVersion=read["version"])
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        contenders = [pool.submit(save, "editor-a", "20"), pool.submit(save, "editor-b", "30")]
+        accepted, rejected = sorted((item.result() for item in contenders), key=lambda item: item[2].status)
+    winner, winner_value, saved = accepted
+    assert saved.expect()["version"] == 2
+    rejected[2].expect(409, 4091)
+    current, history, revision = read_write_story(port)
+    assert (current["version"], current["value"], revision) == (2, winner_value, initial_revision + 1)
+    assert [(row["version"], row["value"], row["operator"]) for row in history] == [
+        (2, winner_value, winner), (1, "10", "seed")]
+    print(f"Two clients sent v1 saves together. {winner} saved v2/{winner_value}, {rejected[0]} received HTTP 409.",
+          flush=True)
+
+    intent = {**SCOPE, "key": WRITE_STORY_NAME, "value": "40", "expectedVersion": 2,
+              "operator": "retry-demo", "reason": "Saved before the connection closed"}
+    payload = json.dumps(intent).encode("utf-8")
+    headers = {"Content-Type": "application/json", "X-API-Key": KEY,
+               "Idempotency-Key": "write-safety-save", TRACE: "plan45-original"}
+    original = drop(port, payload, headers, forward=True)
+    received_by_proxy = original.expect()
+    assert (received_by_proxy["version"], original.replayed) == (3, "false")
+    current, history, revision = read_write_story(port)
+    assert (current["version"], current["value"], revision) == (3, "40", initial_revision + 2)
+    assert [row["version"] for row in history] == [3, 2, 1]
+    print("Independent reads saw v3/40 after the caller lost the original reply.", flush=True)
+
+    later = post_scoped(port, CONFIGS, key=WRITE_STORY_NAME, value="50", expectedVersion=3,
+                        operator="later-editor", reason="Saved a newer value").expect()
+    assert later["version"] == 4, later
+    before_retry = read_write_story(port)
+    assert before_retry[2] == initial_revision + 3
+    retry = request(port, "POST", CONFIGS, payload, {**headers, TRACE: "plan45-retry"})
+    assert retry.expect() == received_by_proxy and retry.replayed == "true"
+    assert retry.trace == "plan45-retry" and retry.trace != original.trace
+    assert read_write_story(port) == before_retry
+
+    changed = json.dumps({**intent, "value": "60"}).encode("utf-8")
+    different_intent = request(port, "POST", CONFIGS, changed, {**headers, TRACE: "plan45-different-intent"})
+    different_intent.expect(409, 4091)
+    assert "请求编号已用于不同的写入" in different_intent.body["message"]
+    assert read_write_story(port) == before_retry
+    print("Original request replayed v3 after v4. A changed value under the same number returned 409.", flush=True)
+
+    search(page, WRITE_STORY_NAME)
+    expect(page.locator("#target [data-version]")).to_have_text("v4")
+    expect(page.locator("#target [data-value]")).to_have_text("50")
+    expect(page.locator("#selected [data-version]")).to_have_text("v3")
+    expect(page.locator("#selected [data-value]")).to_have_text("40")
+    expect(page.locator("#history strong[data-version]")).to_have_text(["v4", "v3", "v2", "v1"])
+    expect(page.locator("#history [data-operator]")).to_have_text([
+        "操作人 later-editor", "操作人 retry-demo", f"操作人 {winner}", "操作人 seed"])
+    expect(page.locator('#history .history-row[data-version="3"] [data-reason]')).to_have_text(intent["reason"])
+    page.get_by_role("button", name="将 v2 设为起始版本").click()
+    expect(page.locator("#selected [data-value]")).to_have_text(winner_value)
+    expect(page.locator("#target [data-value]")).to_have_text("50")
+    print("History page showed exactly four saves, v4 current, v3 from the lost reply, and the v2 winner.", flush=True)
+    return before_retry
+
+
 def run_browser(browser, port, run, rows, history):
     origin = f"http://127.0.0.1:{port}"
     page = browser.new_page(viewport={"width": 1440, "height": 900})
@@ -529,6 +614,7 @@ def run_browser(browser, port, run, rows, history):
     version_comparison(page, 2, "20", "值不同，版本不同")
     check_paginated_history(page, port, run)
     check_value_diff(page, port, run)
+    check_write_story(page, port)
     assert not page_errors, page_errors
     assert requests and all(method == "GET" and url.startswith(origin + "/") and "x-api-key" not in headers
                             for method, url, headers in requests), requests

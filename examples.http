@@ -185,11 +185,11 @@ Content-Type: application/json
 
 {"app":"demo-app","env":"dev","key":"receipt.demo","value":"next","expectedVersion":1}
 
-### Restart the V5 server on the same private MySQL test database, then replay v1
-# For an actual dropped response and controlled restart, see the Plan07 runbook rehearsal.
+### Read the original v1 receipt again after saving v2. Expect Idempotency-Replayed: true
+# To include a restart, run this request after restarting the server with the same private V5 MySQL database.
 POST {{baseUrl}}/api/configs
 X-API-Key: {{apiKey}}
-X-Trace-Id: receipt-after-restart
+X-Trace-Id: receipt-original-again
 Idempotency-Key: example-receipt-001
 Content-Type: application/json
 
@@ -197,6 +197,9 @@ Content-Type: application/json
 
 ### Current state remains v2 after the v1 replay
 GET {{baseUrl}}/api/configs/receipt.demo?app=demo-app&env=dev
+
+### History still has two entries, v2 followed by v1
+GET {{baseUrl}}/api/configs/history?app=demo-app&env=dev&key=receipt.demo
 
 ### Health
 GET {{baseUrl}}/actuator/health
