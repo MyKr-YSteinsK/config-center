@@ -14,6 +14,7 @@ from write_outcome import CONFIGS, JAR, ROOT, request
 
 
 CONFIG_NAME = " Export/限额+% "
+PAGED_NAME = " Export/档案+% "
 HISTORY = CONFIGS + "/history"
 SCOPE_URL = urlencode(SCOPE)
 KEY_URL = urlencode({**SCOPE, "key": CONFIG_NAME})
@@ -94,14 +95,138 @@ def compare_long_versions(page, rows, history):
     maximum = (1 << 63) - 1
     current = next(row for row in rows if row["key"] == CONFIG_NAME)
     page.route("**/api/configs?*", lambda route: fulfill_rows(route, [{**current, "version": maximum}]))
-    page.route("**/api/configs/history?*", lambda route: fulfill_rows(
-        route, [{**history[0], "version": maximum}, {**history[2], "version": maximum - 1}]))
+    cursor = str(maximum - 49)
+    page_requests = []
+
+    def version_page(route):
+        query = parse_qs(urlsplit(route.request.url).query)
+        if "beforeVersion" in query:
+            assert query["beforeVersion"] == [cursor], query
+            page_requests.append(query["beforeVersion"][0])
+            if len(page_requests) == 1:
+                fulfill_rows(route, [{**history[2], "version": int(cursor)}])
+            else:
+                fulfill_rows(route, [
+                    *({**history[2], "version": maximum - offset} for offset in range(50, 99)),
+                    {**history[2], "version": 1},
+                ])
+        else:
+            fulfill_rows(route, [
+                {**history[0], "version": maximum},
+                *({**history[2], "version": maximum - offset} for offset in range(1, 50)),
+            ])
+
+    page.route("**/api/configs/history?*", version_page)
     search(page, CONFIG_NAME)
     expect(page.locator("#current [data-version]")).to_have_text(f"v{maximum}")
     expect(page.locator("#selected [data-version]")).to_have_text(f"v{maximum - 1}")
     expect(page.locator("#comparison-status")).to_contain_text("值相同，版本不同")
+    button = page.get_by_role("button", name="加载更早版本")
+    button.click()
+    expect(page.locator("#history-status")).to_contain_text("历史版本顺序异常")
+    expect(page.locator("#history-count")).to_have_text("50 个版本")
+    button.click()
+    expect(page.locator("#history-count")).to_have_text("100 个版本")
+    expect(button).to_be_disabled()
+    page.locator("#version").select_option(str(maximum - 50))
+    expect(page.locator("#selected [data-version]")).to_have_text(f"v{maximum - 50}")
+    assert page_requests == [cursor, cursor], page_requests
     page.unroute_all()
-    print("Browser rendered adjacent 19-digit version numbers exactly (controlled responses).", flush=True)
+    print(f"Exact 19-digit beforeVersion={cursor}. Duplicate boundary rejected, full page ending at v1 stopped.", flush=True)
+
+
+def paging_cursor(http_request, key, cursor):
+    url = urlsplit(http_request.url)
+    query = parse_qs(url.query)
+    return url.path == HISTORY and query == {
+        **{name: [value] for name, value in SCOPE.items()},
+        "key": [key], "limit": ["50"], "beforeVersion": [cursor],
+    }
+
+
+def check_paginated_history(page, port, run):
+    for version in range(1, 106):
+        row = post_scoped(port, CONFIGS, key=PAGED_NAME, value=str(version), reason=f"版本 {version}").expect()
+        assert (row["version"], row["value"]) == (version, str(version)), row
+    for before, expected in ((56, range(55, 5, -1)), (6, range(5, 0, -1))):
+        query = urlencode({**SCOPE, "key": PAGED_NAME, "limit": 50, "beforeVersion": before})
+        history = request(port, "GET", f"{HISTORY}?{query}").expect()
+        assert [row["version"] for row in history] == list(expected), before
+
+    search(page, PAGED_NAME)
+    expect(page.locator("#current [data-version]")).to_have_text("v105")
+    expect(page.locator("#history-count")).to_have_text("50 个版本")
+    titles = page.locator("#history strong[data-version]")
+    expect(titles.last).to_have_text("v56")
+    page.locator("#version").select_option("80")
+    button = page.get_by_role("button", name="加载更早版本")
+    expect(button).to_be_visible()
+
+    # Editing the input alone does not change the scope of the loaded comparison.
+    page.locator('[name="key"]').fill(CONFIG_NAME)
+    page.route("**/api/configs/history?*", lambda route: route.fulfill(
+        status=503, headers={"X-Trace-Id": "plan31-page"}, content_type="application/json",
+        body=json.dumps({"code": 5000, "message": "暂时无法读取更早版本"})))
+    with page.expect_request(lambda outgoing: paging_cursor(outgoing, PAGED_NAME, "56")):
+        button.press("Enter")
+    expect(page.locator("#history-status")).to_contain_text("HTTP 503，追踪号 plan31-page")
+    expect(button).to_be_enabled()
+    expect(page.locator("#selected [data-version]")).to_have_text("v80")
+    expect(titles).to_have_count(50)
+    page.unroute_all()
+    print("A failed page kept all 50 versions and the selected v80.", flush=True)
+
+    written = post_scoped(port, CONFIGS, key=PAGED_NAME, value="106", expectedVersion=105).expect()
+    assert written["version"] == 106
+    current = request(port, "GET", f"{CONFIGS}?{SCOPE_URL}").expect()
+    assert next(row for row in current if row["key"] == PAGED_NAME)["version"] == 106
+    with page.expect_request(lambda outgoing: paging_cursor(outgoing, PAGED_NAME, "56")):
+        button.press("Enter")
+    expect(page.locator("#history-count")).to_have_text("100 个版本")
+    expect(titles.last).to_have_text("v6")
+    expect(button).to_be_focused()
+
+    with page.expect_request(lambda outgoing: paging_cursor(outgoing, PAGED_NAME, "6")):
+        button.press("Enter")
+    expect(titles).to_have_text([f"v{version}" for version in range(105, 0, -1)])
+    expect(page.locator("#history-count")).to_have_text("105 个版本")
+    expect(button).to_be_disabled()
+    expect(page.locator("#history-status")).to_have_text("已到最早版本。")
+    expect(page.locator("#current [data-version]")).to_have_text("v105")
+    expect(page.locator("#selected [data-version]")).to_have_text("v80")
+    page.locator("#version").select_option("1")
+    expect(page.locator("#selected [data-version]")).to_have_text("v1")
+    expect(page.locator("#selected [data-value]")).to_have_text("1")
+    assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+    assert page.locator("#history").evaluate("list => list.scrollHeight > list.clientHeight")
+    page.screenshot(path=run / "history-pagination.png", full_page=True)
+    print("Loaded 50 + 50 + 5 versions via beforeVersion=56 and 6. The original v105 comparison stayed in place.", flush=True)
+
+    search(page, PAGED_NAME)
+    expect(page.locator("#current [data-version]")).to_have_text("v106")
+    blocked = []
+
+    def hold_older_page(route):
+        if paging_cursor(route.request, PAGED_NAME, "57"):
+            blocked.append(route)
+        else:
+            route.continue_()
+
+    page.route("**/api/configs/history?*", hold_older_page)
+    with page.expect_request(lambda outgoing: paging_cursor(outgoing, PAGED_NAME, "57")):
+        button.click()
+    expect(page.locator("#history-status")).to_have_text("正在读取更早版本…")
+    expect(button).to_be_disabled()
+    button.press("Enter")
+    with page.expect_event("requestfailed", predicate=lambda outgoing: paging_cursor(outgoing, PAGED_NAME, "57")):
+        search(page, CONFIG_NAME)
+    expect(page.locator("#current [data-version]")).to_have_text("v3")
+    expect(titles).to_have_text(["v3", "v2", "v1"])
+    expect(button).to_be_hidden()
+    assert len(blocked) == 1
+    blocked[0].abort()
+    page.unroute_all()
+    print("Switched to a different key during pagination. Exactly one older-page request was cancelled.", flush=True)
 
 
 def run_browser(browser, port, run, rows, history):
@@ -159,6 +284,7 @@ def run_browser(browser, port, run, rows, history):
     compare_long_versions(page, rows, history)
     search(page, CONFIG_NAME)
     version_comparison(page, 2, "20", "值不同，版本不同")
+    check_paginated_history(page, port, run)
     assert not page_errors, page_errors
     assert requests and all(method == "GET" and url.startswith(origin + "/") and "x-api-key" not in headers
                             for method, url, headers in requests), requests

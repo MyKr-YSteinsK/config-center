@@ -1,6 +1,6 @@
 # config-center 审查与升级提案
 
-2026-12-02，Plan27 至 Plan29 已完成单仓 Java 消费者的配置变更、故障恢复和 Feature Flag 灰度演练。Plan30 已验收本地只读配置历史页。后续扩展由所有者按使用需求选择。Plan18 快照保留其原审查基线。 [当前验收入口](../project/CURRENT_STATE.md) · [待审优先级](#待审优先级) · [固定证据索引](PROJECT_CONTEXT.md#固定证据索引)
+2026-12-02，Plan27 至 Plan29 已完成单仓 Java 消费者的配置变更、故障恢复和 Feature Flag 灰度演练。Plan30 和 Plan31 已验收本地只读配置历史对照与分页。后续扩展由所有者按使用需求选择。Plan18 快照保留其原审查基线。 [当前验收入口](../project/CURRENT_STATE.md) · [待审优先级](#待审优先级) · [固定证据索引](PROJECT_CONTEXT.md#固定证据索引)
 
 ## 单仓已验收范围
 
@@ -24,6 +24,7 @@
 | 导出期间的故障恢复 | Plan28 在补读收到 503 期间用 v1 导出 10 条，恢复后无需再写即用 v2 导出 15 条。随后确认读到了非法 v3，同一进程继续用合法 v2。 [实测记录](../project/CURRENT_STATE.md#config-plan28--2026-12-02) · [复跑命令](../../README.md#export-during-a-configuration-read-outage) |
 | 配置与灰度共同影响业务 | Plan29 在同一 Java 进程中逐批评估去重开关。关闭、白名单、50% 分桶边界、回滚和评估 503 都有实际记录 ID 与 HTTP 对照。 [实测记录](../project/CURRENT_STATE.md#config-plan29--2026-12-02) · [复跑命令](../../README.md#roll-out-export-deduplication) |
 | 浏览器中的配置历史 | Plan30 用实包演示当前 v3 与 v2 的值不同、v3 与 v1 的值相同。页面显示版本号和回滚原因，使用现有两条 GET。 [实测记录](../project/CURRENT_STATE.md#config-plan30--2026-12-02) · [页面用法](../../README.md#browse-configuration-history) |
+| 浏览器历史分页 | Plan31 通过现有游标逐批读出 105 个合成版本。验收分页失败重试、新写入后的对照快照、切换精确键和 19 位游标。 [实测记录](../project/CURRENT_STATE.md#config-plan31--2026-12-02) |
 
 文末的跨仓方案保留作历史备查。近期提案只使用本仓库、隔离服务和合成数据。
 

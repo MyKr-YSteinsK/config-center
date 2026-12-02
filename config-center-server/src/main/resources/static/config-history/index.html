@@ -83,7 +83,11 @@
           <h2 id="history-heading">变更历史</h2>
           <span id="history-count" class="history-count"></span>
         </div>
-        <ol id="history"></ol>
+        <div class="history-pagination">
+          <button id="load-older" type="button" aria-controls="history" hidden>加载更早版本</button>
+          <p id="history-status" class="history-status" role="status"></p>
+        </div>
+        <ol id="history" tabindex="0" aria-labelledby="history-heading"></ol>
       </section>
     </div>
   </main>

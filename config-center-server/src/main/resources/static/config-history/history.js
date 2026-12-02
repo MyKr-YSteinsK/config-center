@@ -7,14 +7,20 @@ const results = document.getElementById("results");
 const versionPicker = document.getElementById("version");
 const comparisonStatus = document.getElementById("comparison-status");
 const historyList = document.getElementById("history");
+const loadOlder = document.getElementById("load-older");
+const historyStatus = document.getElementById("history-status");
 const historyRow = document.getElementById("history-row").content.firstElementChild;
 const timeFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });
 let activeRequest;
 let view;
 
-function showStatus(message, kind = "info") {
-  lookupStatus.textContent = message;
-  lookupStatus.dataset.kind = kind;
+function showStatus(element, message, kind = "info") {
+  element.textContent = message;
+  element.dataset.kind = kind;
+}
+
+function readFailure(error) {
+  return error instanceof TypeError ? "无法连接配置中心，请重试。" : error.message;
 }
 
 function decodeVersion(key, value, context) {
@@ -47,6 +53,27 @@ async function readRows(path, params, signal) {
   return payload.data;
 }
 
+async function readHistory(scope, signal, beforeVersion) {
+  const params = { ...scope, limit: historyLimit };
+  if (beforeVersion) params.beforeVersion = beforeVersion;
+  const rows = await readRows("../api/configs/history", params, signal);
+  if (rows.length > historyLimit) throw new Error("历史分页超出范围，请重新查询。");
+
+  // The cursor is exclusive. Compare decimal version strings as exact integers.
+  let upper = beforeVersion ? BigInt(beforeVersion) : (1n << 63n);
+  for (const row of rows) {
+    const version = BigInt(row.version);
+    if (version >= upper) throw new Error("历史版本顺序异常，请重新查询。");
+    upper = version;
+  }
+  return rows;
+}
+
+function olderCursor(rows) {
+  const oldest = rows.at(-1)?.version;
+  return rows.length === historyLimit && oldest !== "1" ? oldest : null;
+}
+
 function scopeLabel(scope) {
   return `应用 ${JSON.stringify(scope.app)} · 环境 ${JSON.stringify(scope.env)} · 键 ${JSON.stringify(scope.key)}`;
 }
@@ -75,8 +102,8 @@ function actionLabel(row) {
   return "变更";
 }
 
-function renderHistory(history) {
-  historyList.replaceChildren(...history.map(row => {
+function appendHistory(rows) {
+  for (const row of rows) {
     const item = historyRow.cloneNode(true);
     item.dataset.version = row.version;
     item.dataset.action = row.action ?? "";
@@ -89,13 +116,14 @@ function renderHistory(history) {
     const operator = item.querySelector("[data-operator]");
     operator.textContent = row.operator ? `操作人 ${row.operator}` : "";
     operator.hidden = !row.operator;
-    return item;
-  }));
-  document.getElementById("history-count").textContent = history.length === historyLimit
-    ? `最近 ${historyLimit} 个版本` : `${history.length} 个版本`;
+    historyList.append(item);
+    versionPicker.add(new Option(`v${row.version} · ${actionLabel(row)}`, row.version));
+  }
+  document.getElementById("history-count").textContent = `${historyList.childElementCount} 个版本`;
 }
 
 function renderComparison() {
+  if (!view) return;
   const { scope, current, history } = view;
   const selected = history.find(row => row.version === versionPicker.value);
   setSnapshot("selected", selected, "createdAt");
@@ -120,13 +148,17 @@ function renderComparison() {
 }
 
 function renderView(scope, current, history) {
-  view = { scope, current, history };
+  view = { scope, current, history, beforeVersion: olderCursor(history) };
   document.getElementById("loaded-scope").textContent = scopeLabel(scope);
   setSnapshot("current", current, "updatedAt");
-  renderHistory(history);
-  versionPicker.replaceChildren(...history.map(row =>
-    new Option(`v${row.version} · ${actionLabel(row)}`, row.version)
-  ));
+  historyList.replaceChildren();
+  versionPicker.replaceChildren();
+  appendHistory(history);
+  historyList.scrollTop = 0;
+  historyList.removeAttribute("aria-busy");
+  loadOlder.hidden = view.beforeVersion === null;
+  loadOlder.removeAttribute("aria-disabled");
+  showStatus(historyStatus, "");
   document.getElementById("version-label").hidden = history.length === 0;
   versionPicker.value = (history.find(row => row.version !== current.version) ?? history[0])?.version ?? "";
   renderComparison();
@@ -134,6 +166,32 @@ function renderView(scope, current, history) {
 }
 
 versionPicker.addEventListener("change", renderComparison);
+loadOlder.addEventListener("click", async () => {
+  if (activeRequest || !view?.beforeVersion) return;
+  const request = new AbortController();
+  activeRequest = request;
+  const { signal } = request;
+  loadOlder.setAttribute("aria-disabled", "true");
+  historyList.setAttribute("aria-busy", "true");
+  showStatus(historyStatus, "正在读取更早版本…");
+  try {
+    const older = await readHistory(view.scope, signal, view.beforeVersion);
+    if (signal.aborted) return;
+    view.history.push(...older);
+    view.beforeVersion = olderCursor(older);
+    appendHistory(older);
+    showStatus(historyStatus, view.beforeVersion ? `已加载 ${older.length} 个更早版本。` : "已到最早版本。");
+  } catch (error) {
+    if (!signal.aborted) showStatus(historyStatus, readFailure(error), "error");
+  } finally {
+    if (activeRequest === request) {
+      activeRequest = undefined;
+      historyList.removeAttribute("aria-busy");
+      loadOlder.setAttribute("aria-disabled", String(!view.beforeVersion));
+    }
+  }
+});
+
 lookup.addEventListener("submit", async event => {
   event.preventDefault();
   activeRequest?.abort();
@@ -144,32 +202,33 @@ lookup.addEventListener("submit", async event => {
   const env = lookup.elements.env.value;
   const key = lookup.elements.key.value;
   const scope = { app, env, key };
+  view = undefined;
   results.hidden = true;
   lookup.setAttribute("aria-busy", "true");
-  showStatus("正在查询当前配置和历史…");
+  showStatus(lookupStatus, "正在查询当前配置和历史…");
 
   try {
     const [rows, history] = await Promise.all([
       readRows("../api/configs", { app, env }, signal),
-      readRows("../api/configs/history", { ...scope, limit: historyLimit }, signal),
+      readHistory(scope, signal),
     ]);
     if (signal.aborted) return;
     const current = rows.find(row => row.key === key && row.app === app && row.env === env);
     if (!current && history.length === 0) {
-      showStatus("未找到该应用、环境和键名对应的配置。");
+      showStatus(lookupStatus, "未找到该应用、环境和键名对应的配置。");
       return;
     }
     const latest = history[0];
     if (!current || (latest && (current.version !== latest.version || current.value !== latest.value
         || (current.description ?? "") !== (latest.description ?? "")))) {
-      showStatus("当前配置与最新历史未对齐，请重新查询。", "error");
+      showStatus(lookupStatus, "当前配置与最新历史未对齐，请重新查询。", "error");
       return;
     }
     renderView(scope, current, history);
-    showStatus("");
+    showStatus(lookupStatus, "");
   } catch (error) {
     if (!signal.aborted) {
-      showStatus(error instanceof TypeError ? "无法连接配置中心，请重试。" : error.message, "error");
+      showStatus(lookupStatus, readFailure(error), "error");
     }
   } finally {
     if (activeRequest === request) {
