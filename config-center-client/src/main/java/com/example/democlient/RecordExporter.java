@@ -69,14 +69,27 @@ final class RecordExporter {
     }
 
     void accept(String label, ConfigClient.FetchResult result) throws JsonProcessingException {
-        if (result.fromCache() && !result.notModified()) return;
+        Policy retained = policy;
+        if (result.fromCache() && !result.notModified()) {
+            if (retained == null || retained.error() != null) {
+                output.println("Export status: waiting for a confirmed configuration from the server.");
+            } else {
+                output.println("Export status: using version " + retained.version()
+                        + " while waiting for a fresh configuration.");
+            }
+            return;
+        }
         Policy candidate = selectPolicy(json.readTree(result.body()).get("data"));
-        if (candidate.error() == null || policy == null || policy.error() != null) {
+        boolean keepCurrent = candidate.error() != null && retained != null && retained.error() == null;
+        if (!keepCurrent) {
             policy = candidate;
         }
         print("Export policy ", candidate.error() == null
                 ? Map.of("version", candidate.version(), "limit", candidate.limit())
                 : Map.of("error", candidate.error()));
+        if (keepCurrent) {
+            output.println("Export status: still using version " + retained.version() + " because the new value is unusable.");
+        }
         firstRead.countDown();
     }
 

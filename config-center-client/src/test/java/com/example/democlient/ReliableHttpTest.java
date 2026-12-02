@@ -19,6 +19,7 @@ import java.io.InterruptedIOException;
 import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -163,6 +164,17 @@ class ReliableHttpTest {
         assertEquals(1, sleeps.size());
         verify(restOperations, times(2)).exchange(
                 eq(URI.create("http://test")), eq(HttpMethod.GET), any(HttpEntity.class), eq(String.class));
+    }
+
+    @Test
+    void unresolvedHostAddsAdviceToTheDisplayOnly() {
+        when(exchange()).thenThrow(new ResourceAccessException("lookup failed", new UnknownHostException("test")));
+
+        var error = assertThrows(HttpRequestFailedException.class, () -> http.getWithRetry("http://test", null));
+
+        assertEquals("Network request failed after 3 attempts (UnknownHostException)", error.getMessage());
+        assertEquals(error.getMessage() + ". Check the host name in --demo.baseUrl.", error.displayMessage());
+        assertTrue(error.isCacheFallbackAllowed());
     }
 
     @Test

@@ -10,10 +10,14 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.util.UriComponents;
 import org.springframework.web.util.UriComponentsBuilder;
 
+import java.net.URI;
 import java.util.List;
 
 @Component
 public class DemoRunner implements CommandLineRunner {
+
+    private static final String INVALID_BASE_ADDRESS = "Invalid --demo.baseUrl. Use an HTTP or HTTPS address "
+            + "with a host and a valid port, for example http://127.0.0.1:8080.";
 
     private final ConfigClient configClient;
     private final HttpFetcher standardHttp;
@@ -60,13 +64,20 @@ public class DemoRunner implements CommandLineRunner {
     @Override
     public void run(String... args) throws Exception {
         var options = exportOptions(args);
+        String configUrl;
+        try {
+            configUrl = buildConfigUrl(baseUrl, app, env);
+        } catch (IllegalArgumentException invalidAddress) {
+            System.err.println("ERROR: " + invalidAddress.getMessage());
+            throw invalidAddress;
+        }
         if (options.key() != null) {
             String flag = options.deduplicateFlag();
             ExportDeduplication deduplication = flag == null ? null
                     : new ExportDeduplication(flag, exportFeatureHttp, configClient,
                             user -> buildEvaluationUrl(baseUrl, app, env, flag, user));
             var exporter = new RecordExporter(options.key(), mapper, System.out, deduplication);
-            exporter.run(watchSession(buildConfigUrl(baseUrl, app, env), exporter::accept), System.in);
+            exporter.run(watchSession(configUrl, exporter::accept), System.in);
             return;
         }
 
@@ -74,13 +85,15 @@ public class DemoRunner implements CommandLineRunner {
         System.out.println("=== Config Center Client ===");
 
         try {
-            String configUrl = buildConfigUrl(baseUrl, app, env);
             if (watchEnabled && rounds > 0) {
                 watchSession(configUrl, output::print).run(rounds);
             } else {
                 output.print("initial fetch", configClient.fetchConfigs(configUrl));
             }
             evaluateFeature();
+        } catch (HttpRequestFailedException failure) {
+            System.err.println("ERROR: " + failure.displayMessage());
+            throw failure;
         } catch (InterruptedException cancelled) {
             Thread.currentThread().interrupt();
             throw cancelled;
@@ -178,17 +191,33 @@ public class DemoRunner implements CommandLineRunner {
     }
 
     private static String buildUrl(String baseUrl, UriComponentsBuilder endpoint, Object... variables) {
-        var base = UriComponentsBuilder.fromUriString(baseUrl);
-        UriComponents encodedBase;
-        try {
-            encodedBase = base.build(true);
-        } catch (IllegalArgumentException requiresEncoding) {
-            encodedBase = base.build().encode();
-        }
         return UriComponentsBuilder.newInstance()
-                .uriComponents(encodedBase)
+                .uriComponents(encodeBaseAddress(baseUrl))
                 .uriComponents(endpoint.encode().buildAndExpand(variables))
                 .build(true)
                 .toUriString();
+    }
+
+    private static UriComponents encodeBaseAddress(String baseUrl) {
+        try {
+            var base = UriComponentsBuilder.fromUriString(baseUrl);
+            UriComponents encoded;
+            try {
+                encoded = base.build(true);
+            } catch (IllegalArgumentException requiresEncoding) {
+                encoded = base.build().encode();
+            }
+            String scheme = encoded.getScheme();
+            String host = encoded.getHost();
+            int port = encoded.getPort();
+            if (("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                    && host != null && !host.isBlank() && (port == -1 || (port > 0 && port <= 65535))) {
+                URI.create(encoded.toUriString());
+                return encoded;
+            }
+        } catch (IllegalArgumentException | IllegalStateException invalidAddress) {
+            // The parser's exception may include the supplied address.
+        }
+        throw new IllegalArgumentException(INVALID_BASE_ADDRESS);
     }
 }

@@ -83,10 +83,14 @@ class RecordExporterTest {
     void usesExactKeyAndConcreteValidated304ButIgnoresStaleCache() throws Exception {
         var stale = read(List.of(row("limit", 15, "1")), true, false);
         exporter.accept("initial", stale);
-        assertThat(buffer.size()).isZero();
+        assertThat(buffer.toString(StandardCharsets.UTF_8))
+                .contains("Export status: waiting for a confirmed configuration from the server.")
+                .doesNotContain("Export policy ");
         exporter.accept("refresh", read(List.of(row("Limit", 51, "1"), row("limit", 7, "3")), true, true));
         exporter.accept("refresh", stale);
 
+        assertThat(buffer.toString(StandardCharsets.UTF_8))
+                .contains("Export status: using version 7 while waiting for a fresh configuration.");
         assertThat(lastResult("[\"扣\",\"b\",\"扣\",\"a\"]")).isEqualTo(
                 mapper.readTree("{\"version\":7,\"ids\":[\"扣\",\"b\",\"扣\"]}"));
     }

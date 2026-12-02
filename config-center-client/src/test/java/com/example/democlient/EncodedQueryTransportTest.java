@@ -14,6 +14,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class EncodedQueryTransportTest {
 
@@ -33,6 +34,23 @@ class EncodedQueryTransportTest {
     void encodesALiteralBasePath() {
         assertEquals("http://127.0.0.1:8080/config%20demo/%E5%8C%BA/api/configs?app=app&env=dev",
                 DemoRunner.buildConfigUrl("http://127.0.0.1:8080/config demo/区/", "app", "dev"));
+    }
+
+    @Test
+    void keepsAnHttpsIpv6Address() {
+        assertEquals("https://[::1]:8443/local/api/configs?app=app&env=dev",
+                DemoRunner.buildConfigUrl("https://[::1]:8443/local", "app", "dev"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"127.0.0.1:8080", "http://[synthetic-marker", "ftp://localhost",
+            "http:///local", "http://127.0.0.1:0", "http://127.0.0.1:65536", "http://127.0.0.1:{port}"})
+    void invalidBaseAddressReturnsTheSameHintWithoutEchoingTheArgument(String baseUrl) {
+        var error = assertThrows(IllegalArgumentException.class,
+                () -> DemoRunner.buildConfigUrl(baseUrl, "app", "dev"));
+
+        assertEquals("Invalid --demo.baseUrl. Use an HTTP or HTTPS address with a host and a valid port, "
+                + "for example http://127.0.0.1:8080.", error.getMessage());
     }
 
     @ParameterizedTest

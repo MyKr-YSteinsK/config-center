@@ -312,6 +312,8 @@ java -jar config-center-client/target/config-center-client-1.0.0.jar --demo.watc
 
 On macOS or Linux, use `./mvnw` for the build. You can copy the JAR to any directory and run it with Java 17 and access to the service. Pass `--demo.baseUrl=http://127.0.0.1:8080` or another service URL to override the default `http://localhost:8080`.
 
+If the CLI prints `Invalid --demo.baseUrl`, include `http://` or `https://`, a host, and a valid port if you specify one. If it asks you to check that Config Center is running, open the health page on the same host and port. A healthy local server returns `UP`. If the message asks you to check the host name, verify the address in `--demo.baseUrl`. [Check local server health](http://127.0.0.1:8080/actuator/health)
+
 If a proxy mounts the service under an encoded path prefix, include the prefix in `--demo.baseUrl`. For example, use `--demo.baseUrl=http://127.0.0.1:8080/config%20demo` for a proxy that serves that path. The CLI preserves the encoding in the base URL and encodes configuration, Watch, and feature evaluation query values separately. [Encoded base URL acceptance](docs/project/CURRENT_STATE.md#config-plan36--2026-12-02)
 
 From a source checkout, the Maven run command also works:
@@ -382,6 +384,8 @@ python -B config-center-server/src/test/fixtures/standalone_cli.py --scenario ex
 ```
 
 A loopback proxy returns HTTP 503 for configuration-list reads while Watch can still reach the isolated server. The consumer sees revision 2, keeps its confirmed cursor at 1, and exports the first 10 IDs with its previously adopted v1 limit. Once reads resume, it picks up v2 and exports all 15 IDs without another write. The fixture also submits an invalid limit. Watch can confirm that it read revision 3 while the exporter explains the invalid value and continues using v2. The version on each `Export result` identifies the policy used for that batch. [Acceptance results](docs/project/CURRENT_STATE.md#config-plan28--2026-12-02)
+
+`Export status` names the version still in use when a read falls back to cached data or a new limit is unusable. A freshly started exporter with only cached data waits for the server to confirm a configuration before releasing the first batch. Watch's `confirmedCursor` is the progress for the whole application and environment. The version in `Export result` belongs to the export limit. [Startup and recovery checks](docs/project/CURRENT_STATE.md#config-plan44--2026-12-02)
 
 ### Roll out export deduplication
 

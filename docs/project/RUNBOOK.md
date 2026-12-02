@@ -456,6 +456,8 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 ### 如何读懂进度和时间
 
+- `Invalid --demo.baseUrl` 提示检查地址协议、主机和端口。已有地址被拒绝连接时，先确认服务已启动，再核对端口。主机名无法解析时，核对 `--demo.baseUrl` 的主机名。
+- `Export status` 会指出回退到旧缓存或新值不可用时，导出实际沿用的配置版本。新启导出只有旧缓存时先等服务确认。恢复后的 `Export policy` 和下一条 `Export result` 用于核对新版本是否真正生效。 [实测记录](CURRENT_STATE.md#config-plan44--2026-12-02)
 - Watch 因 HTTP 或协议错误终止时，`failureStage=initial-fetch` 表示首次读配置失败，`watch-poll` 表示长轮询失败，`watch-refresh` 表示收到观察后的配置补读失败。该字段定位客户端请求阶段。仅凭摘要里的 `429` 无法区分服务端普通限流与 Watch 等待位已满。
 - `observedRevision` 是 Watch 的观察值。长轮询超时时返回的是注册时的 revision。`confirmedCursor` 是在该观察之后成功读取所覆盖的下界。列表可能已经包含更晚的写入，下轮仍从确认的观察值追赶。
 - `source=http-200` 表示读取成功。`source=etag-304` 表示服务端验证了这次发送的具体 ETag，客户端可采用对应缓存。`source=stale-cache` 表示瞬时失败后暂用旧值，待同步的观察仍保留。`cacheHit` 包括两类缓存使用，`etag304` 只计验证成功。

@@ -1,5 +1,10 @@
 package com.example.democlient;
 
+import org.springframework.web.client.ResourceAccessException;
+
+import java.net.ConnectException;
+import java.net.UnknownHostException;
+
 public class HttpRequestFailedException extends RuntimeException {
 
     private final Integer statusCode;
@@ -38,6 +43,19 @@ public class HttpRequestFailedException extends RuntimeException {
 
     boolean isRecoverable() {
         return kind != FailureKind.TERMINAL;
+    }
+
+    String displayMessage() {
+        if (getCause() instanceof ResourceAccessException transport) {
+            Throwable problem = transport.getMostSpecificCause();
+            if (problem instanceof ConnectException) {
+                return getMessage() + ". Check that Config Center is running and the port in --demo.baseUrl is correct.";
+            }
+            if (problem instanceof UnknownHostException) {
+                return getMessage() + ". Check the host name in --demo.baseUrl.";
+            }
+        }
+        return getMessage();
     }
 
     private enum FailureKind { TRANSIENT, CIRCUIT_OPEN, TERMINAL }

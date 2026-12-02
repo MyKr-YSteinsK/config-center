@@ -135,7 +135,7 @@ final class WatchSession {
         }
         lastFailure = failure;
         System.out.println("WARN: Watch recovery pending (" + stage.replace('-', ' ') + "): " + progress()
-                + recoveryTime() + ", failure=" + failure.getMessage());
+                + recoveryTime() + ", failure=" + failure.displayMessage());
         timing.sleeper().sleepNanos(Math.min(timing.retryIntervalNanos(), remainingNanos()));
     }
 

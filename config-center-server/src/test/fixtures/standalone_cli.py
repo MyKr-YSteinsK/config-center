@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 import threading
@@ -55,6 +56,32 @@ def client_command(java, isolated_jar, port, *, prefix=""):
             "--spring.config.location=classpath:/", f"--demo.baseUrl=http://127.0.0.1:{port}{prefix}",
             f"--demo.app={SCOPE['app']}", f"--demo.env={SCOPE['env']}",
             "--demo.featureName=smoke-feature", f"--demo.userId={USER}"]
+
+
+def smoke_startup_diagnostics(command, home, run, env):
+    # Keep a test port bound without listening, so another process cannot take it.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as closed:
+        closed.bind(("127.0.0.1", 0))
+        address = f"127.0.0.1:{closed.getsockname()[1]}"
+        cases = (
+            ("missing-scheme", address, "ERROR: Invalid --demo.baseUrl."),
+            ("connection-refused", f"http://{address}",
+             "Check that Config Center is running and the port in --demo.baseUrl is correct."),
+        )
+        for stage, url, hint in cases:
+            args = [arg for arg in command if not arg.startswith("--demo.baseUrl=")]
+            args.extend([f"--demo.baseUrl={url}", "--demo.watch.enabled=false"])
+            log = run / f"client-{stage}.log"
+            with LoggedProcess(args, log, stage=stage, cwd=run, env=env, stop_timeout=10) as child:
+                assert child.wait(30) != 0, log
+            output = log.read_text(encoding="utf-8", errors="replace")
+            assert hint in output, log
+            if stage == "connection-refused":
+                assert "Network request failed after 3 attempts" in output, log
+            else:
+                assert "Network request failed" not in output, log
+            print(f"{stage}: actionable hint, nonzero exit", flush=True)
+    assert not (home / ".config-center-client-cache-exact-v1.json").exists()
 
 
 def smoke_client(command, home, run, env):
@@ -323,6 +350,8 @@ def play_export_recovery(port, command, run, env, proxy):
         updated = write_config(port, value=v2[1], expectedVersion=1)
         assert config_value(updated.expect()) == v2
         committed = check_state(port, "Committed update", updated, revision=2, versions=[v2, v1])
+        wait_for_watch_progress(child, events, "Export status:",
+                                "using version 1 while waiting for a fresh configuration.", expect_no_policy=True)
         wait_for_watch_progress(child, events, "WARN: Watch recovery pending (watch refresh):",
                                 "observedRevision=2, confirmedCursor=1, pendingSync=true, source=stale-cache",
                                 expect_no_policy=True)
@@ -356,6 +385,8 @@ def play_export_recovery(port, command, run, env, proxy):
         reason = {"error": "export limit must be a positive integer"}
         read_export_event(child, events, b"Export policy ", expected=reason)
         print(f"Rejected policy: {reason['error']}", flush=True)
+        wait_for_watch_progress(child, events, "Export status:",
+                                "still using version 2 because the new value is unusable.")
         wait_for_watch_progress(child, events, "Watch round ",
                                 "observedRevision=3, confirmedCursor=3, pendingSync=false, source=http-200")
         check_export_batch(child, events, "Confirmed revision 3 with last valid key version 2", active)
@@ -483,6 +514,7 @@ def main():
             with read_proxy(port, FEATURES + "/evaluate") as proxy:
                 play_export_rollout(port, client_command(java, isolated_jar, proxy.server_port), run, env, proxy)
         else:
+            smoke_startup_diagnostics(cli, client_home, run, env)
             seed(port, "from-h2")
             smoke_client(cli, client_home, run, env)
             with read_proxy(port, prefix=URL_PREFIX) as proxy:
