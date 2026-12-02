@@ -1,6 +1,6 @@
 # config-center 审查与升级提案
 
-2026-12-02，Plan27 至 Plan29 已完成单仓 Java 消费者的配置变更、故障恢复和 Feature Flag 灰度演练。Plan30 至 Plan32 已验收本地只读配置历史对照、分页和逐行差异。后续扩展由所有者按使用需求选择。Plan18 快照保留其原审查基线。 [当前验收入口](../project/CURRENT_STATE.md) · [待审优先级](#待审优先级) · [固定证据索引](PROJECT_CONTEXT.md#固定证据索引)
+2026-12-02，Plan27 至 Plan29 已完成单仓 Java 消费者的配置变更、故障恢复和 Feature Flag 灰度演练。Plan30 至 Plan33 已验收本地只读配置历史、分页、逐行差异和两个历史版本的对照。后续扩展由所有者按使用需求选择。Plan18 快照保留其原审查基线。 [当前验收入口](../project/CURRENT_STATE.md) · [待审优先级](#待审优先级) · [固定证据索引](PROJECT_CONTEXT.md#固定证据索引)
 
 ## 单仓已验收范围
 
@@ -26,6 +26,7 @@
 | 浏览器中的配置历史 | Plan30 用实包演示当前 v3 与 v2 的值不同、v3 与 v1 的值相同。页面显示版本号和回滚原因，使用现有两条 GET。 [实测记录](../project/CURRENT_STATE.md#config-plan30--2026-12-02) · [页面用法](../../README.md#browse-configuration-history) |
 | 浏览器历史分页 | Plan31 通过现有游标逐批读出 105 个合成版本。验收分页失败重试、新写入后的对照快照、切换精确键和 19 位游标。 [实测记录](../project/CURRENT_STATE.md#config-plan31--2026-12-02) |
 | 浏览器逐行差异 | Plan32 逐项核对多行值的删除、新增、行号及行尾。实包覆盖回滚、同值比较和只改末尾换行。 [实测记录](../project/CURRENT_STATE.md#config-plan32--2026-12-02) |
+| 两个历史版本对照 | Plan33 在当前为回滚版本 v3 时，实包对照 v1 → v2 的原值和逐行差异。分页失败后保留两侧选择，加载成功后能选择更早的两个版本。 [实测记录](../project/CURRENT_STATE.md#config-plan33--2026-12-02) |
 
 文末的跨仓方案保留作历史备查。近期提案只使用本仓库、隔离服务和合成数据。
 

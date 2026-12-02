@@ -5,6 +5,10 @@ const lookup = document.getElementById("lookup");
 const lookupStatus = document.getElementById("lookup-status");
 const results = document.getElementById("results");
 const versionPicker = document.getElementById("version");
+const targetPicker = document.getElementById("target-version");
+const selectedCard = document.getElementById("selected");
+const targetCard = document.getElementById("target");
+const targetTitle = document.getElementById("target-title");
 const comparisonStatus = document.getElementById("comparison-status");
 const valueDiff = document.getElementById("value-diff");
 const diffSummary = document.getElementById("diff-summary");
@@ -88,8 +92,7 @@ function setTime(element, value) {
   element.textContent = Number.isFinite(timestamp) ? timeFormat.format(timestamp) : (value ?? "");
 }
 
-function setSnapshot(id, row, timeField) {
-  const card = document.getElementById(id);
+function setSnapshot(card, row, timeField, scope) {
   card.hidden = !row;
   if (!row) return;
   card.querySelector("[data-version]").textContent = `v${row.version}`;
@@ -98,6 +101,9 @@ function setSnapshot(id, row, timeField) {
   description.textContent = row.description ?? "";
   description.hidden = !row.description;
   setTime(card.querySelector("time"), row[timeField]);
+  const originalName = card.querySelector("[data-original-name]");
+  originalName.hidden = row.app === scope.app && row.env === scope.env && row.key === scope.key;
+  originalName.textContent = originalName.hidden ? "" : `历史原名 · ${scopeLabel(row)}`;
 }
 
 function actionLabel(row) {
@@ -121,18 +127,28 @@ function appendHistory(rows) {
     operator.textContent = row.operator ? `操作人 ${row.operator}` : "";
     operator.hidden = !row.operator;
     historyList.append(item);
-    versionPicker.add(new Option(`v${row.version} · ${actionLabel(row)}`, row.version));
+    const label = `v${row.version} · ${actionLabel(row)}`;
+    versionPicker.add(new Option(label, row.version));
+    if (row.version !== view.current.version) targetPicker.add(new Option(label, row.version));
   }
   document.getElementById("history-count").textContent = `${historyList.childElementCount} 个版本`;
 }
 
-function renderValueDiff(selected, current) {
-  valueDiff.hidden = !selected || selected.value === current.value;
+function versionsForComparison() {
+  const { current, history } = view;
+  return {
+    selected: history.find(row => row.version === versionPicker.value),
+    target: history.find(row => row.version === targetPicker.value) ?? current,
+  };
+}
+
+function renderValueDiff(selected, target) {
+  valueDiff.hidden = !selected || selected.value === target.value;
   diffLines.replaceChildren();
   diffSummary.textContent = "";
   if (valueDiff.hidden || !valueDiff.open) return;
 
-  const changes = changedValueLines(selected.value, current.value);
+  const changes = changedValueLines(selected.value, target.value);
   if (changes === null) {
     diffSummary.textContent = "配置值的行数超出对照范围，原文见上方。";
     return;
@@ -148,30 +164,31 @@ function renderValueDiff(selected, current) {
     item.querySelector("[data-line-ending]").textContent = change.ending;
     return item;
   }));
-  diffSummary.textContent = `v${selected.version} → v${current.version} · 删除 ${removed} 行 · 新增 ${changes.length - removed} 行`;
+  diffSummary.textContent = `v${selected.version} → v${target.version} · 删除 ${removed} 行 · 新增 ${changes.length - removed} 行`;
 }
 
 function renderComparison() {
   if (!view) return;
-  const { scope, current, history } = view;
-  const selected = history.find(row => row.version === versionPicker.value);
-  setSnapshot("selected", selected, "createdAt");
+  const { scope, current } = view;
+  const { selected, target } = versionsForComparison();
+  const isCurrent = target === current;
+  setSnapshot(selectedCard, selected, "createdAt", scope);
+  setSnapshot(targetCard, target, isCurrent ? "updatedAt" : "createdAt", scope);
+  targetTitle.textContent = isCurrent ? "当前版本" : "对照历史";
+  targetCard.classList.toggle("current", isCurrent);
   for (const item of historyList.children) {
     item.dataset.selected = item.dataset.version === selected?.version;
   }
-  renderValueDiff(selected, current);
+  renderValueDiff(selected, target);
 
   if (!selected) {
     comparisonStatus.dataset.kind = "info";
     comparisonStatus.textContent = "当前配置尚无历史记录。";
     return;
   }
-  const originalName = document.getElementById("original-name");
-  originalName.hidden = selected.app === scope.app && selected.env === scope.env && selected.key === scope.key;
-  originalName.textContent = `历史原名 · ${scopeLabel(selected)}`;
-  const sameValue = current.value === selected.value;
-  const sameDescription = (current.description ?? "") === (selected.description ?? "");
-  const versionNote = current.version === selected.version ? "同一版本" : "版本不同";
+  const sameValue = target.value === selected.value;
+  const sameDescription = (target.description ?? "") === (selected.description ?? "");
+  const versionNote = target.version === selected.version ? "同一版本" : "版本不同";
   const valueNote = sameValue ? "值相同" : "值不同";
   comparisonStatus.dataset.kind = sameValue ? "equal" : "different";
   comparisonStatus.textContent = `${valueNote}，${versionNote}${sameDescription ? "" : "，说明不同"}。`;
@@ -180,9 +197,9 @@ function renderComparison() {
 function renderView(scope, current, history) {
   view = { scope, current, history, beforeVersion: olderCursor(history) };
   document.getElementById("loaded-scope").textContent = scopeLabel(scope);
-  setSnapshot("current", current, "updatedAt");
   historyList.replaceChildren();
   versionPicker.replaceChildren();
+  targetPicker.replaceChildren(new Option(`当前 v${current.version}`, ""));
   appendHistory(history);
   historyList.scrollTop = 0;
   historyList.removeAttribute("aria-busy");
@@ -190,16 +207,18 @@ function renderView(scope, current, history) {
   loadOlder.removeAttribute("aria-disabled");
   showStatus(historyStatus, "");
   valueDiff.open = false;
-  document.getElementById("version-label").hidden = history.length === 0;
+  document.getElementById("version-pickers").hidden = history.length === 0;
   versionPicker.value = (history.find(row => row.version !== current.version) ?? history[0])?.version ?? "";
   renderComparison();
   results.hidden = false;
 }
 
 versionPicker.addEventListener("change", renderComparison);
+targetPicker.addEventListener("change", renderComparison);
 valueDiff.addEventListener("toggle", () => {
   if (!view || !valueDiff.open || valueDiff.hidden) return;
-  renderValueDiff(view.history.find(row => row.version === versionPicker.value), view.current);
+  const { selected, target } = versionsForComparison();
+  renderValueDiff(selected, target);
 });
 loadOlder.addEventListener("click", async () => {
   if (activeRequest || !view?.beforeVersion) return;

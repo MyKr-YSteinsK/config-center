@@ -55,7 +55,8 @@ def search(page, key, *, from_keyboard=False):
 
 def version_comparison(page, version, value, message):
     expect(page.locator("#results")).to_be_visible()
-    expect(page.locator("#current [data-value]")).to_have_text("10")
+    expect(page.locator("#target-title")).to_have_text("当前版本")
+    expect(page.locator("#target [data-value]")).to_have_text("10")
     expect(page.locator("#selected [data-version]")).to_have_text(f"v{version}")
     expect(page.locator("#selected [data-value]")).to_have_text(value)
     expect(page.locator("#comparison-status")).to_contain_text(message)
@@ -77,8 +78,8 @@ def check_value_diff(page, port, run):
 
     page.set_viewport_size({"width": 1440, "height": 900})
     search(page, DIFF_NAME)
-    expect(page.locator("#current [data-version]")).to_have_text("v2")
-    assert page.locator("#current [data-value]").text_content() == after
+    expect(page.locator("#target [data-version]")).to_have_text("v2")
+    assert page.locator("#target [data-value]").text_content() == after
     assert page.locator("#selected [data-value]").text_content() == before
     summary = page.locator("#value-diff summary")
     changes = page.locator("#diff-lines .diff-line")
@@ -111,7 +112,7 @@ def check_value_diff(page, port, run):
                               reason="恢复原始文本").expect()
     assert (rolled_back["version"], rolled_back["value"]) == (3, before), rolled_back
     search(page, DIFF_NAME)
-    expect(page.locator("#current [data-version]")).to_have_text("v3")
+    expect(page.locator("#target [data-version]")).to_have_text("v3")
     summary.click()
     expect(page.locator("#diff-summary")).to_have_text("v2 → v3 · 删除 3 行 · 新增 3 行")
     expect(page.locator("#diff-lines [data-change=added] [data-line-text]").first).to_have_text("limit=10")
@@ -121,11 +122,39 @@ def check_value_diff(page, port, run):
     expect(changes).to_have_count(0)
     print("Rollback reversed the marked edits. Comparing two equal values hid and cleared the diff.", flush=True)
 
+    target = page.get_by_role("combobox", name="对照版本", exact=True)
+    expect(target.locator("option")).to_have_text(["当前 v3", "v2 · 更新", "v1 · 创建"])
+    page.locator("#version").press("Tab")
+    expect(target).to_be_focused()
+    target.select_option("2")
+    expect(page.locator("#target-title")).to_have_text("对照历史")
+    expect(page.locator("#target [data-version]")).to_have_text("v2")
+    assert page.locator("#target [data-value]").text_content() == after
+    assert page.locator("#selected [data-value]").text_content() == before
+    expect(page.locator("#diff-summary")).to_have_text("v1 → v2 · 删除 3 行 · 新增 3 行")
+    expect(page.locator("#diff-lines [data-change=removed] [data-line-text]").first).to_have_text("limit=10")
+    expect(page.locator("#diff-lines [data-change=added] [data-line-text]").first).to_have_text("limit=20")
+    page.screenshot(path=run / "history-pair-desktop.png", full_page=True)
+    target.select_option("1")
+    expect(page.locator("#comparison-status")).to_contain_text("值相同，同一版本")
+    expect(page.locator("#value-diff")).to_be_hidden()
+    expect(changes).to_have_count(0)
+    target.select_option("")
+    expect(page.locator("#target-title")).to_have_text("当前版本")
+    expect(page.locator("#target [data-version]")).to_have_text("v3")
+    expect(page.locator("#comparison-status")).to_contain_text("值相同，版本不同")
+    live = request(port, "GET", f"{CONFIGS}?{SCOPE_URL}").expect()
+    current = next(row for row in live if row["key"] == DIFF_NAME)
+    assert (current["version"], current["value"]) == (3, before), current
+    target.select_option("2")
+    print("Compared historical v1 to v2 with current v3, checked the same-version case, then returned to v3.", flush=True)
+
     no_final_newline = before.removesuffix("\n")
     updated = post_scoped(port, CONFIGS, key=DIFF_NAME, value=no_final_newline, expectedVersion=3).expect()
     assert (updated["version"], updated["value"]) == (4, no_final_newline), updated
     search(page, DIFF_NAME)
-    expect(page.locator("#current [data-version]")).to_have_text("v4")
+    expect(page.locator("#target [data-version]")).to_have_text("v4")
+    expect(target).to_have_value("")
     summary.click()
     expect(page.locator("#diff-summary")).to_have_text("v3 → v4 · 删除 1 行 · 新增 1 行")
     expect(page.locator("#diff-lines [data-line-text]")).to_have_text(["footer=ok", "footer=ok"])
@@ -138,7 +167,7 @@ def check_value_diff(page, port, run):
         assert (reply["version"], reply["value"]) == (version, value), reply
     page.set_viewport_size({"width": 390, "height": 844})
     search(page, DIFF_NAME + "wrap")
-    expect(page.locator("#current [data-version]")).to_have_text("v2")
+    expect(page.locator("#target [data-version]")).to_have_text("v2")
     summary.click()
     expect(page.locator("#diff-summary")).to_have_text("v1 → v2 · 删除 1 行 · 新增 1 行")
     assert page.locator("#diff-lines [data-change=added] [data-line-text]").text_content() == long_value
@@ -191,7 +220,7 @@ def compare_long_versions(page, rows, history):
                 fulfill_rows(route, [{**history[2], "version": int(cursor)}])
             else:
                 fulfill_rows(route, [
-                    *({**history[2], "version": maximum - offset} for offset in range(50, 99)),
+                    *({**history[2], "key": CONFIG_NAME.strip(), "version": maximum - offset} for offset in range(50, 99)),
                     {**history[2], "version": 1},
                 ])
         else:
@@ -202,7 +231,7 @@ def compare_long_versions(page, rows, history):
 
     page.route("**/api/configs/history?*", version_page)
     search(page, CONFIG_NAME)
-    expect(page.locator("#current [data-version]")).to_have_text(f"v{maximum}")
+    expect(page.locator("#target [data-version]")).to_have_text(f"v{maximum}")
     expect(page.locator("#selected [data-version]")).to_have_text(f"v{maximum - 1}")
     expect(page.locator("#comparison-status")).to_contain_text("值相同，版本不同")
     button = page.get_by_role("button", name="加载更早版本")
@@ -214,6 +243,9 @@ def compare_long_versions(page, rows, history):
     expect(button).to_be_disabled()
     page.locator("#version").select_option(str(maximum - 50))
     expect(page.locator("#selected [data-version]")).to_have_text(f"v{maximum - 50}")
+    page.locator("#target-version").select_option(str(maximum - 51))
+    expect(page.locator("#target [data-version]")).to_have_text(f"v{maximum - 51}")
+    expect(page.locator("#target [data-original-name]")).to_contain_text(f'键 "{CONFIG_NAME.strip()}"')
     assert page_requests == [cursor, cursor], page_requests
     page.unroute_all()
     print(f"Exact 19-digit beforeVersion={cursor}. Duplicate boundary rejected, full page ending at v1 stopped.", flush=True)
@@ -238,11 +270,13 @@ def check_paginated_history(page, port, run):
         assert [row["version"] for row in history] == list(expected), before
 
     search(page, PAGED_NAME)
-    expect(page.locator("#current [data-version]")).to_have_text("v105")
+    expect(page.locator("#target [data-version]")).to_have_text("v105")
     expect(page.locator("#history-count")).to_have_text("50 个版本")
     titles = page.locator("#history strong[data-version]")
     expect(titles.last).to_have_text("v56")
     page.locator("#version").select_option("80")
+    target = page.locator("#target-version")
+    target.select_option("79")
     button = page.get_by_role("button", name="加载更早版本")
     expect(button).to_be_visible()
 
@@ -256,9 +290,10 @@ def check_paginated_history(page, port, run):
     expect(page.locator("#history-status")).to_contain_text("HTTP 503，追踪号 plan31-page")
     expect(button).to_be_enabled()
     expect(page.locator("#selected [data-version]")).to_have_text("v80")
+    expect(page.locator("#target [data-version]")).to_have_text("v79")
     expect(titles).to_have_count(50)
     page.unroute_all()
-    print("A failed page kept all 50 versions and the selected v80.", flush=True)
+    print("A failed page kept all 50 versions and the selected v80 to v79 comparison.", flush=True)
 
     written = post_scoped(port, CONFIGS, key=PAGED_NAME, value="106", expectedVersion=105).expect()
     assert written["version"] == 106
@@ -276,18 +311,24 @@ def check_paginated_history(page, port, run):
     expect(page.locator("#history-count")).to_have_text("105 个版本")
     expect(button).to_be_disabled()
     expect(page.locator("#history-status")).to_have_text("已到最早版本。")
-    expect(page.locator("#current [data-version]")).to_have_text("v105")
+    expect(page.locator("#target [data-version]")).to_have_text("v79")
     expect(page.locator("#selected [data-version]")).to_have_text("v80")
+    target.select_option("")
+    expect(page.locator("#target [data-version]")).to_have_text("v105")
     page.locator("#version").select_option("1")
+    target.select_option("6")
+    expect(page.locator("#target [data-version]")).to_have_text("v6")
+    expect(page.locator("#target [data-value]")).to_have_text("6")
     expect(page.locator("#selected [data-version]")).to_have_text("v1")
     expect(page.locator("#selected [data-value]")).to_have_text("1")
     assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
     assert page.locator("#history").evaluate("list => list.scrollHeight > list.clientHeight")
     page.screenshot(path=run / "history-pagination.png", full_page=True)
-    print("Loaded 50 + 50 + 5 versions via beforeVersion=56 and 6. The original v105 comparison stayed in place.", flush=True)
+    print("Loaded 50 + 50 + 5 versions. Returned to v105, then compared two newly loaded versions, v1 and v6.", flush=True)
 
     search(page, PAGED_NAME)
-    expect(page.locator("#current [data-version]")).to_have_text("v106")
+    expect(page.locator("#target [data-version]")).to_have_text("v106")
+    expect(target).to_have_value("")
     blocked = []
 
     def hold_older_page(route):
@@ -304,8 +345,9 @@ def check_paginated_history(page, port, run):
     button.press("Enter")
     with page.expect_event("requestfailed", predicate=lambda outgoing: paging_cursor(outgoing, PAGED_NAME, "57")):
         search(page, CONFIG_NAME)
-    expect(page.locator("#current [data-version]")).to_have_text("v3")
+    expect(page.locator("#target [data-version]")).to_have_text("v3")
     expect(titles).to_have_text(["v3", "v2", "v1"])
+    expect(target.locator("option")).to_have_text(["当前 v3", "v2 · 更新", "v1 · 创建"])
     expect(button).to_be_hidden()
     assert len(blocked) == 1
     blocked[0].abort()
@@ -325,7 +367,7 @@ def run_browser(browser, port, run, rows, history):
     page.locator('[name="env"]').fill(SCOPE["env"])
     search(page, CONFIG_NAME, from_keyboard=True)
     version_comparison(page, 2, "20", "值不同，版本不同")
-    expect(page.locator("#current [data-version]")).to_have_text("v3")
+    expect(page.locator("#target [data-version]")).to_have_text("v3")
     expect(page.locator("#history strong[data-version]")).to_have_text(["v3", "v2", "v1"])
     expect(page.locator("#history .history-row").first).to_contain_text("回滚")
     expect(page.locator("#history [data-reason]").first).to_contain_text("恢复初始上限")
@@ -338,9 +380,9 @@ def run_browser(browser, port, run, rows, history):
 
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
-    current_box = page.locator("#current").bounding_box()
     selected_box = page.locator("#selected").bounding_box()
-    assert current_box["y"] + current_box["height"] <= selected_box["y"], (current_box, selected_box)
+    target_box = page.locator("#target").bounding_box()
+    assert selected_box["y"] + selected_box["height"] <= target_box["y"], (selected_box, target_box)
     page.screenshot(path=run / "history-narrow.png", full_page=True)
     print("Narrow 390x844: stacked comparisons and no page-level horizontal overflow.", flush=True)
 

@@ -50,31 +50,38 @@
             <h2 id="comparison-heading">版本对照</h2>
             <p id="loaded-scope" class="loaded-scope"></p>
           </div>
-          <label id="version-label" class="version-label">
-            <span>历史版本</span>
+        </div>
+        <div id="version-pickers" class="version-pickers">
+          <label>
+            <span>起始版本</span>
             <select id="version"></select>
+          </label>
+          <label>
+            <span>对照版本</span>
+            <select id="target-version"></select>
           </label>
         </div>
         <p id="comparison-status" class="comparison-status" role="status"></p>
         <div class="snapshots">
-          <article id="current" class="snapshot current">
-            <div class="snapshot-heading">
-              <h3>当前版本</h3>
-              <strong data-version></strong>
-            </div>
-            <pre data-value tabindex="0" aria-label="当前配置值"></pre>
-            <p data-description class="description"></p>
-            <time></time>
-          </article>
           <article id="selected" class="snapshot">
             <div class="snapshot-heading">
-              <h3>所选历史</h3>
+              <h3>起始历史</h3>
               <strong data-version></strong>
             </div>
-            <pre data-value tabindex="0" aria-label="所选版本的配置值"></pre>
+            <pre data-value tabindex="0" aria-label="起始版本的配置值"></pre>
             <p data-description class="description"></p>
             <time></time>
-            <p id="original-name" class="original-name" hidden></p>
+            <p data-original-name class="original-name" hidden></p>
+          </article>
+          <article id="target" class="snapshot current">
+            <div class="snapshot-heading">
+              <h3 id="target-title">当前版本</h3>
+              <strong data-version></strong>
+            </div>
+            <pre data-value tabindex="0" aria-label="对照版本的配置值"></pre>
+            <p data-description class="description"></p>
+            <time></time>
+            <p data-original-name class="original-name" hidden></p>
           </article>
         </div>
         <details id="value-diff" hidden>

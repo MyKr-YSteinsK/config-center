@@ -232,11 +232,11 @@ changed=True, latestVersion=1
 
 ### Browse configuration history
 
-With the server running locally, enter the exact app, env and key in the history page. The page reads the current configuration and the latest 50 history entries through the existing GET endpoints. Choose a historical version to compare the value and description, and see the action, timestamp and reason in the history list. After a rollback, equal values can appear under different version numbers. [Open the local history page](http://127.0.0.1:8080/config-history/index.html)
+With the server running locally, enter the exact app, env and key in the history page. The page reads the current configuration and the latest 50 history entries. Use **起始版本** and **对照版本** to compare values and descriptions. The target starts at the current snapshot. Choose an earlier entry to compare two historical versions, or choose **当前 v…** to return to the current snapshot. The history list shows the action, timestamp and reason for each entry. [Open the local history page](http://127.0.0.1:8080/config-history/index.html)
 
-Use **加载更早版本** to append up to 50 earlier entries. Each request starts before the oldest version already shown. The version selector keeps your choice while the page adds entries. The current value is the snapshot from the last search. Submit the search again to refresh it.
+Use **加载更早版本** to append up to 50 earlier entries to both selectors. Both keep their selections while earlier entries load. Submit the search again to refresh the current snapshot and select it as the target.
 
-Open **逐行差异** when the values differ. The view lists removed and added lines from the selected history version to the current snapshot. Each change shows its source line number and ending, including CRLF, LF, CR or no ending. Read or copy either original value from the version cards.
+Open **逐行差异** when the values differ. The view lists removed and added lines from the starting version to the target version. Each change shows its source line number and ending, including CRLF, LF, CR or no ending. After a rollback, equal values can appear under different version numbers.
 
 To reproduce the browser check, build the server JAR, then run the fixture with Python 3.11+, Playwright and its Chromium browser. On Windows, pass `--browser msedge` to use an installed Microsoft Edge instead.
 
@@ -245,7 +245,7 @@ To reproduce the browser check, build the server JAR, then run the fixture with 
 python -X utf8 -B config-center-server/src/test/fixtures/config_history_browser.py
 ```
 
-The fixture starts a loopback H2 server, checks a rollback, then loads 105 versions across three pages and compares the oldest version. It verifies exact line changes, including a final newline change, and checks desktop and narrow browser viewports. Screenshots and the server log are under `target/config-history-*/`. [Initial page acceptance](docs/project/CURRENT_STATE.md#config-plan30--2026-12-02) · [Pagination acceptance](docs/project/CURRENT_STATE.md#config-plan31--2026-12-02) · [Line diff acceptance](docs/project/CURRENT_STATE.md#config-plan32--2026-12-02)
+The fixture starts a loopback H2 server, compares two historical versions after a rollback, and loads 105 versions across three pages. It verifies exact line changes, including a final newline change, and checks desktop and narrow browser viewports. Screenshots and the server log are under `target/config-history-*/`. [Initial page acceptance](docs/project/CURRENT_STATE.md#config-plan30--2026-12-02) · [Pagination acceptance](docs/project/CURRENT_STATE.md#config-plan31--2026-12-02) · [Line diff acceptance](docs/project/CURRENT_STATE.md#config-plan32--2026-12-02) · [Historical pair acceptance](docs/project/CURRENT_STATE.md#config-plan33--2026-12-02)
 
 ## Run the demo client
 
