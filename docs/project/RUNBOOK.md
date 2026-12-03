@@ -512,6 +512,12 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 在上述夹具命令后加 `--check-cli` 可验收开关。默认组在切换后的两次空等中应保持旧缓存。开启组先用同库 304 核对，再在两库同为 revision 4 时用上限 12 取代原上限 20。这批 15 条数据实际导出 15 → 12 条。夹具会在下一次核对时主动关闭本机列表连接，恢复后直接重读列表。最后在恢复库保存一次，导出应调整为 8 条。MySQL 在退出时关闭，日志与独立 SQL 对照留在 `docs/delete/Config-Plan57/`。 [实测验收](CURRENT_STATE.md#config-plan57--2026-12-03)
 
+### 多客户端核对开销
+
+沿用上节的本机 JDK、打包文件和 MySQL 命令，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/mysql_watch_recheck_load.py`。夹具用两套独立 MySQL 和 64 项合成配置，以 4、8 个实包 CLI 对照关闭及开启，按两种顺序各跑一对。只想检查环境时可加 `--smoke`，以两个客户端和两次保存运行同一路径。
+
+每轮先量四次空等中的列表请求，再在第二次空等回包时并行发起保存。日志记录实际重叠的核对请求、保存响应和最后一个客户端使用新编号的时间。最后切到已具有相同变更编号的恢复库，以客户端发出下一次 Watch 的时刻确认它已读到新内容。代理统一放行各轮 Watch，监听队列设为 32，Watch 超时参数设为 1 秒。测试服务关闭限流。原始 HTTP 时间、SQL、CLI 日志和汇总保存在 `docs/delete/Config-Plan58/` 下该轮目录。 [多客户端实测](CURRENT_STATE.md#config-plan58--2026-12-03)
+
 ## Config-Plan03 实包复现
 
 在第一个终端运行 `clean verify`，用 JDK 17 启动本轮 JAR。H2 适合从空库快速复现。已准备独占测试库时，按 README 设置 MySQL 连接、非 root 账户和 `CONFIG_CENTER_API_KEY`，把 `local` 改为 `mysql`。本轮实测使用后者。

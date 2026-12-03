@@ -52,8 +52,9 @@ def seed(port, value):
     return created
 
 
-def client_command(java, isolated_jar, port, *, prefix="", scope=SCOPE):
-    home = isolated_jar.parent
+def client_command(java, isolated_jar, port, *, prefix="", scope=SCOPE, home=None):
+    if home is None:
+        home = isolated_jar.parent
     return [str(java), f"-Duser.home={home}", "-jar", str(isolated_jar),
             "--spring.config.location=classpath:/", f"--demo.baseUrl=http://127.0.0.1:{port}{prefix}",
             f"--demo.app={scope['app']}", f"--demo.env={scope['env']}",
