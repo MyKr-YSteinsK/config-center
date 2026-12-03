@@ -492,6 +492,8 @@ def play_export_rollout(port, command, run, env, proxy):
     assert config_value(created.expect()) == (1, "5"), created
     initial = check_state(port, "Config limit", created, revision=1, versions=[(1, "5")])
     allowlisted = "qa+rollout"
+    inside_rollout = "user-20"
+    outside_rollout = "user-16"
     flag = {"name": EXPORT_FLAG, "rolloutPercentage": 50, "allowlist": [allowlisted]}
     disabled = post_scoped(port, FEATURES, **flag, enabled=False).expect()
     assert disabled["version"] == 1, disabled
@@ -516,30 +518,43 @@ def play_export_rollout(port, command, run, env, proxy):
             evaluations.append(user)
 
         check_decision("Flag v1 disabled", allowlisted, False, -1)
-        enabled = post_scoped(port, FEATURES, **flag, enabled=True, expectedVersion=1).expect()
-        assert enabled["version"] == 2, enabled
-        check_decision("Flag v2 allowlist", allowlisted, True, -1)
-        for sample in range(1, 3):
-            check_decision(f"Flag v2 inside rollout, batch {sample}", "user-20", True, 49)
-            check_decision(f"Flag v2 outside rollout, batch {sample}", "user-16", False, 50)
+        check_decision("Flag v1 disabled", inside_rollout, False, -1)
 
-        rolled_back = post_scoped(port, FEATURES + "/rollback", name=EXPORT_FLAG, targetVersion=1).expect()
-        assert rolled_back["version"] == 3, rolled_back
-        check_decision("Flag v3 rolled back", allowlisted, False, -1)
-        check_decision("Flag v3 rolled back", "user-20", False, -1)
+        allowlist_only = {**flag, "rolloutPercentage": 0}
+        pilot = post_scoped(port, FEATURES, **allowlist_only, enabled=True, expectedVersion=1).expect()
+        assert pilot["version"] == 2, pilot
+        check_decision("Flag v2 allowlist only", allowlisted, True, -1)
+        check_decision("Flag v2 zero percent outside allowlist", inside_rollout, False, 49)
+
+        enabled = post_scoped(port, FEATURES, **flag, enabled=True, expectedVersion=2).expect()
+        assert enabled["version"] == 3, enabled
+        check_decision("Flag v3 allowlist", allowlisted, True, -1)
+        for sample in range(1, 3):
+            check_decision(f"Flag v3 inside rollout, batch {sample}", inside_rollout, True, 49)
+            check_decision(f"Flag v3 outside rollout, batch {sample}", outside_rollout, False, 50)
+
+        rollback_reason = "End the rollout demo"
+        rolled_back = post_scoped(port, FEATURES + "/rollback", name=EXPORT_FLAG, targetVersion=1,
+                                  reason=rollback_reason).expect()
+        assert rolled_back["version"] == 4, rolled_back
+        check_decision("Flag v4 rolled back", allowlisted, False, -1)
+        check_decision("Flag v4 rolled back", inside_rollout, False, -1)
 
         current = request(port, "GET", FEATURES + "?" + urlencode(SCOPE)).expect()
         history = request(port, "GET", FEATURES + "/history?" + urlencode({**SCOPE, "name": EXPORT_FLAG})).expect()
         assert len(current) == 1, current
         assert {field: current[0][field] for field in (*flag, "enabled", "version")} == {
-            **flag, "enabled": False, "version": 3}, current
-        assert [(row["version"], row["enabled"], row["rolloutPercentage"], row["allowlist"])
-                for row in history] == [(3, False, 50, [allowlisted]), (2, True, 50, [allowlisted]),
-                                        (1, False, 50, [allowlisted])], history
+            **flag, "enabled": False, "version": 4}, current
+        expected_history = [(4, False, 50, [allowlisted]), (3, True, 50, [allowlisted]),
+                            (2, True, 0, [allowlisted]), (1, False, 50, [allowlisted])]
+        actual_history = [(row["version"], row["enabled"], row["rolloutPercentage"], row["allowlist"])
+                          for row in history]
+        assert actual_history == expected_history, history
         assert history[0]["action"] == "ROLLBACK", history[0]
+        assert history[0]["reason"] == f"rollback-to=1, {rollback_reason}", history[0]
         state = check_state(port, "Config readback after flag rollback", created, revision=1, versions=[(1, "5")])
         assert state == initial
-        print("Flag history versions [3, 2, 1]; configuration and Watch revision stayed at 1.", flush=True)
+        print("Flag history versions [4, 3, 2, 1]. Configuration and Watch revision stayed at 1.", flush=True)
 
         def feature_reads():
             return [(query["userId"], query["name"], validator, status)

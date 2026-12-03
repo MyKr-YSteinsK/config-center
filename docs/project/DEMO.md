@@ -109,3 +109,88 @@ python -X utf8 -B config-center-server/src/test/fixtures/mysql_export_walkthroug
 | 再保存一次 | 当前配置变成 v4，数据库追加一条历史。原导出进程收到新上限，按原顺序导出前 8 条。 |
 
 脚本输出证据目录 `docs/delete/Config-Plan63/mysql-export-*/`，其中有重启前、停机期间、恢复后和最后一次保存后的数据对照，以及浏览器截图和进程日志。这条演示使用同一个 MySQL 实例，只重启 Java 服务。恢复等待上限设为 120 秒，便于覆盖本机构建包重新启动的时间。
+
+## 给部分用户开启导出去重
+
+两位测试用户提交同一批含重复 ID 的记录。我们先保留原来的导出方式，再给名单里的用户开启去重，然后把普通用户的开放比例设为 50%，最后撤回。整个过程用同一个导出程序，每批最多导出 5 条。
+
+### 准备一份可回滚的开关
+
+按 [第 1 步](#1-启动服务) 启动一个新的 H2 空库。终端二运行下面的命令。它将导出上限设为 5，再保存一份关闭的开关作为回滚目标。开关配置中预先填入了 50% 和测试名单，关闭时两位用户都按原方式导出。
+
+```powershell
+$demoUrl = 'http://127.0.0.1:18080'
+(Invoke-RestMethod "$demoUrl/actuator/health" -ErrorAction Stop).status
+$demoHeaders = @{ 'X-API-Key' = 'interview-demo-only' }
+$demoScope = @{ app = 'demo-app'; env = 'dev' }
+$demoFlag = @{ name = 'export.deduplicate'; allowlist = @('qa+rollout') }
+
+function Save-RolloutDemo($route, $fields) {
+  $body = ($demoScope + $fields) | ConvertTo-Json
+  (Invoke-RestMethod -Method Post -Uri "$demoUrl$route" -Headers $demoHeaders `
+    -ContentType 'application/json' -Body $body -ErrorAction Stop).data
+}
+
+Save-RolloutDemo '/api/configs' @{ key = 'export.limit'; value = '5' } |
+  Format-Table version, value
+Save-RolloutDemo '/api/features' ($demoFlag + @{ enabled = $false; rolloutPercentage = 50 }) |
+  Format-Table version, enabled, rolloutPercentage
+```
+
+在终端三启动导出程序，等待 `Export policy` 显示版本 1、上限 5。
+
+```powershell
+$cache = Join-Path (Get-Location).Path "target/interview-rollout-$([guid]::NewGuid())"
+New-Item -ItemType Directory -Path $cache -Force | Out-Null
+java "-Duser.home=$cache" -jar config-center-client/target/config-center-client-1.0.0.jar `
+  --spring.config.location=classpath:/ --demo.baseUrl=http://127.0.0.1:18080 `
+  --demo.app=demo-app --demo.env=dev --demo.export.key=export.limit `
+  --demo.export.deduplicateFlag=export.deduplicate
+```
+
+把下面两行逐行贴入终端三，每行按一次回车。每次切换开关后都提交这两行，两个输入只有用户 ID 不同。
+
+```jsonl
+{"userId":"qa+rollout","ids":["record-14","record-14","record-03","record-12","record-03","record-07"]}
+{"userId":"user-20","ids":["record-14","record-14","record-03","record-12","record-03","record-07"]}
+```
+
+### 先给名单里的用户开启
+
+终端二把普通用户的开放比例设为 0%，开启总开关。保存成 v2 后，用同一导出程序提交上面两行，只有 `qa+rollout` 的输出去重。
+
+```powershell
+Save-RolloutDemo '/api/features' ($demoFlag + @{ enabled = $true; rolloutPercentage = 0; expectedVersion = 1 }) |
+  Format-Table version, enabled, rolloutPercentage
+```
+
+### 将开放比例设为 50%
+
+终端二把比例提高到 50%。保存成 v3 后再提交两行，`user-20` 也开始去重。结果的 `deduplication` 字段会说明名单命中或分桶结果。普通用户 `user-20` 对这个开关的分桶编号为 49，所以在编号 0 至 49 的开放范围内。
+
+```powershell
+Save-RolloutDemo '/api/features' ($demoFlag + @{ enabled = $true; rolloutPercentage = 50; expectedVersion = 2 }) |
+  Format-Table version, enabled, rolloutPercentage
+```
+
+### 撤回并核对记录
+
+终端二回滚到 v1 的关闭状态。导出程序仍在运行，再提交两行时，两位用户都恢复原输出。用终端二读取历史，最上面一条是 v4，动作是 `ROLLBACK`，下面依次是 v3、v2、v1。
+
+```powershell
+Save-RolloutDemo '/api/features/rollback' @{ name = 'export.deduplicate'; targetVersion = 1; reason = 'End the rollout demo' } |
+  Format-Table version, enabled, rolloutPercentage
+(Invoke-RestMethod "$demoUrl/api/features/history?app=demo-app&env=dev&name=export.deduplicate" -ErrorAction Stop).data |
+  Format-Table version, action, enabled, rolloutPercentage, reason -Wrap
+```
+
+| 开关版本 | 名单里的 `qa+rollout` | 普通用户 `user-20` |
+| --- | --- | --- |
+| v1，关闭 | 5 条，保留重复项 | 5 条，保留重复项 |
+| v2，名单，普通用户 0% | 4 条，已去重 | 5 条，保留重复项 |
+| v3，名单，普通用户 50% | 4 条，已去重 | 4 条，已去重 |
+| v4，撤回 | 5 条，保留重复项 | 5 条，保留重复项 |
+
+5 条对应 `14, 14, 03, 12, 03`，4 条对应 `14, 03, 12, 07`，这里省略 `record-` 前缀。可以指着最后的 `07` 解释，程序先去重，再取最多 5 条，所以末尾的唯一记录也能保留下来。导出结果里的 `version` 始终为 1，指 `export.limit` 的版本。开关的四个版本在自己的历史里。
+
+演示结束后，在终端三按 Ctrl+Z 再按回车，在终端一按 Ctrl+C。自动检查还验证了 50% 时编号 50 的用户仍保留重复项，以及评估暂时失败时的导出。 [自动检查](../../README.md#roll-out-export-deduplication)

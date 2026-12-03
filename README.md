@@ -411,7 +411,7 @@ A loopback proxy returns HTTP 503 for configuration-list reads while Watch can s
 
 ### Roll out export deduplication
 
-Build both JARs and run the isolated walkthrough. The same Java process handles the same record IDs for an allowlisted user and for users in buckets 49 and 50 at a 50% rollout. It checks which IDs are actually exported before enabling the flag, after enabling it and after rolling it back.
+Build both JARs and run the isolated walkthrough. The same Java process handles the same record IDs with the flag off, with access limited to the allowlist, at a 50% rollout, and after rollback. It compares actual outputs for users in buckets 49 and 50 and checks that the configuration limit and its history stay the same. [Two-user walkthrough in Chinese](docs/project/DEMO.md#给部分用户开启导出去重)
 
 ```powershell
 python -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-rollout
