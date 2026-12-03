@@ -82,6 +82,8 @@ def check_cli_rejection(port, log, reason, *, java, run, env):
     assert summary.startswith("Watch ended: reason=terminal-error,"), summary
     assert ", failure=HTTP_429_TOO_MANY_REQUESTS," in summary, summary
     assert summary.endswith(", failureStage=watch-poll"), summary
+    hint, = [line for line in output.splitlines() if line.startswith("HTTP 429 while waiting for configuration changes.")]
+    assert "Watch waiting slots may be full" in hint and "Use the trace ID above" in hint, hint
     match = re.search(r", traceId=([a-f0-9]{32}),", summary)
     assert match, summary
     matching = [line for line in log.read_text(encoding="utf-8", errors="replace").splitlines()

@@ -391,7 +391,36 @@ class WatchCliTest {
         assertThat(output.getOut().lines().filter(line -> line.startsWith("Watch ended:")).toList())
                 .containsExactly("Watch ended: reason=terminal-error, " + progress
                         + ", failure=" + message + ", traceId=" + trace + ", failureStage=" + stage);
+        var hints = output.getOut().lines().filter(line -> line.startsWith("HTTP 429 while ")).toList();
+        if (status == 429) {
+            String detail = switch (stage) {
+                case "initial-fetch" -> "reading the initial configuration";
+                case "watch-poll" -> "waiting for configuration changes";
+                case "watch-refresh" -> "reading configuration after a Watch response";
+                default -> throw new AssertionError(stage);
+            };
+            assertThat(hints).hasSize(1);
+            assertThat(hints.get(0))
+                    .startsWith("HTTP 429 while " + detail + ".")
+                    .contains("Use the trace ID above to check the server log.");
+        } else {
+            assertThat(hints).isEmpty();
+        }
         assertThat(output).doesNotContain("Evaluating feature...", "Watch recovery pending", "Using stale configuration");
+    }
+
+    @Test
+    void rateLimitWithoutATraceStillOffersStartupHelp(CapturedOutput output) {
+        Fixture cli = new Fixture();
+        var failure = new HttpRequestFailedException("HTTP_429_TOO_MANY_REQUESTS", 429, false);
+        cli.list(() -> { throw failure; });
+
+        assertThat(assertThrows(HttpRequestFailedException.class, () -> cli.run(1))).isSameAs(failure);
+
+        assertThat(output).contains("HTTP 429 while reading the initial configuration.", "failureStage=initial-fetch")
+                .doesNotContain("trace ID above", "traceId=");
+        assertThat(cli.cursors).isEmpty();
+        assertThat(cli.configTimes).hasSize(1);
     }
 
     @ParameterizedTest

@@ -52,7 +52,12 @@ class TraceHandler(BaseHTTPRequestHandler):
                         "at": time.perf_counter(), "since": int(query["sinceVersion"][0])}
                     traffic.condition.notify_all()
                 poll = traffic.polls[name]
+                if path == CONFIGS:
+                    traffic.list_arrivals[poll].add(name)
+                    traffic.condition.notify_all()
                 traffic.wait_for(lambda: poll in traffic.routes, f"forwarding Watch round {poll}")
+                if path == CONFIGS:
+                    traffic.wait_for(lambda: poll not in traffic.held_lists, f"forwarding list read for round {poll}")
                 port = traffic.routes[poll]
 
             started = time.perf_counter()
@@ -102,11 +107,13 @@ class WatchTraffic(ThreadingHTTPServer):
         self.condition = threading.Condition()
         self.upstream_timeout = upstream_timeout
         self.polls = dict.fromkeys(names, 0)
+        self.list_arrivals = defaultdict(set)
         self.arrivals = defaultdict(dict)
         self.requests = []
         self.errors = []
         self.routes = {0: port}
         self.held = set()
+        self.held_lists = set()
         self.stopping = False
 
     def wait_for(self, ready, label):

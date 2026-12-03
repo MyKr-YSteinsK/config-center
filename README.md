@@ -346,6 +346,8 @@ The demo and export modes both validate the flag name, user ID, Boolean `enabled
 
 When an HTTP failure includes a usable `X-Trace-Id` response header, the CLI includes `traceId=…` in its diagnostic. A Watch can receive HTTP 429 when requests are arriving too fast or when no waiting slot is available. With the two server loggers set to `DEBUG`, searching for the same ID shows which limit rejected the request. [Watch logs and rejection counters](docs/project/RUNBOOK.md#config-plan12-watch-异步回包与限流)
 
+On HTTP 429, the Watch client also explains whether it stopped during the first configuration read, while waiting for changes, or while reading configuration after a Watch response. Let the limit clear before restarting the client. If several clients start together and the first read is refused, start them one at a time. [Concurrent startup and post-save checks](docs/project/CURRENT_STATE.md#config-plan60--2026-12-03)
+
 A Watch that already has a newer revision to report returns immediately. A request that needs to wait uses a slot under both the exact `app`/`env` limit and the process-wide limit. An update or a completed timeout frees that slot. If the client closes its connection early, the slot can stay occupied until the server finishes the poll. [Packaged Watch capacity checks](docs/project/CURRENT_STATE.md#config-plan48--2026-12-03)
 
 ### Watch recovery

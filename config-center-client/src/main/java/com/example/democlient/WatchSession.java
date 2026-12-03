@@ -176,6 +176,19 @@ final class WatchSession {
         System.out.println("Watch ended: reason=" + reason + ", " + progress() + recoveryTime()
                 + (failure == null ? "" : ", failure=" + HttpRequestFailedException.displayMessage(failure))
                 + (terminalFailureStage == null ? "" : ", failureStage=" + terminalFailureStage));
+        if (terminalFailureStage != null && failure instanceof HttpRequestFailedException http
+                && Integer.valueOf(429).equals(http.getStatusCode())) {
+            String hint = switch (terminalFailureStage) {
+                case "initial-fetch" -> "HTTP 429 while reading the initial configuration. Wait briefly before "
+                        + "restarting. If several clients are starting together, start them one at a time.";
+                case "watch-refresh" -> "HTTP 429 while reading configuration after a Watch response. "
+                        + "Wait briefly, then restart the client to read the current configuration.";
+                case "watch-poll" -> "HTTP 429 while waiting for configuration changes. Requests may be arriving "
+                        + "too fast, or the server's Watch waiting slots may be full. Wait briefly before restarting.";
+                default -> "HTTP 429 while watching configuration. Wait briefly before restarting.";
+            };
+            System.out.println(hint + (http.traceId() == null ? "" : " Use the trace ID above to check the server log."));
+        }
     }
 
     record Timing(long timeoutNanos, long retryIntervalNanos, LongSupplier nanoTime, Sleeper sleeper) {
