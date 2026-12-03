@@ -272,13 +272,13 @@ def wait_for_watch_progress(child, log, prefix, progress, *, expect_no_policy=Fa
 
 
 @contextmanager
-def export_session(command, run, env, *, key=CONFIG_KEY):
+def export_session(command, run, env, *, key=CONFIG_KEY, exit_code=0):
     command = [*command, f"--demo.export.key={key}", "--demo.watch.timeoutSeconds=2"]
     with LoggedProcess(command, run / "client-export.log", stage="export consumer", cwd=run,
                        env=env, stdin=subprocess.PIPE, stop_timeout=10) as child:
         with child.process.stdin, child.log.open("rb") as events:
             yield child, events
-        assert child.wait(15) == 0, f"Consumer exited unsuccessfully on EOF. Log: {child.log}"
+        assert child.wait(15) == exit_code, f"Unexpected consumer exit status. Log: {child.log}"
 
 
 def check_export_batch(child, events, stage, expected, *, batch=EXPORT_IDS):

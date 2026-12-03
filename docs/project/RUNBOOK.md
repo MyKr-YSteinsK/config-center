@@ -530,6 +530,12 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 新提示在 `Watch ended` 后面单独显示。首次读取被拒时，等额度恢复后可逐个启动客户端。收到 Watch 回包后的读取被拒时，重启以核对当前配置。继续等待时被拒，可以从终止摘要的追踪号核对是请求太密还是等待位已满。若保存后刚刚通过列表读取确认，新游标和磁盘缓存可以说明退出前已经读到哪一版。原始请求和 SQL 对照位于 `docs/delete/Config-Plan60/`。 [实测验收](CURRENT_STATE.md#config-plan60--2026-12-03)
 
+### 429 后手动恢复
+
+从终止摘要取追踪号，核对服务端是请求频率拒绝还是等待位已满。前者等流量缓下来，后者等现有请求超时或收到通知，释放等待位。使用相同服务地址、`app`、`env` 和用户目录重启命令行，以便读到原缓存。首次读取可能是确认已有缓存的 304，也可能是带回当前内容的 200。订阅从 0 重新确认，下一轮使用刚确认的变更编号。导出时可核对 `Export policy` 的版本和上限，再提交待处理的批次。
+
+在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/mysql_watch_manual_restart.py` 可用隔离 MySQL 验证这两条路径。夹具使用默认请求频率限制，将测试命名空间的等待位设为 1 以独立触发容量拒绝。每组从一次真实 429 退出开始，用原缓存启动新进程，最后保存一次并核对导出的记录及数据库。请求序列、追踪号、缓存和 SQL 位于 `docs/delete/Config-Plan61/`。 [实测验收](CURRENT_STATE.md#config-plan61--2026-12-03)
+
 ## Config-Plan03 实包复现
 
 在第一个终端运行 `clean verify`，用 JDK 17 启动本轮 JAR。H2 适合从空库快速复现。已准备独占测试库时，按 README 设置 MySQL 连接、非 root 账户和 `CONFIG_CENTER_API_KEY`，把 `local` 改为 `mysql`。本轮实测使用后者。
