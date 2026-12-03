@@ -14,6 +14,8 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 
 [README](../../README.md) 提供 H2 写入、条件读取、灰度、Watch、客户端命令，以及直接 MySQL 和 Compose 的参数。两模块的 Surefire、JaCoCo 输出位于各自的 `target/`。默认 H2 快测和 CLI 单测均不依赖 Docker。
 
+第一次上手可以从 [保存、回滚和导出](DEMO.md) 开始。该演示使用独立 H2 和同一组配置，将终端动作、Java 导出和只读历史页放在一起。
+
 | 目的 | 命令或证据 |
 | --- | --- |
 | 只验证服务端 | `.\mvnw.cmd -q -B -pl config-center-server test` |

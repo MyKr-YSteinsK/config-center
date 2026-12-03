@@ -2,6 +2,8 @@
 
 `config-center` is a Java 17 and Spring Boot configuration center with versioned writes, rollback, Feature Flag evaluation, and a resilient Java CLI. The local walkthrough shows configuration reads with ETag, namespace Watch, and how a feature decision is explained. H2 provides a zero-dependency local start. MySQL and Flyway provide versioned persistent storage.
 
+Start with the local H2 demo to watch one export batch change from 10 to 15 records and back to 10 after a rollback. Compare the three versions in the built-in history page. [Hands-on demo in Chinese](docs/project/DEMO.md)
+
 ## Repository capabilities
 
 - Configuration upsert and reads by `app + env + key`

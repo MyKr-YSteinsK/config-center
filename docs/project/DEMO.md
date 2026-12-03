@@ -1,0 +1,92 @@
+# 保存、回滚和导出
+
+这条本地演示用同一个 Java 导出进程处理同一批 15 条记录。它读取 `demo-app / dev` 的 `export.limit`。保存调高上限后，导出记录增加。回滚恢复原上限，历史页记录了第三次写入。
+
+| 步骤 | 当前配置 | 同一批数据导出 |
+| --- | --- | ---: |
+| 创建 | v1，最多 10 条 | 10 条 |
+| 保存更大的值 | v2，最多 20 条 | 15 条 |
+| 恢复 v1 的值 | v3，最多 10 条 | 10 条 |
+
+## 1. 启动服务
+
+准备 JDK 17、PowerShell 和一个浏览器。以下三个终端都在仓库根目录。终端一先构建，再启动只在本机 18080 端口运行的 H2 演示服务。第一次构建需要下载 Maven 与依赖。演示进程使用单独的写入密钥和内存数据库。
+
+```powershell
+.\mvnw.cmd -q -B -DskipTests package
+java -jar config-center-server/target/config-center-server-1.0.0.jar `
+  --spring.config.location=classpath:/ --spring.profiles.active=local `
+  --server.address=127.0.0.1 --server.port=18080 --rate-limit.enabled=false `
+  '--security.api-keys[0].key=interview-demo-only' `
+  '--security.api-keys[0].app=demo-app' '--security.api-keys[0].env=dev'
+```
+
+等到终端一显示服务已启动。演示使用新启动的空库。重新演示时先停止本轮服务，再启动一次。
+
+## 2. 创建导出上限
+
+在终端二运行。健康状态应显示 `UP`，然后显示配置版本 1、值 10。保留这个终端，后续保存会使用相同的配置身份。
+
+```powershell
+$base = 'http://127.0.0.1:18080'
+(Invoke-RestMethod "$base/actuator/health" -ErrorAction Stop).status
+$headers = @{ 'X-API-Key' = 'interview-demo-only' }
+$identity = @{
+  app = 'demo-app'
+  env = 'dev'
+  key = 'export.limit'
+}
+
+function Save-DemoConfig($path, $fields) {
+  $body = ($identity + $fields) | ConvertTo-Json
+  $result = Invoke-RestMethod -Method Post -Uri "$base$path" -Headers $headers `
+    -ContentType 'application/json' -Body $body -ErrorAction Stop
+  $result.data | Select-Object version, value
+}
+
+Save-DemoConfig '/api/configs' @{ value = '10'; reason = 'Start with ten records' }
+```
+
+## 3. 让导出进程接收变更
+
+在终端三启动导出进程。它把演示缓存写到 `target` 下的新目录。
+
+```powershell
+$cache = Join-Path (Get-Location).Path "target/interview-client-$([guid]::NewGuid())"
+New-Item -ItemType Directory -Path $cache -Force | Out-Null
+java "-Duser.home=$cache" -jar config-center-client/target/config-center-client-1.0.0.jar `
+  --spring.config.location=classpath:/ --demo.baseUrl=http://127.0.0.1:18080 `
+  --demo.app=demo-app --demo.env=dev --demo.export.key=export.limit
+```
+
+看到 `Export policy` 中的版本 1 和上限 10 后，把下面一整行贴入终端三并按回车。结果里的 `ids` 是原顺序的前 10 条。接下来的两次导出也使用这同一行。
+
+```json
+["record-14","record-03","record-12","record-07","record-01","record-15","record-04","record-09","record-11","record-02","record-10","record-13","record-06","record-08","record-05"]
+```
+
+回到终端二保存 v2。终端三收到版本 2 后，再提交一次记录，结果有 15 条。
+
+```powershell
+Save-DemoConfig '/api/configs' @{ value = '20'; expectedVersion = 1; reason = 'Allow a larger batch' }
+```
+
+仍在终端二回滚到 v1 的值。终端三收到版本 3 后，再提交一次记录，结果恢复为 10 条。
+
+```powershell
+Save-DemoConfig '/api/configs/rollback' @{ targetVersion = 1; reason = 'Restore the original export limit' }
+```
+
+## 4. 查看历史
+
+在本机历史页填入 **应用** `demo-app`、**环境** `dev` 和 **配置键** `export.limit`，点 **查询**。打开 **逐行差异**，可以看到从 v2 到当前 v3 删除值 `20`、增加值 `10`。历史里的 v3 带有回滚原因。再把 v1 设为起始版本，页面显示 **值相同，版本不同**。v1 和 v3 都是 10，两条记录对应两次不同的写入。 [打开本机历史页](http://127.0.0.1:18080/config-history/index.html)
+
+结束时在终端三按 Ctrl+Z 再按回车，在终端一按 Ctrl+C。下一次启动 H2 会重新得到空库。
+
+## 自动检查
+
+打包后可用浏览器夹具快速核对整条演示。Windows 已安装 Edge 时可选下面的命令。Python 与 Playwright 的安装见 README。运行结果显示每次 Watch 确认的版本和实际导出的 ID，回滚截图及日志在 `target/config-history-*/` 下。 [浏览器验收准备](../../README.md#browse-configuration-history)
+
+```powershell
+python -X utf8 -B config-center-server/src/test/fixtures/config_history_browser.py --walkthrough --browser msedge
+```

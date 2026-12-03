@@ -13,8 +13,9 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 from jar_process import LoggedProcess, resolve_java
-from standalone_cli import (CACHE_FILE, CLIENT_JAR, FEATURES, KEY, SCOPE, USER, client_command, config_value,
-                            pending_waiters, post_scoped, serve_local_h2, wait_for_confirmed_round)
+from standalone_cli import (CACHE_FILE, CLIENT_JAR, EXPORT_IDS, FEATURES, KEY, SCOPE, USER, check_export_batch,
+                            client_command, config_value, export_session, pending_waiters, post_scoped, serve_local_h2,
+                            wait_for_confirmed_round, wait_for_watch_progress)
 from write_outcome import CONFIGS, JAR, ROOT, TRACE, drop, request
 
 
@@ -27,6 +28,10 @@ MULTI_SCOPE = {**SCOPE, "env": "multi-key"}
 MULTI_SCOPE_API_KEY = "history-multi-key-fixture-only"
 BATCH_LIMIT = "batch.limit"
 NOTICE_MODE = "notice.mode"
+WALKTHROUGH_SCOPE = {"app": "demo-app", "env": "dev"}
+WALKTHROUGH_KEY = "export.limit"
+WALKTHROUGH_API_KEY = "interview-demo-only"
+WALKTHROUGH_REASON = "Restore the original export limit"
 HISTORY = CONFIGS + "/history"
 SCOPE_URL = urlencode(SCOPE)
 KEY_URL = urlencode({**SCOPE, "key": CONFIG_NAME})
@@ -503,7 +508,7 @@ def check_write_story(page, port):
     return before_retry
 
 
-def check_key_history(page, requests, key, versions):
+def check_key_history(page, requests, key, versions, *, scope=MULTI_SCOPE):
     lookup_start = len(requests)
     with page.expect_response(lambda reply: urlsplit(reply.url).path == HISTORY) as event:
         search(page, key)
@@ -513,13 +518,64 @@ def check_key_history(page, requests, key, versions):
     rows = body["data"]
     assert [config_value(row) for row in rows] == versions, rows
     expect(page.locator("#loaded-scope")).to_have_text(
-        f'应用 "{MULTI_SCOPE["app"]}" · 环境 "{MULTI_SCOPE["env"]}" · 键 "{key}"')
+        f'应用 "{scope["app"]}" · 环境 "{scope["env"]}" · 键 "{key}"')
     version, value = versions[0]
     expect(page.locator("#target [data-version]")).to_have_text(f"v{version}")
     expect(page.locator("#target [data-value]")).to_have_text(value)
     expect(page.locator("#history strong[data-version]")).to_have_text([f"v{n}" for n, _ in versions])
-    assert_lookup_pairs(requests[lookup_start:], key, 1, scope=MULTI_SCOPE)
+    assert_lookup_pairs(requests[lookup_start:], key, 1, scope=scope)
     return rows[0]
+
+
+def check_export_walkthrough(browser, port, run, java, env):
+    walkthrough = run / "export-walkthrough"
+    walkthrough.mkdir()
+    command = client_command(java, CLIENT_JAR, port, scope=WALKTHROUGH_SCOPE, home=walkthrough)
+    save = partial(post_scoped, port, scope=WALKTHROUGH_SCOPE, api_key=WALKTHROUGH_API_KEY, key=WALKTHROUGH_KEY)
+    created = save(CONFIGS, value="10", reason="Start with ten records").expect()
+    assert config_value(created) == (1, "10")
+
+    with export_session(command, walkthrough, env, key=WALKTHROUGH_KEY) as (child, events):
+        def confirm_and_export(version, limit, stage, source):
+            wait_for_watch_progress(child, events, "Watch round ", f"observedRevision={version}, "
+                                    f"confirmedCursor={version}, pendingSync=false, source={source}")
+            check_export_batch(child, events, stage, {"version": version, "ids": EXPORT_IDS[:limit]})
+
+        confirm_and_export(1, 10, "Initial export", "etag-304")
+        updated = save(CONFIGS, value="20", expectedVersion=1, reason="Allow a larger batch").expect()
+        assert config_value(updated) == (2, "20")
+        confirm_and_export(2, 20, "Export after save", "http-200")
+        restored = save(CONFIGS + "/rollback", targetVersion=1, reason=WALKTHROUGH_REASON).expect()
+        assert config_value(restored) == (3, "10")
+        confirm_and_export(3, 10, "Export after rollback", "http-200")
+
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    requests, errors = [], []
+    page.on("request", lambda req: requests.append((req.method, req.url, req.headers)))
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    origin = f"http://127.0.0.1:{port}"
+    try:
+        response = page.goto(origin + "/config-history/index.html")
+        assert response.ok, response.status
+        page.locator('[name="app"]').fill(WALKTHROUGH_SCOPE["app"])
+        page.locator('[name="env"]').fill(WALKTHROUGH_SCOPE["env"])
+        latest = check_key_history(page, requests, WALKTHROUGH_KEY, [(3, "10"), (2, "20"), (1, "10")],
+                                   scope=WALKTHROUGH_SCOPE)
+        assert latest["action"] == "ROLLBACK" and WALKTHROUGH_REASON in latest["reason"], latest
+        version_comparison(page, 2, "20", "值不同，版本不同")
+        page.get_by_text("逐行差异", exact=True).click()
+        expect(page.locator("#diff-lines [data-line-text]")).to_have_text(["20", "10"])
+        page.screenshot(path=run / "export-walkthrough-rollback.png", full_page=True)
+        page.get_by_role("button", name="将 v1 设为起始版本").click()
+        version_comparison(page, 1, "10", "值相同，版本不同")
+        assert_lookup_pairs(requests, WALKTHROUGH_KEY, 1, scope=WALKTHROUGH_SCOPE)
+        assert all(method == "GET" and url.startswith(origin + "/") and "x-api-key" not in headers
+                   for method, url, headers in requests), requests
+        assert not errors, errors
+    finally:
+        page.close()
+    print("PASS: one export client confirmed 1, 2, 3 and exported 10, 15, 10 records. "
+          "The same key's history shows the rollback and its original value.", flush=True)
 
 
 def check_multiple_keys(page, port, run, requests, java, env):
@@ -717,6 +773,7 @@ def run_browser(browser, port, run, rows, history, java, env):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", choices=("chromium", "msedge", "webkit"), default="chromium")
+    parser.add_argument("--walkthrough", action="store_true", help="run only the shared history and export demo")
     args = parser.parse_args()
     if not __debug__:
         parser.error("Run with Python assertions enabled.")
@@ -732,14 +789,19 @@ def main():
     java = resolve_java()
     multi_scope_options = (f"--security.api-keys[1].key={MULTI_SCOPE_API_KEY}",
                            f"--security.api-keys[1].app={MULTI_SCOPE['app']}",
-                           f"--security.api-keys[1].env={MULTI_SCOPE['env']}")
+                           f"--security.api-keys[1].env={MULTI_SCOPE['env']}",
+                           f"--security.api-keys[2].key={WALKTHROUGH_API_KEY}",
+                           f"--security.api-keys[2].app={WALKTHROUGH_SCOPE['app']}",
+                           f"--security.api-keys[2].env={WALKTHROUGH_SCOPE['env']}")
     with sync_playwright() as playwright, serve_local_h2(java, run, *multi_scope_options) as (port, env):
-        rows, history = seed_history(port)
         engine = playwright.webkit if args.browser == "webkit" else playwright.chromium
         options = {"channel": "msedge"} if args.browser == "msedge" else {}
         with engine.launch(**options) as browser:
             print(f"Browser: {args.browser} {browser.version}", flush=True)
-            run_browser(browser, port, run, rows, history, java, env)
+            check_export_walkthrough(browser, port, run, java, env)
+            if not args.walkthrough:
+                rows, history = seed_history(port)
+                run_browser(browser, port, run, rows, history, java, env)
 
 
 if __name__ == "__main__":
