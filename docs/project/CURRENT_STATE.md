@@ -1,5 +1,17 @@
 # 当前状态
 
+## Config-Plan68 · 2026-12-03
+
+在隔离 H2 上对照 Watch 真正回包失败时的追踪号。审查基线 `7c9db02e8751f8bf56357f3b027364246e11a5e7`，Windows、JDK 17.0.12、Spring MVC 6.2.15、Tomcat 10.1.50。用真实 loopback HTTP 同时登记同一应用和环境的三条 Watch。配置提交后，只在测试代码中让两条请求的异步回包在写正文前抛出异常。三条连接均等到了各自的 HTTP 响应。 [排查入口](RUNBOOK.md#config-plan12-watch-异步回包与限流)
+
+| 场景 | 旧版 | 修正后 |
+| --- | --- | --- |
+| 调用方提供追踪号 | HTTP 500/5000，响应头有原号，正文和错误日志中的追踪号为 `null`。 | HTTP 500/5000，响应头、正文及错误日志均为 `watch-async-failure-supplied`。 |
+| 调用方省略追踪号 | HTTP 500/5000，响应头保有服务生成的号，正文及错误日志中的追踪号为 `null`。 | 同一个服务生成的号贯穿响应头、正文与堆栈日志。 |
+| 同组健康请求 | HTTP 200，`changed=true`，revision 1，响应头与正文使用其自己的追踪号。 | 同样收到更新，三条请求完成后等待位及等待命名空间均为 0。 |
+
+异常处理读取原请求保存的追踪号，并保留 `系统异常` 的对外错误正文和服务端异常堆栈。Maven Wrapper 的 `verify` 通过，服务端 118 项、客户端 137 项，零失败、错误或跳过。故障夹具仅随测试构建。用普通服务端 JAR 复跑 Watch 断连与名额复用、完整面试演示，均通过。对照日志及真实 HTTP 测试报告位于 Git 忽略的 `docs/delete/Config-Plan68/`。
+
 ## Config-Plan67 · 2026-12-03
 
 处理 Watch 异步回包遇到已关闭连接时的日志。审查基线 `1c3a5da27416de5e88b2adc0855591f96115b205`，Windows、JDK 17.0.12、隔离 H2、Spring MVC 6.2.15、嵌入式 Tomcat 10.1.50。用旧包重跑面试演示，正常退出时出现全局 `ERROR` 堆栈。用测试连接先登记 Watch、再重置连接、最后保存以触发回包，旧包再次出现同一堆栈。两次都看到了 `AsyncRequestNotUsableException` 内的 Tomcat `ClientAbortException`。 [排查入口](RUNBOOK.md#config-plan12-watch-异步回包与限流)

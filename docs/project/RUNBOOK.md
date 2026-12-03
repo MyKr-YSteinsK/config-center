@@ -141,6 +141,8 @@ python -B config-center-server/src/test/fixtures/watch_rate_limit.py
 
 Watch 在异步回包时遇到 Tomcat 确认的客户端断连，诊断日志级别为 `DEBUG`。将 `com.example.configcenter.exception.GlobalExceptionHandler` 设为 `DEBUG` 后，可用 `Watch response discarded after client disconnect` 和原请求追踪号查找。夹具还核对了连接重置后名额归零和下一条 Watch 的正常回包。其他处理失败沿用系统错误响应和日志。 [Plan67 实测](CURRENT_STATE.md#config-plan67--2026-12-03)
 
+客户端收到 Watch 的 HTTP 500 和业务错误码 `5000` 时，可用响应头 `X-Trace-Id` 或错误正文的 `traceId` 查服务日志中的 `Unhandled server exception`。两处响应字段和错误日志使用同一个原请求追踪号。请求未附追踪号时，服务生成一个供本次请求沿用。 [异步失败实测](CURRENT_STATE.md#config-plan68--2026-12-03)
+
 ## Config-Plan11 MySQL 配置并发写入基线
 
 本节是 64 条带的历史实验。完整复跑使用 [Plan11 交付的源码及夹具](https://github.com/MyKr-YSteinsK/config-center/tree/d7788ff70d5de728673ff9ac3dbf0b200bdcecf8)。

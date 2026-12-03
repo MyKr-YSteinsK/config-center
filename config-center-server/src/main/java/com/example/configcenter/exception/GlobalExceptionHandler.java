@@ -135,7 +135,7 @@ public class GlobalExceptionHandler {
             // Spring treats a null ResponseEntity as handled without writing a body.
             return null;
         }
-        return handleOthers(e);
+        return handleOthers(e, request);
     }
 
     private boolean causedByClientAbort(AsyncRequestNotUsableException failure) {
@@ -149,12 +149,16 @@ public class GlobalExceptionHandler {
 
     // 最后一层兜底，至少保证返回结构别突然变形。
     @ExceptionHandler(Exception.class)
-    public org.springframework.http.ResponseEntity<ApiResponse<?>> handleOthers(Exception e) {
-        String traceId = MDC.get(TraceIdFilter.MDC_KEY);
+    public org.springframework.http.ResponseEntity<ApiResponse<?>> handleOthers(Exception e, HttpServletRequest request) {
+        // Async dispatch can run after the original request thread has cleared its MDC.
+        String traceId = request.getAttribute(TraceIdFilter.REQUEST_ATTRIBUTE) instanceof String originalTrace
+                ? originalTrace : MDC.get(TraceIdFilter.MDC_KEY);
         log.error("Unhandled server exception, traceId={}", traceId, e);
-        ApiResponse<?> body = ApiResponse.fail(
+        ApiResponse<?> body = new ApiResponse<>(
                 ErrorCode.SYSTEM_ERROR.getCode(),
-                ErrorCode.SYSTEM_ERROR.getDefaultMessage()
+                ErrorCode.SYSTEM_ERROR.getDefaultMessage(),
+                null,
+                traceId
         );
         return org.springframework.http.ResponseEntity
                 .status(org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR)

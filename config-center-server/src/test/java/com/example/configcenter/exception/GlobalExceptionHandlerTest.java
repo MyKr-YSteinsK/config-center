@@ -65,5 +65,6 @@ class GlobalExceptionHandlerTest {
         assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
         assertEquals(5000, response.getBody().getCode());
         assertEquals("系统异常", response.getBody().getMessage());
+        assertEquals("watch-output-test", response.getBody().getTraceId());
     }
 }
