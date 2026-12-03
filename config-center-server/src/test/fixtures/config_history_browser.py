@@ -527,28 +527,29 @@ def check_key_history(page, requests, key, versions, *, scope=MULTI_SCOPE):
     return rows[0]
 
 
-def check_export_walkthrough(browser, port, run, java, env):
-    walkthrough = run / "export-walkthrough"
-    walkthrough.mkdir()
-    command = client_command(java, CLIENT_JAR, port, scope=WALKTHROUGH_SCOPE, home=walkthrough)
-    save = partial(post_scoped, port, scope=WALKTHROUGH_SCOPE, api_key=WALKTHROUGH_API_KEY, key=WALKTHROUGH_KEY)
+def seed_export_walkthrough(save):
     created = save(CONFIGS, value="10", reason="Start with ten records").expect()
     assert config_value(created) == (1, "10")
 
-    with export_session(command, walkthrough, env, key=WALKTHROUGH_KEY) as (child, events):
-        def confirm_and_export(version, limit, stage, source):
-            wait_for_watch_progress(child, events, "Watch round ", f"observedRevision={version}, "
-                                    f"confirmedCursor={version}, pendingSync=false, source={source}")
-            check_export_batch(child, events, stage, {"version": version, "ids": EXPORT_IDS[:limit]})
 
-        confirm_and_export(1, 10, "Initial export", "etag-304")
-        updated = save(CONFIGS, value="20", expectedVersion=1, reason="Allow a larger batch").expect()
-        assert config_value(updated) == (2, "20")
-        confirm_and_export(2, 20, "Export after save", "http-200")
-        restored = save(CONFIGS + "/rollback", targetVersion=1, reason=WALKTHROUGH_REASON).expect()
-        assert config_value(restored) == (3, "10")
-        confirm_and_export(3, 10, "Export after rollback", "http-200")
+def confirm_walkthrough_export(child, events, version, limit, stage, source):
+    progress = wait_for_watch_progress(child, events, "Watch round ", f"observedRevision={version}, "
+                                       f"confirmedCursor={version}, pendingSync=false, source={source}")
+    check_export_batch(child, events, stage, {"version": version, "ids": EXPORT_IDS[:limit]})
+    return progress
 
+
+def replay_walkthrough_writes(save, child, events):
+    confirm_walkthrough_export(child, events, 1, 10, "Initial export", "etag-304")
+    updated = save(CONFIGS, value="20", expectedVersion=1, reason="Allow a larger batch").expect()
+    assert config_value(updated) == (2, "20")
+    confirm_walkthrough_export(child, events, 2, 20, "Export after save", "http-200")
+    restored = save(CONFIGS + "/rollback", targetVersion=1, reason=WALKTHROUGH_REASON).expect()
+    assert config_value(restored) == (3, "10")
+    confirm_walkthrough_export(child, events, 3, 10, "Export after rollback", "http-200")
+
+
+def check_walkthrough_history(browser, port, run):
     page = browser.new_page(viewport={"width": 1440, "height": 900})
     requests, errors = [], []
     page.on("request", lambda req: requests.append((req.method, req.url, req.headers)))
@@ -574,6 +575,17 @@ def check_export_walkthrough(browser, port, run, java, env):
         assert not errors, errors
     finally:
         page.close()
+
+
+def check_export_walkthrough(browser, port, run, java, env):
+    walkthrough = run / "export-walkthrough"
+    walkthrough.mkdir()
+    command = client_command(java, CLIENT_JAR, port, scope=WALKTHROUGH_SCOPE, home=walkthrough)
+    save = partial(post_scoped, port, scope=WALKTHROUGH_SCOPE, api_key=WALKTHROUGH_API_KEY, key=WALKTHROUGH_KEY)
+    seed_export_walkthrough(save)
+    with export_session(command, walkthrough, env, key=WALKTHROUGH_KEY) as (child, events):
+        replay_walkthrough_writes(save, child, events)
+    check_walkthrough_history(browser, port, run)
     print("PASS: one export client confirmed 1, 2, 3 and exported 10, 15, 10 records. "
           "The same key's history shows the rollback and its original value.", flush=True)
 

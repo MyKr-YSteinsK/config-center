@@ -4,6 +4,8 @@
 
 Start with the local H2 demo to watch one export batch change from 10 to 15 records and back to 10 after a rollback. Compare the three versions in the built-in history page. [Hands-on demo in Chinese](docs/project/DEMO.md)
 
+The MySQL walkthrough uses the same batch to show that the history survives a service restart and the running exporter picks up the next update. [MySQL restart walkthrough](docs/project/DEMO.md#重启服务后继续导出)
+
 ## Repository capabilities
 
 - Configuration upsert and reads by `app + env + key`

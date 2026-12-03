@@ -120,12 +120,12 @@ def stop_server_for_watch_outage(server):
     return stopped_at
 
 
-def wait_for_watch_outage(client, port, revision):
+def wait_for_watch_outage(client, port, revision, *, source="etag-304"):
     with socket.socket() as connection:
         connection.settimeout(1)
         assert connection.connect_ex(("127.0.0.1", port)) != 0, "Expected the service port to be unavailable"
     with client.log.open("rb") as log:
-        progress = f"observedRevision={revision}, confirmedCursor={revision}, pendingSync=false, source=etag-304"
+        progress = f"observedRevision={revision}, confirmedCursor={revision}, pendingSync=false, source={source}"
         failure = wait_for_watch_progress(client, log, "WARN: Watch recovery pending (watch poll):", progress)
         assert "Network request failed after 3 attempts" in failure, failure
         return log.tell()

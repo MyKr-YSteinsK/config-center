@@ -90,3 +90,22 @@ Save-DemoConfig '/api/configs/rollback' @{ targetVersion = 1; reason = 'Restore 
 ```powershell
 python -X utf8 -B config-center-server/src/test/fixtures/config_history_browser.py --walkthrough --browser msedge
 ```
+
+## 重启服务后继续导出
+
+上面的 H2 演示用内存存储。下面用独立 MySQL 再跑同一批数据，便于观察一件事：服务关掉再启动后，刚才的配置和历史还在，已经打开的导出程序也能重新收到变更。
+
+准备上面的两个 JAR、Python 与 Playwright，以及 PATH 中的 `mysqld`、`mysql` 和 `mysqladmin`。Windows 已安装 Edge 时使用下列命令。脚本创建独立的数据目录和本机端口，使用合成数据，结束后关闭本轮启动的进程。 [浏览器验收准备](../../README.md#browse-configuration-history)
+
+```powershell
+python -X utf8 -B config-center-server/src/test/fixtures/mysql_export_walkthrough.py --browser msedge
+```
+
+| 场景 | 看到的结果 |
+| --- | --- |
+| 创建、保存、回滚 | 同一个 Java 导出进程依次导出 10、15、10 条。 |
+| 服务关掉 | 导出进程继续按已确认的 v3 导出 10 条。 |
+| 服务启动 | MySQL 和 HTTP 仍读到 v3 及三条原历史。浏览器显示回滚原因和从 20 恢复到 10 的差异。导出进程重新核对 v3，仍导出 10 条。 |
+| 再保存一次 | 当前配置变成 v4，数据库追加一条历史。原导出进程收到新上限，按原顺序导出前 8 条。 |
+
+脚本输出证据目录 `docs/delete/Config-Plan63/mysql-export-*/`，其中有重启前、停机期间、恢复后和最后一次保存后的数据对照，以及浏览器截图和进程日志。这条演示使用同一个 MySQL 实例，只重启 Java 服务。恢复等待上限设为 120 秒，便于覆盖本机构建包重新启动的时间。
