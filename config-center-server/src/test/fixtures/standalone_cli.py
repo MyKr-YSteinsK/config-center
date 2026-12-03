@@ -18,7 +18,7 @@ from urllib.parse import urlencode, urlsplit
 
 from identity_upgrade import CliProxy
 from jar_process import LoggedProcess, resolve_java
-from write_outcome import CONFIGS, JAR, ROOT, request
+from write_outcome import CONFIGS, JAR, ROOT, TRACE, drop, request
 
 
 CLIENT_JAR = ROOT / "config-center-client/target/config-center-client-1.0.0.jar"
@@ -187,21 +187,32 @@ def wait_for_confirmed_round(child, port, revision, expected_rows, *, rounds=3, 
 
 
 def verified_config_changes(port, created):
-    """Verify each write independently and let the caller observe its business effect."""
+    """Read back real writes, including a numbered save whose first reply was dropped."""
     first_version = [(1, "10")]
     updated_versions = [(2, "20"), *first_version]
     rolled_back_versions = [(3, "10"), *updated_versions]
-    number = "config-change-update"
-    intent = {"value": "20", "expectedVersion": 1}
     assert config_value(created.expect()) == first_version[0], created
     check_state(port, "Create v1", created, revision=1, versions=first_version)
     yield "create", 1, "10"
 
-    updated = write_config(port, number=number, **intent)
+    payload = json.dumps({**SCOPE, "key": CONFIG_KEY, "value": "20", "expectedVersion": 1}).encode("utf-8")
+    headers = {"Content-Type": "application/json", "X-API-Key": KEY,
+               "Idempotency-Key": "config-change-update", TRACE: "plan65-original"}
+    updated = drop(port, payload, headers, forward=True)
     saved = updated.expect()
     assert updated.replayed == "false" and config_value(saved) == (2, "20"), updated
-    committed = check_state(port, "Numbered update v2", updated, revision=2, versions=updated_versions)
+    committed = check_state(port, "Read back v2 after reply loss", updated, revision=2, versions=updated_versions)
     yield "update", 2, "20"
+
+    def retry_original(trace):
+        reply = request(port, "POST", CONFIGS, payload, {**headers, TRACE: trace})
+        assert reply.expect() == saved and reply.replayed == "true" and reply.trace == trace, reply
+        return reply
+
+    retry = retry_original("plan65-retry")
+    after_retry = check_state(port, "Recover the original reply", retry, revision=2, versions=updated_versions)
+    assert after_retry == committed, "Retry changed the committed state"
+    yield "retry", 2, "20"
 
     conflict = write_config(port, value="stale-value", expectedVersion=1)
     conflict.expect(409, 4091)
@@ -214,8 +225,7 @@ def verified_config_changes(port, created):
     restored = check_state(port, "Rollback to original value", rolled_back, revision=3, versions=rolled_back_versions)
     yield "rollback", 3, "10"
 
-    replay = write_config(port, number=number, **intent)
-    assert replay.expect() == saved and replay.replayed == "true" and replay.trace != updated.trace, replay
+    replay = retry_original("plan65-replay")
     after_replay = check_state(port, "Replay original v2", replay, revision=3, versions=rolled_back_versions)
     assert after_replay == restored, "Replay changed the rolled-back state"
     yield "replay", 3, "10"
@@ -299,7 +309,8 @@ def play_export(port, command, run, env):
                 policy = {"version": version, "limit": int(value)}
                 read_export_event(child, events, b"Export policy ", expected=policy)
             check_export_batch(child, events, stage, {"version": version, "ids": EXPORT_IDS[:int(value)]})
-    print("PASS: one Java consumer exported 10, 15, 15, 10, 10 records in input order and exited 0.", flush=True)
+    print("PASS: one Java consumer exported 10, 15, 15, 15, 10, 10 records in input order and exited 0. "
+          "The numbered update has one history row.", flush=True)
 
 
 class FixtureReadProxy(CliProxy):

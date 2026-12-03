@@ -375,7 +375,7 @@ From the repository root, use JDK 17 and Python 3.11 or newer. On Linux or macOS
 python -B config-center-server/src/test/fixtures/standalone_cli.py --scenario config-change
 ```
 
-The walkthrough starts an isolated loopback H2 server and runs a copy of the client JAR with its own cache. One Watch session confirms revisions `1`, `2` and `3` and reads the values `10`, `20` and `10`. The script checks that an out-of-date write returns `409` and that replaying the original numbered update returns v2 while the rolled-back v3 stays current. It prints the HTTP results, history, Watch confirmations and both JAR fingerprints. Server and client logs are under `target/standalone-cli-*/`. The `build-test` CI job runs the CLI smoke test and the configuration and export walkthroughs, and uploads fixture logs on failure. [Verified results](docs/project/CURRENT_STATE.md#config-plan25--2026-12-02)
+The walkthrough starts an isolated loopback H2 server and runs a copy of the client JAR with its own cache. One Watch session confirms revisions `1`, `2` and `3` and reads the values `10`, `20` and `10`. A fixture drops the successful v2 update response. Retrying its number recovers the v2 result. A stale write receives `409`, and the same numbered retry after rollback still returns v2 while v3 is current. The script prints the HTTP results, history, Watch confirmations and both JAR fingerprints. Server and client logs are under `target/standalone-cli-*/`. The `build-test` CI job runs the CLI smoke test and the configuration and export walkthroughs, and uploads fixture logs on failure. [Verified results](docs/project/CURRENT_STATE.md#config-plan65--2026-12-03)
 
 ### Export records with a live configuration limit
 
@@ -385,7 +385,7 @@ Run this walkthrough after building both JARs. It uses an isolated H2 server, a 
 python -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export
 ```
 
-The same Java process takes the same ordered batch five times. It exports the first 10 IDs at v1, all 15 after the limit rises to 20, and the same 15 after a stale update receives HTTP 409. Rolling back produces v3 and restores the original 10 IDs. Replaying the numbered update returns its original v2 response. The next export still produces the first 10 IDs at v3. The fixture checks the IDs in order and independently reads the current value, history and namespace revision over HTTP.
+The same Java process takes the same ordered batch six times. It exports the first 10 IDs at v1 and all 15 after the numbered update commits as v2 and its reply is lost. The original-number retry and a rejected stale write both leave the export at 15. Rolling back saves v3 and restores the first 10 IDs. A later retry returns the original v2 result. The exporter still produces 10 IDs at v3. The fixture checks each ordered export and independently reads the current value, history and namespace revision over HTTP. [Lost-reply walkthrough in Chinese](docs/project/DEMO.md#保存成功但没收到回复)
 
 To try the consumer interactively, choose an existing configuration in your local server. For example, set `export.limit` to `2` in `demo-app/dev` and start the CLI:
 

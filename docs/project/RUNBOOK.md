@@ -16,6 +16,8 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 
 第一次上手可从内存 H2 开始，体验一次保存和回滚如何改变导出条数，并在浏览器里找回历史。接着可给部分用户开启去重，或用隔离 MySQL 检查服务重启后能否继续导出。 [保存、回滚和导出](DEMO.md) · [用户灰度](DEMO.md#给部分用户开启导出去重) · [MySQL 重启演示](DEMO.md#重启服务后继续导出)
 
+保存成功后断开连接的演示会核对原编号取回的结果、当前配置和实际导出。 [原编号重试](DEMO.md#保存成功但没收到回复)
+
 | 目的 | 命令或证据 |
 | --- | --- |
 | 只验证服务端 | `.\mvnw.cmd -q -B -pl config-center-server test` |
