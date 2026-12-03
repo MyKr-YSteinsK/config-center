@@ -1,5 +1,18 @@
 # 当前状态
 
+## Config-Plan51 · 2026-12-03
+
+在独立的第二套 MySQL 恢复较早备份，再让同一个 CLI 通过原地址连接恢复库。审查基线 `22bab72aa5988b1216f82abf6909da72b9efb298`。两轮均使用 Windows、JDK 17.0.12 和 MySQL 8.0.46。两库分别核对 loopback 端口、非 root 账户、服务器 UUID 和本机专属数据目录。 [运行手册](RUNBOOK.md#mysql-较早备份恢复)
+
+| 阶段 | 整组 revision | 实测 |
+| --- | --- | --- |
+| 原库备份点 | 2 | `batch.limit` 为 v1 `10`，`notice.mode` 为 v1 `normal`。独立 SQL 对照两项当前行和两份历史，再生成 `mysqldump` 备份并核对指纹。 |
+| 原库继续写入 | 4 | 两项分别为 v2 `20` 和 v2 `compact`。CLI 用 304 确认整组。导入前确认恢复库为空，导入后两项的当前记录、历史归属、Flyway 版本和校验和均对上备份点。 |
+| 切换到恢复库 | 2 | CLI 先报告断连并保留原缓存。服务端日志记录从 `sinceVersion=4` 长轮询，请求超时取得 `changed=false` 和 revision 2。CLI 用 HTTP 200 重读两项备份值、更新缓存，再从 `sinceVersion=2` 登记等待。 |
+| 恢复后保存一次 | 3 | 恢复库的通知模式变为 v2 `quiet`，批量上限保持 v1 `10`。同一 CLI 收到更新、确认 3 并退出 0。独立 SQL 对照原库仍为 revision 4，两项原库数据和历史保留。 |
+
+从停旧服务到 CLI 从 revision 2 重新登记分别为 38.90 秒和 38.95 秒，包含新服务启动和 10 秒长轮询。夹具验证恢复后编号低于客户端原有进度的场景。Maven 通过服务端 113 项、客户端 128 项，原同库重启实包也通过复跑。重建服务端 JAR SHA-256 为 `ab864cc0c71fe3f2840628c1e83f63de924f7f9718dcf050211c616d3821b86f`，客户端为 `cfdf035ba343eb5b92285283b0a90ed72b9e54918609ddbd45613a234d938be2`。原始日志、SQL 备份和快照保存在 Git 忽略目录 `docs/delete/Config-Plan51/`。MySQL CI 使用第二个测试实例验收同一流程。 [CI 工作流](../../.github/workflows/ci.yml)
+
 ## Config-Plan50 · 2026-12-03
 
 用实包验证 MySQL 持续运行时，换一个服务进程接回正在等待的 CLI。审查基线 `34e166e3a23fb0c6c3f96844a550b6fa8cd017b8`。两轮均使用 Windows、JDK 17.0.12 和独立 loopback MySQL 8.0.46。 [运行手册](RUNBOOK.md#mysql-服务重启)

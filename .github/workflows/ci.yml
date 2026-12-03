@@ -121,6 +121,20 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=20
+      mysql_restore:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: config_center_it
+          MYSQL_USER: config_center_restore_it
+          MYSQL_PASSWORD: mysql-restore-it-${{ github.run_id }}-${{ github.run_attempt }}
+          MYSQL_ROOT_PASSWORD: mysql-restore-root-${{ github.run_id }}-${{ github.run_attempt }}
+        ports:
+          - '127.0.0.1:3307:3306'
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
 
     steps:
       - name: Checkout
@@ -149,11 +163,19 @@ jobs:
         timeout-minutes: 5
         run: python3 -X utf8 -B config-center-server/src/test/fixtures/mysql_watch_restart.py --ci-mysql
 
+      - name: Verify the packaged CLI re-syncs after restoring an older backup
+        timeout-minutes: 5
+        env:
+          CONFIG_CENTER_RESTORE_PORT: ${{ job.services.mysql_restore.ports['3306'] }}
+          CONFIG_CENTER_RESTORE_PASSWORD: mysql-restore-it-${{ github.run_id }}-${{ github.run_attempt }}
+        run: python3 -X utf8 -B config-center-server/src/test/fixtures/mysql_watch_restore.py --ci-mysql
+
       - name: Capture MySQL service log
         if: failure()
         run: |
           mkdir -p config-center-server/target
           docker logs "${{ job.services.mysql.id }}" > config-center-server/target/mysql-service.log 2>&1
+          docker logs "${{ job.services.mysql_restore.id }}" > config-center-server/target/mysql-restore-service.log 2>&1
 
       - name: Upload MySQL integration reports
         if: failure()
@@ -166,5 +188,8 @@ jobs:
             **/target/failsafe-reports/*
             config-center-server/target/mysql-it.log
             config-center-server/target/mysql-service.log
+            config-center-server/target/mysql-restore-service.log
             target/mysql-watch-restart-*/*.log
             target/mysql-watch-restart-*/*.json
+            target/mysql-watch-restore-*/*.log
+            target/mysql-watch-restore-*/*.json

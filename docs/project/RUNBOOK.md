@@ -474,6 +474,12 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 验收先确认整组 revision 5，再停旧服务等 CLI 报告实际断连。重启后通过 HTTP 和独立 SQL 核对两项当前值、历史和数据库版本，再保存一次并确认 revision 6。夹具使用 120 秒恢复窗口给两个 JVM 的启动和检查留出时间。应用默认恢复窗口见下节。日志和快照位于 `docs/delete/Config-Plan50/` 下本次生成的目录。 [实测记录](CURRENT_STATE.md#config-plan50--2026-12-03)
 
+### MySQL 较早备份恢复
+
+在 Windows 构建两个 JAR 后，准备 JDK 17、Python 3.11+ 及 PATH 中的 `mysqld`、`mysql`、`mysqladmin` 和 `mysqldump`，运行 `python -X utf8 -B config-center-server/src/test/fixtures/mysql_watch_restore.py`。夹具先从独立源库取 revision 2 的备份，在另一个空库导入。两套实例通过专用账号、端口和服务器 UUID 核对，原库保留到验收结束。CI 使用 MySQL 作业内的两套隔离实例执行同一检查。
+
+保持同一个 CLI，先确认源库的 revision 4，再将原服务地址切到恢复库。夹具用 10 秒 Watch 和 120 秒恢复窗口，等待旧游标观察到 revision 2，再检查两项缓存和重新订阅。最后向恢复库保存一次到 revision 3，对照两库的历史。SQL 备份、日志和逐阶段快照在 `docs/delete/Config-Plan51/` 下的本次目录。 [实测记录](CURRENT_STATE.md#config-plan51--2026-12-03)
+
 ### 如何读懂进度和时间
 
 - `Invalid --demo.baseUrl` 提示检查地址协议、主机和端口。已有地址被拒绝连接时，先确认服务已启动，再核对端口。主机名无法解析时，核对 `--demo.baseUrl` 的主机名。

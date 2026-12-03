@@ -24,30 +24,32 @@ SCOPE = {"app": "mysql-watch-restart", "env": "dev"}
 FIXTURE_KEY = "mysql-watch-restart-fixture-only"
 LIMIT, MODE = "batch.limit", "notice.mode"
 SCOPE_QUERY = urlencode(SCOPE)
-SCOPE_SQL = f"app = '{SCOPE['app']}' AND env = '{SCOPE['env']}'"
 HISTORIES = {LIMIT: [(3, "10"), (2, "20"), (1, "10")], MODE: [(2, "compact"), (1, "normal")]}
 WATCH_TIMEOUT = 30
 RECOVERY_TIMEOUT = 120
 
 
-def server_process(java, run, env, stage, port=0):
+def server_process(java, run, env, stage, port=0, *, scope=SCOPE):
     command = [str(java), "-jar", str(JAR), "--spring.config.location=classpath:/",
                "--spring.profiles.active=mysql", "--server.address=127.0.0.1", f"--server.port={port}",
                "--server.shutdown=immediate", "--rate-limit.enabled=false",
-               f"--security.api-keys[0].key={FIXTURE_KEY}", f"--security.api-keys[0].app={SCOPE['app']}",
-               f"--security.api-keys[0].env={SCOPE['env']}",
+               f"--security.api-keys[0].key={FIXTURE_KEY}", f"--security.api-keys[0].app={scope['app']}",
+               f"--security.api-keys[0].env={scope['env']}",
                "--logging.level.org.springframework.web.servlet.DispatcherServlet=DEBUG"]
     return LoggedProcess(command, run / f"{stage}.log", stage=stage, cwd=run, env=env, stop_timeout=15)
 
 
-def sql_snapshot(sql):
+def sql_snapshot(sql, *, scope=SCOPE):
+    app = scope["app"].encode("utf-8").hex()
+    env = scope["env"].encode("utf-8").hex()
+    match = f"app = X'{app}' AND env = X'{env}'"
     return {
         "current": sql.select(f"SELECT id, config_key, version, config_value, lock_version, updated_at, description "
-                              f"FROM config_item WHERE {SCOPE_SQL} ORDER BY config_key"),
+                              f"FROM config_item WHERE {match} ORDER BY config_key"),
         "history": sql.select(f"SELECT owner_id, config_key, version, config_value, id, action, operator, reason, "
-                              f"created_at, description FROM config_item_history WHERE {SCOPE_SQL} "
+                              f"created_at, description FROM config_item_history WHERE {match} "
                               "ORDER BY config_key, version DESC"),
-        "revision": sql.select(f"SELECT revision, id, lock_version FROM config_namespace_revision WHERE {SCOPE_SQL}"),
+        "revision": sql.select(f"SELECT revision, id, lock_version FROM config_namespace_revision WHERE {match}"),
         "flyway": versions(sql),
         "database": sql.select("SELECT @@server_uuid"),
     }
@@ -57,17 +59,18 @@ def config_rows(rows):
     return [(row["key"], *config_value(row)) for row in rows]
 
 
-def check_snapshot(port, sql, histories, revision):
+def check_snapshot(port, sql, histories, revision, *, scope=SCOPE):
     expected = [(key, *history[0]) for key, history in histories.items()]
-    current = request(port, "GET", f"{CONFIGS}?{SCOPE_QUERY}").expect()
+    scope_query = urlencode(scope)
+    current = request(port, "GET", f"{CONFIGS}?{scope_query}").expect()
     assert config_rows(current) == expected, current
-    history = {key: request(port, "GET", f"{CONFIGS}/history?{urlencode({**SCOPE, 'key': key})}").expect()
+    history = {key: request(port, "GET", f"{CONFIGS}/history?{urlencode({**scope, 'key': key})}").expect()
                for key in histories}
     assert {key: [config_value(row) for row in entries] for key, entries in history.items()} == histories, history
-    watch = request(port, "GET", f"{CONFIGS}/watch?{SCOPE_QUERY}&sinceVersion=0&timeoutSeconds=1").expect()
+    watch = request(port, "GET", f"{CONFIGS}/watch?{scope_query}&sinceVersion=0&timeoutSeconds=1").expect()
     assert watch == {"changed": True, "latestVersion": revision}, watch
 
-    stored = sql_snapshot(sql)
+    stored = sql_snapshot(sql, scope=scope)
     assert [(key, int(ver), value) for _, key, ver, value, *_ in stored["current"]] == expected, stored
     owners = {key: identifier for identifier, key, *_ in stored["current"]}
     assert [row[:4] for row in stored["history"]] == [
@@ -88,17 +91,39 @@ def seed(save):
     save(FEATURES, name="smoke-feature", enabled=True, rolloutPercentage=0, allowlist=[USER]).expect()
 
 
-def exercise(run, sql, environment):
+def watch_environment(environment, run):
     excluded = ("SPRING_", "SERVER_", "SECURITY_", "LOGGING_", "MANAGEMENT_", "RATE_LIMIT_", "CONFIG_WATCH_",
                 "DEMO_", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS")
     env = {key: value for key, value in environment.items() if not key.upper().startswith(excluded)}
     env["JAVA_TOOL_OPTIONS"] = f'-Djava.io.tmpdir="{run.as_posix()}" -Dfile.encoding=UTF-8'
-    java = resolve_java()
+    return env
+
+
+def watch_process(java, run, env, port, *, scope, rounds, timeout):
     home = run / "client"
     home.mkdir()
     client_jar = home / CLIENT_JAR.name
     shutil.copyfile(CLIENT_JAR, client_jar)
-    cache = home / CACHE_FILE
+    command = client_command(java, client_jar, port, scope=scope)
+    command.extend((f"--demo.watch.rounds={rounds}", f"--demo.watch.timeoutSeconds={timeout}",
+                    f"--demo.watch.recoveryTimeoutSeconds={RECOVERY_TIMEOUT}"))
+    return LoggedProcess(command, run / "client.log", stage="MySQL Watch CLI", cwd=run, env=env, stop_timeout=10)
+
+
+def wait_for_watch_outage(client, port, revision):
+    with socket.socket() as connection:
+        connection.settimeout(1)
+        assert connection.connect_ex(("127.0.0.1", port)) != 0, "Expected the service port to be unavailable"
+    with client.log.open("rb") as log:
+        progress = f"observedRevision={revision}, confirmedCursor={revision}, pendingSync=false, source=etag-304"
+        failure = wait_for_watch_progress(client, log, "WARN: Watch recovery pending (watch poll):", progress)
+        assert "Network request failed after 3 attempts" in failure, failure
+
+
+def exercise(run, sql, environment):
+    env = watch_environment(environment, run)
+    java = resolve_java()
+    cache = run / "client" / CACHE_FILE
     old_server = server_process(java, run, env, "before-restart")
     initial_rows = [(key, *history[0]) for key, history in HISTORIES.items()]
     with ExitStack() as client_lifetime:
@@ -111,24 +136,15 @@ def exercise(run, sql, environment):
             assert before["http"]["history"][LIMIT][0]["action"] == "ROLLBACK", before
             write_json(run / "before-restart.json", before)
 
-            command = client_command(java, client_jar, port, scope=SCOPE)
-            command.extend(("--demo.watch.rounds=2", f"--demo.watch.timeoutSeconds={WATCH_TIMEOUT}",
-                            f"--demo.watch.recoveryTimeoutSeconds={RECOVERY_TIMEOUT}"))
-            client = client_lifetime.enter_context(LoggedProcess(
-                command, run / "client.log", stage="MySQL restart Watch CLI", cwd=run, env=env, stop_timeout=10))
+            client = client_lifetime.enter_context(watch_process(java, run, env, port, scope=SCOPE,
+                                                                rounds=2, timeout=WATCH_TIMEOUT))
             source = wait_for_confirmed_round(client, port, 5, initial_rows, rounds=2, round_number=1, wait_for_next=True)
             assert source == "etag-304", source
             before_cache = cache.read_bytes()
             stopped_at = time.monotonic()
 
         assert old_server.process.poll() is not None, old_server.log
-        with socket.socket() as connection:
-            connection.settimeout(1)
-            assert connection.connect_ex(("127.0.0.1", port)) != 0, "Expected the service port to be unavailable"
-        with client.log.open("rb") as log:
-            failure = wait_for_watch_progress(client, log, "WARN: Watch recovery pending (watch poll):",
-                                              "observedRevision=5, confirmedCursor=5, pendingSync=false, source=etag-304")
-            assert "Network request failed after 3 attempts" in failure, failure
+        wait_for_watch_outage(client, port, 5)
         assert cache.read_bytes() == before_cache
         during = sql_snapshot(sql)
         assert during == before["sql"], "MySQL changed during the service outage"

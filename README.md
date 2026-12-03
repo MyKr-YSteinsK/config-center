@@ -161,6 +161,8 @@ The `mysql-it` profile uses the disposable `config_center_it` schema. Failsafe c
 
 The packaged restart rehearsal leaves the CLI and its isolated MySQL database running while it replaces the server process at the same address. It checks both configuration values, their histories, and the shared revision before verifying the next update on the same CLI. The MySQL CI job runs this rehearsal on its test database. [Restart rehearsal](docs/project/RUNBOOK.md#mysql-服务重启) · [Measured results](docs/project/CURRENT_STATE.md#config-plan50--2026-12-03)
 
+The backup rehearsal restores a copy from revision 2 into a second MySQL instance, then switches the service at the same address while the CLI has confirmed revision 4. The CLI reads the two restored values when it observes the lower revision and then receives the first update on the restored database. [Restore rehearsal](docs/project/RUNBOOK.md#mysql-较早备份恢复) · [Measured results](docs/project/CURRENT_STATE.md#config-plan51--2026-12-03)
+
 ## Local walkthrough
 
 The following PowerShell sequence assumes a freshly started server using the deterministic command above. The default development API Key authorizes configuration and Feature Flag writes for `demo-app/dev`. Set `CONFIG_CENTER_API_KEY` before starting the server to replace the default key.
