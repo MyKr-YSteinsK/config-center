@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -66,14 +67,11 @@ class ConfigWatchExport500Scenario {
 
     @Test
     void sameExporterKeepsConfirmedLimitAndRecoversAfterRealWatch500s(CapturedOutput output) throws Exception {
-        var jar = Path.of("..", "config-center-client", "target", "config-center-client-1.0.0.jar").toAbsolutePath().normalize();
-        assertTrue(Files.isRegularFile(jar), "Package the client JAR first: " + jar);
         var run = Files.createTempDirectory(Files.createDirectories(Path.of("target")), "watch-export-500-").toAbsolutePath();
         var log = run.resolve("client.log");
         var cache = run.resolve(".config-center-client-cache-exact-v1.json");
-        saveLimit(10, null, 1);
-        Process client = startClient(jar, run, log);
-        System.out.println("Java exporter PID " + client.pid() + ", logs at " + log);
+        saveLimit(APP, 10, null, 1);
+        Process client = startClient(APP, run, log);
 
         try {
             try (var batches = client.outputWriter(StandardCharsets.UTF_8)) {
@@ -83,12 +81,9 @@ class ConfigWatchExport500Scenario {
                 await().atMost(Duration.ofSeconds(7)).until(() -> notifier.pendingWaiterCount() == 1);
 
                 fault.failChangedReplies(APP, ENV);
-                saveLimit(20, 1L, 2);
-                String warning = awaitLine(log, line -> line.startsWith("WARN: Watch recovery pending (watch poll):")
-                        && line.contains("HTTP_500 after 3 attempts"));
-                assertTrue(warning.contains("observedRevision=1, confirmedCursor=1, pendingSync=false"), warning);
-                assertRetriedReplies(warning, output);
-                assertCurrent(2, "20");
+                saveLimit(APP, 20, 1L, 2);
+                await500Trace(log, output);
+                assertCurrent(APP, 2, "20");
                 expectExport(batches, log, 2, 1, 10);
                 assertArrayEquals(v1Cache, Files.readAllBytes(cache));
 
@@ -96,45 +91,108 @@ class ConfigWatchExport500Scenario {
                 String recovered = awaitRevision(log, 2);
                 assertTrue(recovered.contains("source=http-200, recoveryElapsedMs="), recovered);
                 expectExport(batches, log, 3, 2, 15);
-                assertCurrent(2, "20");
+                assertCurrent(APP, 2, "20");
 
-                saveLimit(7, 2L, 3);
+                saveLimit(APP, 7, 2L, 3);
                 awaitRevision(log, 3);
                 expectExport(batches, log, 4, 3, 7);
-                assertCurrent(3, "7");
+                assertCurrent(APP, 3, "7");
             }
             assertTrue(client.waitFor(15, TimeUnit.SECONDS), "Exporter did not exit after EOF: " + log);
             assertEquals(0, client.exitValue(), log::toString);
             assertEquals(4, lines(log).filter(line -> line.startsWith(EXPORT_RESULT)).count());
-            await().atMost(Duration.ofSeconds(8)).until(() -> notifier.pendingWaiterCount() == 0);
-            assertEquals(0, notifier.pendingNamespaceCount());
+            awaitNoWaiters();
         } finally {
             fault.restoreReplies();
-            if (client.isAlive()) {
-                client.destroyForcibly();
-                client.waitFor(10, TimeUnit.SECONDS);
-            }
+            stopIfRunning(client);
         }
     }
 
-    private Process startClient(Path jar, Path run, Path log) throws IOException {
+    @Test
+    void exporterExhaustsRecoveryAndRestartsWithLatestLimit(CapturedOutput output) throws Exception {
+        String app = APP + "-persistent";
+        var run = Files.createTempDirectory(Files.createDirectories(Path.of("target")), "watch-export-500-persistent-")
+                .toAbsolutePath();
+        var log = run.resolve("client.log");
+        var restartLog = run.resolve("restart.log");
+        var cache = run.resolve(".config-center-client-cache-exact-v1.json");
+        // End the recovery window while the Watch circuit breaker is still open.
+        String recoveryWindow = "--demo.watch.recoveryTimeoutSeconds=3";
+        saveLimit(app, 10, null, 1);
+        Process client = startClient(app, run, log, recoveryWindow);
+        String lastResponseTrace;
+        String ended;
+        try (var batches = client.outputWriter(StandardCharsets.UTF_8)) {
+            awaitRevision(log, 1);
+            expectExport(batches, log, 1, 1, 10);
+            byte[] v1Cache = Files.readAllBytes(cache);
+            await().atMost(Duration.ofSeconds(7)).until(() -> notifier.pendingWaiterCount() == 1);
+
+            fault.failChangedReplies(app, ENV);
+            saveLimit(app, 20, 1L, 2);
+            lastResponseTrace = await500Trace(log, output);
+            expectExport(batches, log, 2, 1, 10);
+            ended = awaitLine(log, line -> line.startsWith("Watch ended: reason=recovery-budget-exhausted"));
+            assertTrue(ended.contains("observedRevision=1, confirmedCursor=1, pendingSync=false"), ended);
+            assertTrue(ended.contains(", failure=CIRCUIT_OPEN: state=OPEN"), ended);
+            assertTrue(client.waitFor(15, TimeUnit.SECONDS), "Exporter did not stop with input open: " + log);
+            assertEquals(1, client.exitValue(), log::toString);
+            assertEquals(3, fault.failedReplies().size());
+            assertArrayEquals(v1Cache, Files.readAllBytes(cache));
+            assertCurrent(app, 2, "20");
+            awaitNoWaiters();
+            System.out.println("Exporter stopped with exit 1 and the original cache: " + ended);
+        } finally {
+            fault.restoreReplies();
+            stopIfRunning(client);
+        }
+
+        Process restarted = startClient(app, run, restartLog, recoveryWindow);
+        try {
+            try (var batches = restarted.outputWriter(StandardCharsets.UTF_8)) {
+                awaitRevision(restartLog, 2);
+                expectExport(batches, restartLog, 1, 2, 15);
+            }
+            assertTrue(restarted.waitFor(15, TimeUnit.SECONDS), "Restarted exporter did not exit: " + restartLog);
+            assertEquals(0, restarted.exitValue(), restartLog::toString);
+            awaitNoWaiters();
+            assertCurrent(app, 2, "20");
+            var entry = json.readTree(cache.toFile()).path("http://127.0.0.1:" + port + "/api/configs?app=" + app + "&env=" + ENV);
+            var saved = json.readTree(entry.path("body").asText()).path("data").path(0);
+            assertEquals(2, saved.path("version").asInt());
+            assertEquals("20", saved.path("value").asText());
+            System.out.println("Restarted exporter refreshed the same cache to v2 and exited normally.");
+        } finally {
+            stopIfRunning(restarted);
+        }
+
+        assertTrue(ended.endsWith(", lastHttpTraceId=" + lastResponseTrace), ended);
+    }
+
+    private Process startClient(String app, Path run, Path log, String... overrides) throws IOException {
+        var jar = Path.of("..", "config-center-client", "target", "config-center-client-1.0.0.jar").toAbsolutePath().normalize();
+        assertTrue(Files.isRegularFile(jar), "Package the client JAR first: " + jar);
         String executable = System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("windows") ? "java.exe" : "java";
         var java = Path.of(System.getProperty("java.home"), "bin", executable);
-        var builder = new ProcessBuilder(java.toString(), "-Duser.home=" + run, "-Djava.io.tmpdir=" + run,
+        var command = new ArrayList<>(List.of(java.toString(), "-Duser.home=" + run, "-Djava.io.tmpdir=" + run,
                 "-Dfile.encoding=UTF-8", "-jar", jar.toString(), "--spring.config.location=classpath:/",
-                "--demo.baseUrl=http://127.0.0.1:" + port, "--demo.app=" + APP, "--demo.env=" + ENV,
-                "--demo.export.key=" + KEY, "--demo.watch.timeoutSeconds=2");
+                "--demo.baseUrl=http://127.0.0.1:" + port, "--demo.app=" + app, "--demo.env=" + ENV,
+                "--demo.export.key=" + KEY, "--demo.watch.timeoutSeconds=2"));
+        command.addAll(List.of(overrides));
+        var builder = new ProcessBuilder(command);
         builder.environment().keySet().removeIf(name -> {
             String key = name.toUpperCase(Locale.ROOT);
             return key.startsWith("SPRING_") || key.startsWith("DEMO_") || key.equals("JAVA_TOOL_OPTIONS")
                     || key.equals("JDK_JAVA_OPTIONS") || key.equals("_JAVA_OPTIONS");
         });
-        return builder.directory(run.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+        Process client = builder.directory(run.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+        System.out.println("Java exporter PID " + client.pid() + ", logs at " + log);
+        return client;
     }
 
-    private void saveLimit(int value, Long expectedVersion, int version) {
+    private void saveLimit(String app, int value, Long expectedVersion, int version) {
         var intent = new UpsertConfigRequest();
-        intent.setApp(APP);
+        intent.setApp(app);
         intent.setEnv(ENV);
         intent.setKey(KEY);
         intent.setValue(Integer.toString(value));
@@ -142,13 +200,16 @@ class ConfigWatchExport500Scenario {
         assertEquals(version, configs.upsert(intent).getVersion());
     }
 
-    private void assertCurrent(int version, String value) {
-        JsonNode current = http.getForObject("/api/configs/" + KEY + "?app=" + APP + "&env=" + ENV, JsonNode.class).path("data");
+    private void assertCurrent(String app, int version, String value) {
+        JsonNode current = http.getForObject("/api/configs/" + KEY + "?app=" + app + "&env=" + ENV, JsonNode.class).path("data");
         assertEquals(version, current.path("version").asInt());
         assertEquals(value, current.path("value").asText());
     }
 
-    private void assertRetriedReplies(String warning, CapturedOutput output) {
+    private String await500Trace(Path log, CapturedOutput output) {
+        String warning = awaitLine(log, line -> line.startsWith("WARN: Watch recovery pending (watch poll):")
+                && line.contains("HTTP_500 after 3 attempts"));
+        assertTrue(warning.contains("observedRevision=1, confirmedCursor=1, pendingSync=false"), warning);
         var trace = FAILED_TRACE.matcher(warning);
         assertTrue(trace.find(), warning);
         var replies = fault.failedReplies();
@@ -166,6 +227,19 @@ class ConfigWatchExport500Scenario {
         }
         assertEquals(firstAttempts.get(2).headerTrace(), trace.group(1));
         System.out.println("Exporter warning matched the third HTTP 500 and server log, traceId=" + trace.group(1));
+        return trace.group(1);
+    }
+
+    private void awaitNoWaiters() {
+        await().atMost(Duration.ofSeconds(8)).until(() -> notifier.pendingWaiterCount() == 0);
+        assertEquals(0, notifier.pendingNamespaceCount());
+    }
+
+    private static void stopIfRunning(Process client) throws InterruptedException {
+        if (client.isAlive()) {
+            client.destroyForcibly();
+            client.waitFor(10, TimeUnit.SECONDS);
+        }
     }
 
     private void expectExport(BufferedWriter input, Path log, int batch, int version, int limit) throws Exception {

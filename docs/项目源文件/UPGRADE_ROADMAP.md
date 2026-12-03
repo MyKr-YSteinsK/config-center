@@ -21,6 +21,7 @@
 | Watch 断开日志 | Plan67 在实包中识别已确认的异步回包断连，保留一条带原追踪号的调试日志。以断开、重新登记和正常回包核对名额，保留真正的系统错误。 [实测记录](../project/CURRENT_STATE.md#config-plan67--2026-12-03) |
 | Watch 异步失败追踪号 | Plan68 用真实 HTTP 并行验证两条回包失败和一条健康请求。两种来源的追踪号都贯穿 500 响应头、错误正文和服务日志。 [实测记录](../project/CURRENT_STATE.md#config-plan68--2026-12-03) |
 | 导出应对 Watch 500 | Plan69 用普通客户端 JAR 核对异步 Watch 的 500、终端与服务日志的追踪号、保留缓存及导出顺序。同一进程解除故障后自动确认已提交的 v2，并继续接收 v3。 [实测记录](../project/CURRENT_STATE.md#config-plan69--2026-12-03) |
+| 持续报错后的退出和重启 | Plan70 实测长故障用尽恢复窗口。终止摘要补上最后一次 HTTP 失败的追踪号，故障时保住原缓存，服务恢复后重启确认 v2 并导出 15 条。 [实测记录](../project/CURRENT_STATE.md#config-plan70--2026-12-03) |
 | 恢复、启动与读回 | Plan13 已验证 V5 跨独立 MySQL 恢复及旧编号重放。Plan14 已验证空卷与保卷重建。Plan15 已验证启用 CRLF 转换的 Windows 检出直接构建和 HTTP 健康。 [Plan13](../project/CURRENT_STATE.md#config-plan13--2026-12-01) · [Plan14](../project/CURRENT_STATE.md#config-plan14--2026-12-01) · [Plan15](../project/CURRENT_STATE.md#config-plan15--2026-12-01) |
 | 客户端缓存落盘 | Plan16 验证独占临时文件和替换失败清理。Plan47 的实包在保存失败时联网读到 v2，服务不可读时重启仍用已保存的 v1。重新保存后可在重启时读回 v2，也验证了损坏文件的忽略和在线修复。多实例共用路径时，最后一次成功替换决定磁盘快照。 [Plan16](../project/CURRENT_STATE.md#config-plan16--2026-12-01) · [Plan47](../project/CURRENT_STATE.md#config-plan47--2026-12-03) |
 | CLI 观察变更 | Plan25/26 用同一 CLI 进程确认配置值 `10 → 20 → 10`，并独立读回旧编号重放后的当前值、历史和 revision。该场景已进入 CI。 [实包步骤](../../README.md#rehearse-a-configuration-change) · [Plan26 双作业 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/46828356542) |
@@ -90,7 +91,7 @@
 
 | 使用需求 | 最小投入与进入条件 |
 | --- | --- |
-| Watch 500 持续超过恢复窗口 | 沿用导出夹具，让故障持续到重试结束，核对终止提示、能否据追踪号排查、旧缓存和退出状态。服务恢复后用同一缓存重新启动，确认接上已保存的新版本。 |
+| 服务仍故障时重启导出 | 给真实导出程序保留 v1 磁盘缓存并提前输入一批记录。让首次读取遇到 503，核对首批等待服务确认，恢复后只按已保存的 v2 导出一次。另验持续故障的退出、提示和缓存。 |
 | 多处 Java 代码开始重复接入 | 出现第二处独立用法时，先比较相同的读值、失败处理和更新逻辑，再决定是否提取内部组件。公开 SDK 的接口、依赖与版本承诺另审。 |
 | 人工写入频繁或出现新的容量瓶颈 | 有重复操作成本时评估带版本保存的管理 CLI。浏览器写入前单独决定身份和密钥边界。有可复现负载时再测具体等待，沿用固定数据和独立结果核对。 |
 

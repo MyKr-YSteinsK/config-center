@@ -72,21 +72,45 @@ class WatchCliTest {
                 .doesNotContain("Evaluating feature...", "failureStage=");
     }
 
-    @Test
-    void persistentBreakerRejectionsUseTheSameBoundedRecovery(CapturedOutput output) {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void persistentBreakerRejectionsReportOnlyTheLatestResponseTrace(boolean traceAvailable, CapturedOutput output) {
         Fixture cli = new Fixture();
         cli.initiallyConfirmOldConfig(1);
         cli.watch(true, 2);
-        cli.list(offline());
-        for (int attempt = 0; attempt < 3; attempt++) {
+        cli.list(tracedUnavailable("older-server-error"));
+        cli.list(traceAvailable ? tracedUnavailable("latest-server-error") : offline());
+        for (int attempt = 0; attempt < 2; attempt++) {
             cli.list(() -> { throw HttpRequestFailedException.circuitOpen("state=OPEN"); });
         }
 
         assertThrows(RuntimeException.class, () -> cli.run(2));
 
         assertThat(cli.configTimes).containsExactly(0L, 0L, 0L, 300L, 600L, 900L);
-        assertThat(output).contains("reason=recovery-budget-exhausted, observedRevision=2, confirmedCursor=1, pendingSync=true",
-                "recoveryElapsedMs=1000, failure=CIRCUIT_OPEN");
+        assertThat(output.getOut().lines().filter(line -> line.startsWith("Watch ended:"))).containsExactly(
+                "Watch ended: reason=recovery-budget-exhausted, observedRevision=2, confirmedCursor=1, pendingSync=true"
+                        + ", source=stale-cache, recoveryElapsedMs=1000, failure=CIRCUIT_OPEN: state=OPEN"
+                        + (traceAvailable ? ", lastHttpTraceId=latest-server-error" : ""));
+    }
+
+    @Test
+    void aCompletedRoundClearsTheResponseTraceBeforeAnotherRecovery(CapturedOutput output) {
+        Fixture cli = new Fixture();
+        cli.initiallyConfirmOldConfig(1);
+        cli.watches.add(tracedUnavailable("previous-round-error"));
+        cli.watch(true, 2);
+        cli.list(config("new", NEW));
+        for (int attempt = 0; attempt < 4; attempt++) {
+            cli.watches.add(() -> { throw HttpRequestFailedException.circuitOpen("state=OPEN"); });
+        }
+
+        assertThrows(RuntimeException.class, () -> cli.run(3));
+
+        assertThat(output).containsSubsequence("traceId=previous-round-error",
+                        "Watch round 2/3 complete: observedRevision=2, confirmedCursor=2, pendingSync=false",
+                        "Watch ended: reason=recovery-budget-exhausted, observedRevision=2, confirmedCursor=2",
+                        "failure=CIRCUIT_OPEN: state=OPEN")
+                .doesNotContain("lastHttpTraceId=");
     }
 
     @Test
@@ -495,6 +519,13 @@ class WatchCliTest {
 
     private static Supplier<ResponseEntity<String>> offline() {
         return () -> { throw new HttpRequestFailedException("HTTP_503", 503, true); };
+    }
+
+    private static Supplier<ResponseEntity<String>> tracedUnavailable(String trace) {
+        return () -> {
+            throw HttpRequestFailedException.forResponse("HTTP_503",
+                    ResponseEntity.status(503).header("X-Trace-Id", trace).build(), true);
+        };
     }
 
     private static String body(String value) {

@@ -25,6 +25,7 @@ final class WatchSession {
 
     private Long recoveryStartedAt;
     private HttpRequestFailedException lastFailure;
+    private String lastHttpTraceId;
     private String terminalFailureStage;
 
     WatchSession(ConfigClient client, String configUrl, LongFunction<String> watchUrl,
@@ -62,6 +63,7 @@ final class WatchSession {
                         + progress() + recoveryTime());
                 recoveryStartedAt = null;
                 lastFailure = null;
+                lastHttpTraceId = null;
             }
             reportEnd("completed", null);
         } catch (InterruptedException cancelled) {
@@ -144,6 +146,9 @@ final class WatchSession {
             recoveryStartedAt = timing.nanoTime().getAsLong();
         }
         lastFailure = failure;
+        if (failure.getStatusCode() != null) {
+            lastHttpTraceId = failure.traceId();
+        }
         System.out.println("WARN: Watch recovery pending (" + stage.replace('-', ' ') + "): " + progress()
                 + recoveryTime() + ", failure=" + failure.displayMessage());
         timing.sleeper().sleepNanos(Math.min(timing.retryIntervalNanos(), remainingNanos()));
@@ -173,9 +178,15 @@ final class WatchSession {
     }
 
     private void reportEnd(String reason, Throwable failure) {
+        String responseTrace = "";
+        if ("recovery-budget-exhausted".equals(reason) && lastHttpTraceId != null
+                && failure instanceof HttpRequestFailedException http && http.traceId() == null) {
+            responseTrace = ", lastHttpTraceId=" + lastHttpTraceId;
+        }
         System.out.println("Watch ended: reason=" + reason + ", " + progress() + recoveryTime()
                 + (failure == null ? "" : ", failure=" + HttpRequestFailedException.displayMessage(failure))
-                + (terminalFailureStage == null ? "" : ", failureStage=" + terminalFailureStage));
+                + (terminalFailureStage == null ? "" : ", failureStage=" + terminalFailureStage)
+                + responseTrace);
         if (terminalFailureStage != null && failure instanceof HttpRequestFailedException http
                 && Integer.valueOf(429).equals(http.getStatusCode())) {
             String hint = switch (terminalFailureStage) {

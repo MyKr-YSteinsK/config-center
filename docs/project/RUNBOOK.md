@@ -478,7 +478,9 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 ### 导出时 Watch 收到 500
 
-在仓库根先用 `./mvnw -q -B clean verify` 构建客户端 JAR，再用 `./mvnw -q -B -pl config-center-server -Dtest=ConfigWatchExport500Scenario test` 单独运行专项。Windows 用 `.\mvnw.cmd`，并把 `-Dtest=ConfigWatchExport500Scenario` 放入引号。测试启动独立的 H2 和真实 Java 导出进程。它核对 500 的响应和服务日志、故障时导出使用的版本、解除故障后自动补读，以及后续更新和退出。客户端日志位于服务端模块的 `target/watch-export-500-*/client.log`。 [Plan69 实测](CURRENT_STATE.md#config-plan69--2026-12-03)
+在仓库根先用 `./mvnw -q -B clean verify` 构建客户端 JAR，再用 `./mvnw -q -B -pl config-center-server -Dtest=ConfigWatchExport500Scenario test` 单独运行专项。Windows 用 `.\mvnw.cmd`，并把 `-Dtest=ConfigWatchExport500Scenario` 放入引号。测试启动独立的 H2 和真实 Java 导出进程。短故障用例核对 500 的响应和服务日志、故障时导出使用的版本、解除故障后自动补读，以及后续更新。 [Plan69 实测](CURRENT_STATE.md#config-plan69--2026-12-03)
+
+持续故障用例将恢复窗口设为 3 秒，保持故障到进程自行退出。它核对退出码、原缓存和终止摘要中的 `lastHttpTraceId`，随后解除故障，用原缓存重启并核对已经保存的新值。原进程和重启的日志位于服务端模块的 `target/watch-export-500-*/`。 [Plan70 实测](CURRENT_STATE.md#config-plan70--2026-12-03)
 
 ### MySQL 服务重启
 
@@ -508,6 +510,7 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 - `HTTP_200_PROTOCOL_ERROR: CONFIG_ROW_TYPE` 表示配置列表含非对象元素。在线响应和缓存内容都用同一校验。Watch 补读遇到该错误时报告 `watch-refresh`，终止时的 `confirmedCursor` 表示上一次有效读取确认的游标。
 - 初次订阅一律从 0 开始。首个有效 Watch 观察后，再读取或验证一次列表，包括 revision 0 的空库。已同步后的较小观察值也会先读取，再采用较小的游标。轮询经 HTTP 内部重试成功，或 CLI 报告可恢复的轮询错误后收到下一次有效结果时，即使编号相同也补读一次。有变化用 200 更新，有效的 304 继续使用现有缓存。轮询首次就成功且编号相同时，CLI 继续等待后续变更。
 - `demo.watch.rounds` 默认 5。有效观察和所需读取都成功后才完成一轮。临时故障共享同一个恢复窗口，窗口自第一次可恢复失败起按单调时间计。`recoveryTimeoutSeconds` 默认为 30，`recoveryRetryIntervalMs` 默认为 1000。临近截止时，最后一次等待缩短为剩余时间。已观察待同步的更新会直接重试列表。Watch 暂不可达时会用已确认游标继续观察。
+- 恢复窗口用尽时，`failure=` 仍显示最后一次失败。如果这次失败没有追踪号，且同一段恢复中最近一次 HTTP 失败有号，可用 `lastHttpTraceId` 查询对应的服务端日志。一次成功的 Watch 轮次会清除这条记录。
 - 连接失败、读超时、HTTP 200 正文传输中断、5xx 和半开前的断路器拒绝可在窗口内恢复。4xx（含 429）、不合规的 304 和完整送达的无效响应是终止错误。调度到期后，已进入 `getWithRetry` 的请求可完成最多三次内部尝试。有效读取可以确认，线程取消时保留中断并停止后续调用及确认。连接与读取超时沿用各自的传输设置，持续输送字节的响应可能超过本次测得的时长。
 
 ### 响应正文中断
