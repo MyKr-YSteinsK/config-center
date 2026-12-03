@@ -4,12 +4,18 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.web.client.DefaultResponseErrorHandler;
 import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.ResponseExtractor;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestOperations;
 import org.springframework.web.client.RestTemplate;
 
+import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.lang.reflect.Type;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.nio.channels.ClosedByInterruptException;
@@ -136,10 +142,29 @@ public class ReliableHttp implements HttpFetcher {
         factory.setConnectTimeout(connectTimeoutMs);
         factory.setReadTimeout(readTimeoutMs);
 
-        RestTemplate restTemplate = new RestTemplate(factory);
-        restTemplate.setErrorHandler(new org.springframework.web.client.DefaultResponseErrorHandler() {
+        RestTemplate restTemplate = new RestTemplate(factory) {
             @Override
-            public boolean hasError(org.springframework.http.client.ClientHttpResponse response) {
+            public <T> ResponseExtractor<ResponseEntity<T>> responseEntityExtractor(Type responseType) {
+                var extractor = super.<T>responseEntityExtractor(responseType);
+                return response -> {
+                    if (responseType == String.class && response.getStatusCode().value() == 200) {
+                        try {
+                            return extractor.extractData(FixedLengthResponse.verify(response));
+                        } catch (RestClientException failure) {
+                            // Let RestTemplate classify body-read I/O like the other transport failures.
+                            if (failure.getCause() instanceof IOException bodyReadFailure) {
+                                throw bodyReadFailure;
+                            }
+                            throw failure;
+                        }
+                    }
+                    return extractor.extractData(response);
+                };
+            }
+        };
+        restTemplate.setErrorHandler(new DefaultResponseErrorHandler() {
+            @Override
+            public boolean hasError(ClientHttpResponse response) {
                 return false;
             }
         });

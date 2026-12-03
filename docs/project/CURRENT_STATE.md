@@ -1,5 +1,18 @@
 # 当前状态
 
+## Config-Plan55 · 2026-12-03
+
+在真实 HTTP 和打包后的 CLI 上区分正文传输中断与完整送达的错误 JSON。审查基线 `6dbaab8161dfb16d0eef39f98bfef59eadadfab5`。本机使用 Windows 和 JDK 17.0.12。旧包遇到分块正文截断时以 `Premature EOF` 结束。若正文比声明的 `Content-Length` 短，旧包会把收到的部分交给 JSON 解析并报告格式错误。 [运行手册](RUNBOOK.md#响应正文中断)
+
+| 对照 | 新包实测 |
+| --- | --- |
+| 分块截断和定长截断 | 每种均在同一个 `sinceVersion=4` 上重试一次。恢复后的 Watch 仍报 revision 4，CLI 用旧 ETag 补读一次，HTTP 200 后将缓存更新为 `new-新`，随后空等只轮询。 |
+| 列表补读连续三次截断 | Watch 已观察到 revision 5，CLI 暂用旧缓存并保留已确认的 4。恢复后继续直接读取列表，更新缓存并确认 5。请求记录只出现一次本轮 Watch。 |
+| 完整送达的错误 JSON | 轮询和补读均只请求一次，分别报告 `WATCH_INVALID_JSON` 和 `CONFIG_INVALID_JSON`，带本次 trace 和失败阶段。旧缓存和确认游标保留。 |
+| 429 | 截断的 429 只请求一次即以错误退出。独立 H2 实包另外复测了完整的普通限流和等待位已满响应，CLI 均保留 429、trace 和 `watch-poll`。 |
+
+客户端沿用现有网络重试、恢复窗口和内容校验。Maven 通过服务端 113 项和客户端 132 项，六种响应正文实包用例及 H2 的 429 实包检查通过。客户端 JAR SHA-256 为 `f4d740df0a6d5c3a8d57bd33d962c9c21bbccf8af61037a49b78939285e6eb6d`。新旧客户端日志和请求记录位于 Git 忽略目录 `docs/delete/Config-Plan55/`。 [CI 工作流](../../.github/workflows/ci.yml)
+
 ## Config-Plan54 · 2026-12-03
 
 验证短故障被客户端 HTTP 内部重试吸收时，CLI 能否读到恢复库的新值。审查基线 `6fa7a9d286b2291bacdfff79dbfb59223ad70929`。本机使用 Windows、JDK 17.0.12 和两套独立 MySQL 8.0.46。原库和恢复库同为 revision 4，通知模式分别为 `compact` 和 `quiet`。本机代理在第三轮首次 Watch 请求注入一次 503，并在重试前切到已启动的恢复库。 [运行手册](RUNBOOK.md#mysql-较早备份恢复)

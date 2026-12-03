@@ -27,6 +27,7 @@
 | 恢复旧备份后重发保存 | Plan52 验证保留的回执可返回原结果。备份后才完成的请求按恢复库版本判断，实测一笔冲突和一笔重新保存。再次重发成功编号只返回新回执，源库保持原样。 [实测记录](../project/CURRENT_STATE.md#config-plan52--2026-12-03) |
 | 同编号恢复后复核配置 | Plan53 复现两库都为 revision 4 时旧 CLI 保留了源库缓存。新版在报告断连后补读一次，切库拿到 200 并更新，同库重启拿到 304 并保留缓存。后续空等继续只轮询。 [实测记录](../project/CURRENT_STATE.md#config-plan53--2026-12-03) |
 | 短故障后的配置复核 | Plan54 用一次受控 503 验证 HTTP 内部重试成功的切换。两库 revision 相同，新版 CLI 仍补读一次并更新缓存，切换前后的正常空等仅发 Watch 请求。 [实测记录](../project/CURRENT_STATE.md#config-plan54--2026-12-03) |
+| 正文中断后的恢复 | Plan55 实测分块和定长正文截断均可重试。列表补读连续中断时保留旧缓存，恢复后确认新 revision。完整错误 JSON 和 429 保留终止行为。 [实测记录](../project/CURRENT_STATE.md#config-plan55--2026-12-03) |
 | Java 业务消费 | Plan27 在一个消费进程中逐个核对导出的记录 ID。创建、更新、冲突、回滚和旧编号重放分别交付 10、15、15、10、10 条。 [实测记录](../project/CURRENT_STATE.md#config-plan27--2026-12-02) · [复跑命令](../../README.md#export-records-with-a-live-configuration-limit) |
 | 导出期间的故障恢复 | Plan28 在补读收到 503 期间用 v1 导出 10 条，恢复后无需再写即用 v2 导出 15 条。随后确认读到了非法 v3，同一进程继续用合法 v2。 [实测记录](../project/CURRENT_STATE.md#config-plan28--2026-12-02) · [复跑命令](../../README.md#export-during-a-configuration-read-outage) |
 | 配置与灰度共同影响业务 | Plan29 在同一 Java 进程中逐批评估去重开关。关闭、白名单、50% 分桶边界、回滚和评估 503 都有实际记录 ID 与 HTTP 对照。 [实测记录](../project/CURRENT_STATE.md#config-plan29--2026-12-02) · [复跑命令](../../README.md#roll-out-export-deduplication) |

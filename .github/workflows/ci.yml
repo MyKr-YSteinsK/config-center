@@ -30,6 +30,10 @@ jobs:
       - name: Verify CLI cache when saving fails and after repair
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario cache-recovery
 
+      - name: Verify interrupted CLI response bodies and invalid JSON
+        timeout-minutes: 3
+        run: python3 -X utf8 -B config-center-server/src/test/fixtures/cli_response_body.py
+
       - name: Rehearse configuration changes with the standalone CLI
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario config-change
 
@@ -55,6 +59,8 @@ jobs:
           name: standalone-cli-logs
           path: |
             target/standalone-cli-*/*.log
+            target/cli-response-body-*/*/client.log
+            target/cli-response-body-*/*/requests.json
             target/watch-limit-*/*.log
             target/watch-capacity-*/*.log
           if-no-files-found: ignore
