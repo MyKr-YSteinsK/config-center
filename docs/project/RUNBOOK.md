@@ -476,6 +476,10 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 | `restart` | 确认 revision 3 后重启 H2。下一次 Watch 返回 `changed=false, latestVersion=0`，补取空列表后确认 0。随后一条写入使 `WATCH since=0` 观察到 revision 1，新值应用成功。 |
 | `503`、`connection`、`timeout` | 一次更新通知之后持续拒绝配置读取、拒绝连接或不返回响应。缩短为 6 秒调度窗口和 250 ms 重试间隔，普通读取超时设为 900 ms。CLI 输出 `reason=recovery-budget-exhausted`、`confirmedCursor=1`、`pendingSync=true` 和失败原因，缓存仍为旧值，进程失败退出。脚本断言这些结果并打印实测恢复时长。 |
 
+### 导出时 Watch 收到 500
+
+在仓库根先用 `./mvnw -q -B clean verify` 构建客户端 JAR，再用 `./mvnw -q -B -pl config-center-server -Dtest=ConfigWatchExport500Scenario test` 单独运行专项。Windows 用 `.\mvnw.cmd`，并把 `-Dtest=ConfigWatchExport500Scenario` 放入引号。测试启动独立的 H2 和真实 Java 导出进程。它核对 500 的响应和服务日志、故障时导出使用的版本、解除故障后自动补读，以及后续更新和退出。客户端日志位于服务端模块的 `target/watch-export-500-*/client.log`。 [Plan69 实测](CURRENT_STATE.md#config-plan69--2026-12-03)
+
 ### MySQL 服务重启
 
 构建两个 JAR 后，用 JDK 17、Python 3.11+ 和 PATH 中的 `mysqld`、`mysql`、`mysqladmin` 运行 `python -X utf8 -B config-center-server/src/test/fixtures/mysql_watch_restart.py`。脚本自建独立 loopback MySQL 和专用非 root 账户。它只重启应用 JVM，并用原地址接回同一个 CLI。CI 运行同一场景，使用 MySQL 作业的专用测试实例。
