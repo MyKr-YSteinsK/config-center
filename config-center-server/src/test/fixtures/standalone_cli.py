@@ -157,22 +157,24 @@ def pending_waiters(port):
     return metrics["measurements"][0]["value"]
 
 
-def wait_for_confirmed_round(child, port, revision, expected_rows, *, rounds=3, wait_for_next=False):
-    marker = (f"\nWatch round {revision}/{rounds} complete: observedRevision={revision}, "
+def wait_for_confirmed_round(child, port, revision, expected_rows, *, rounds=3, round_number=None, wait_for_next=False):
+    number = revision if round_number is None else round_number
+    marker = (f"\nWatch round {number}/{rounds} complete: observedRevision={revision}, "
               f"confirmedCursor={revision}, pendingSync=false, source=")
     deadline = time.monotonic() + 25
     while True:
         output = child.log.read_text(encoding="utf-8", errors="replace")
         before, found, after = output.partition(marker)
-        source, newline, _ = after.partition("\n")
+        details, newline, _ = after.partition("\n")
         if found and newline and (not wait_for_next or pending_waiters(port) == 1):
             _, refresh, rendered = before.rpartition("\nwatch refresh: ")
             assert refresh, f"Missing configuration refresh for revision {revision}"
             result = json.loads(rendered.split("\n", 1)[1])
             assert result["code"] == 0, result
             assert [(row["key"], *config_value(row)) for row in result["data"]] == expected_rows, result
-            assert source == "http-200" or (revision == 1 and source == "etag-304"), source
-            print(f"CLI confirmed revision {revision}: rows={expected_rows}, source={source}", flush=True)
+            source = details.partition(",")[0]
+            assert source == "http-200" or (number == 1 and source == "etag-304"), details
+            print(f"CLI confirmed revision {revision}: rows={expected_rows}, source={details}", flush=True)
             return source
         exit_code = child.process.poll()
         if exit_code is not None:
@@ -265,7 +267,7 @@ def wait_for_watch_progress(child, log, prefix, progress, *, expect_no_policy=Fa
         rendered = line.decode("utf-8").strip()
         if rendered.startswith(prefix) and progress in rendered:
             print(rendered, flush=True)
-            return
+            return rendered
 
 
 @contextmanager

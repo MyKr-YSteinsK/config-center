@@ -468,6 +468,12 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 | `restart` | 确认 revision 3 后重启 H2。下一次 Watch 返回 `changed=false, latestVersion=0`，补取空列表后确认 0。随后一条写入使 `WATCH since=0` 观察到 revision 1，新值应用成功。 |
 | `503`、`connection`、`timeout` | 一次更新通知之后持续拒绝配置读取、拒绝连接或不返回响应。缩短为 6 秒调度窗口和 250 ms 重试间隔，普通读取超时设为 900 ms。CLI 输出 `reason=recovery-budget-exhausted`、`confirmedCursor=1`、`pendingSync=true` 和失败原因，缓存仍为旧值，进程失败退出。脚本断言这些结果并打印实测恢复时长。 |
 
+### MySQL 服务重启
+
+构建两个 JAR 后，用 JDK 17、Python 3.11+ 和 PATH 中的 `mysqld`、`mysql`、`mysqladmin` 运行 `python -X utf8 -B config-center-server/src/test/fixtures/mysql_watch_restart.py`。脚本自建独立 loopback MySQL 和专用非 root 账户。它只重启应用 JVM，并用原地址接回同一个 CLI。CI 运行同一场景，使用 MySQL 作业的专用测试实例。
+
+验收先确认整组 revision 5，再停旧服务等 CLI 报告实际断连。重启后通过 HTTP 和独立 SQL 核对两项当前值、历史和数据库版本，再保存一次并确认 revision 6。夹具使用 120 秒恢复窗口给两个 JVM 的启动和检查留出时间。应用默认恢复窗口见下节。日志和快照位于 `docs/delete/Config-Plan50/` 下本次生成的目录。 [实测记录](CURRENT_STATE.md#config-plan50--2026-12-03)
+
 ### 如何读懂进度和时间
 
 - `Invalid --demo.baseUrl` 提示检查地址协议、主机和端口。已有地址被拒绝连接时，先确认服务已启动，再核对端口。主机名无法解析时，核对 `--demo.baseUrl` 的主机名。

@@ -1,5 +1,18 @@
 # 当前状态
 
+## Config-Plan50 · 2026-12-03
+
+用实包验证 MySQL 持续运行时，换一个服务进程接回正在等待的 CLI。审查基线 `34e166e3a23fb0c6c3f96844a550b6fa8cd017b8`。两轮均使用 Windows、JDK 17.0.12 和独立 loopback MySQL 8.0.46。 [运行手册](RUNBOOK.md#mysql-服务重启)
+
+| 阶段 | 实测 |
+| --- | --- |
+| 停服务前 | `batch.limit` 为 v3 `10`，带回滚记录。`notice.mode` 为 v2 `compact`。独立 SQL 核对两条当前记录、五条历史和 revision 5。CLI 用 304 确认整组并继续等更新。 |
+| 停服务期间 | 应用端口拒绝连接。CLI 在三次传输失败后进入重试，保留已确认的 revision 5 和原磁盘缓存。SQL 快照与停服务前一致。 |
+| 启动新服务 | 新 JVM 在原端口启动。同一 CLI 又发送 `sinceVersion=5`，两轮从停服务到重新登记分别为 28.33 秒和 28.74 秒。两项当前值、各自历史、历史归属及迁移记录均与重启前相同。 |
+| 下一次保存 | `notice.mode` 保存为 v3 `verbose`。整组到 revision 6，`batch.limit` 仍为 v3 `10`。同一 CLI 收到更新、读回并保存两项值，然后退出 0。SQL 核对历史总数为 6，等待位归零。 |
+
+Maven 通过服务端 113 项和客户端 128 项，原单键变更实包也通过复跑。重建服务端 JAR SHA-256 为 `db1e00462ebfbfa01ce10a73b5a7b670c384d97847556460af3b8ede9f57813d`，客户端为 `8032359900bda521f77aba3d4c9bcccf27a4d2f632ee27836d982454350c841a`。夹具用 120 秒恢复窗口，并将服务日志、CLI 输出和四个阶段的快照保存在 `docs/delete/Config-Plan50/`。MySQL CI 使用作业自带的隔离实例运行同一检查。 [CI 工作流](../../.github/workflows/ci.yml)
+
 ## Config-Plan49 · 2026-12-03
 
 在同一个隔离 H2 应用环境中，用实包 CLI 持续观察整组配置，并对照独立 HTTP 读取和浏览器历史页。审查基线 `60a59e2b2d3321eacfd1202742d5869f2356199f`。首次保存之后，每次写入前等 CLI 确认上一轮并进入下一轮等待。 [运行手册](RUNBOOK.md#config-plan21-cli-独立-jar)
@@ -15,6 +28,8 @@
 后四轮均通过 HTTP 200 补读整组。历史页每次查询核对精确组与键名、当前值和历史版本。最后批量上限历史为 v3/v2/v1，选 v1 与当前 v3 可看到值相同和回滚原因。通知模式历史为 v2/v1。CLI 在确认 revision 5 后退出 0，磁盘缓存保有两项最终值，等待位归零。
 
 Windows、JDK 17.0.12 和 Edge 158.0.4370.45 上用基线 JAR 和重建 JAR 分别通过完整浏览器夹具。原单键配置变更场景也通过复跑。Maven 通过服务端 113 项和客户端 128 项。重建的服务端 JAR SHA-256 为 `2a0efbc96901b1b2d0fb19b5dd02b8e18766239a8bef7550861aeeb2e5a8d907`，客户端为 `85eb9b952d411b3841d4486d0a9cead850cc06ca767804a0d659e00989b8fb75`。本机日志保存在 Git 忽略目录 `docs/delete/Config-Plan49/`。联合场景加入 H2 作业的 Chromium 浏览器验收。 [CI 工作流](../../.github/workflows/ci.yml)
+
+补核交付提交 `34e166e3a23fb0c6c3f96844a550b6fa8cd017b8` 曾延迟的远端验收，H2/Chromium 和 MySQL 作业均已通过。 [同一提交的 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/46946437468)
 
 ## Config-Plan48 · 2026-12-03
 

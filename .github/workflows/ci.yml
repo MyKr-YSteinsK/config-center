@@ -145,6 +145,10 @@ jobs:
           cat config-center-server/target/failsafe-reports/com.example.configcenter.MysqlWriteConsistencyIT.txt
           cat config-center-server/target/failsafe-reports/com.example.configcenter.receipt.MysqlWriteReceiptIT.txt
 
+      - name: Verify the packaged CLI resumes Watch after a server restart
+        timeout-minutes: 5
+        run: python3 -X utf8 -B config-center-server/src/test/fixtures/mysql_watch_restart.py --ci-mysql
+
       - name: Capture MySQL service log
         if: failure()
         run: |
@@ -162,3 +166,5 @@ jobs:
             **/target/failsafe-reports/*
             config-center-server/target/mysql-it.log
             config-center-server/target/mysql-service.log
+            target/mysql-watch-restart-*/*.log
+            target/mysql-watch-restart-*/*.json

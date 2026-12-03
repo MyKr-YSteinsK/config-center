@@ -159,6 +159,8 @@ docker compose -p config-center-it -f compose.yml -f compose.mysql-it.yml down -
 
 The `mysql-it` profile uses the disposable `config_center_it` schema. Failsafe covers fresh installation, the populated V2→V3→V4→V5 upgrade, mixed-name migration, exact identity, concurrent writes and receipt rollback. Upgrade fixtures rebuild the test tables and Flyway history in the test schema. The normal `clean verify` uses H2 and requires no Docker. [MySQL tests and real replay rehearsal](docs/project/RUNBOOK.md#config-plan07-幂等写入与回执)
 
+The packaged restart rehearsal leaves the CLI and its isolated MySQL database running while it replaces the server process at the same address. It checks both configuration values, their histories, and the shared revision before verifying the next update on the same CLI. The MySQL CI job runs this rehearsal on its test database. [Restart rehearsal](docs/project/RUNBOOK.md#mysql-服务重启) · [Measured results](docs/project/CURRENT_STATE.md#config-plan50--2026-12-03)
+
 ## Local walkthrough
 
 The following PowerShell sequence assumes a freshly started server using the deterministic command above. The default development API Key authorizes configuration and Feature Flag writes for `demo-app/dev`. Set `CONFIG_CENTER_API_KEY` before starting the server to replace the default key.

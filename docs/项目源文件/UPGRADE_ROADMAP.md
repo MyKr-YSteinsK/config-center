@@ -22,6 +22,7 @@
 | 客户端缓存落盘 | Plan16 验证独占临时文件和替换失败清理。Plan47 的实包在保存失败时联网读到 v2，服务不可读时重启仍用已保存的 v1。重新保存后可在重启时读回 v2，也验证了损坏文件的忽略和在线修复。多实例共用路径时，最后一次成功替换决定磁盘快照。 [Plan16](../project/CURRENT_STATE.md#config-plan16--2026-12-01) · [Plan47](../project/CURRENT_STATE.md#config-plan47--2026-12-03) |
 | CLI 观察变更 | Plan25/26 用同一 CLI 进程确认配置值 `10 → 20 → 10`，并独立读回旧编号重放后的当前值、历史和 revision。该场景已进入 CI。 [实包步骤](../../README.md#rehearse-a-configuration-change) · [Plan26 双作业 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/46828356542) |
 | 同环境的多项配置 | Plan49 将同组两项配置的创建、更新和单键回滚接入浏览器与 CLI 联合验收。整组 Watch 确认到 revision 5，缓存和历史页分别对上两项的 v3 与 v2。 [实测记录](../project/CURRENT_STATE.md#config-plan49--2026-12-03) |
+| MySQL 上的订阅恢复 | Plan50 更换服务进程后对照两项当前值、历史、Flyway 记录及整组 revision。同一 CLI 在原地址继续等，下一笔写入确认 revision 6。 [实测记录](../project/CURRENT_STATE.md#config-plan50--2026-12-03) |
 | Java 业务消费 | Plan27 在一个消费进程中逐个核对导出的记录 ID。创建、更新、冲突、回滚和旧编号重放分别交付 10、15、15、10、10 条。 [实测记录](../project/CURRENT_STATE.md#config-plan27--2026-12-02) · [复跑命令](../../README.md#export-records-with-a-live-configuration-limit) |
 | 导出期间的故障恢复 | Plan28 在补读收到 503 期间用 v1 导出 10 条，恢复后无需再写即用 v2 导出 15 条。随后确认读到了非法 v3，同一进程继续用合法 v2。 [实测记录](../project/CURRENT_STATE.md#config-plan28--2026-12-02) · [复跑命令](../../README.md#export-during-a-configuration-read-outage) |
 | 配置与灰度共同影响业务 | Plan29 在同一 Java 进程中逐批评估去重开关。关闭、白名单、50% 分桶边界、回滚和评估 503 都有实际记录 ID 与 HTTP 对照。 [实测记录](../project/CURRENT_STATE.md#config-plan29--2026-12-02) · [复跑命令](../../README.md#roll-out-export-deduplication) |
