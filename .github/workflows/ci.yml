@@ -46,6 +46,9 @@ jobs:
       - name: Verify feature rollout and rollback on exported records
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-rollout
 
+      - name: Run the interview demo against the packaged service and exporter
+        run: python3 -X utf8 -B config-center-server/src/test/fixtures/interview_demo.py
+
       - name: Verify Watch rejection reasons and CLI trace IDs
         run: python3 -B config-center-server/src/test/fixtures/watch_rate_limit.py --check-cli
 
@@ -59,6 +62,7 @@ jobs:
           name: standalone-cli-logs
           path: |
             target/standalone-cli-*/*.log
+            target/interview-demo-*/*.log
             target/cli-response-body-*/*/client.log
             target/cli-response-body-*/*/requests.json
             target/watch-limit-*/*.log

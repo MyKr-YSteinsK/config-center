@@ -136,10 +136,15 @@ def config_value(row):
     return row["version"], row["value"]
 
 
-def check_state(port, stage, reply, *, revision, versions):
+def read_config_state(port):
     current = request(port, "GET", f"{CONFIGS}/{CONFIG_KEY}?{urlencode(SCOPE)}").expect()
     history = request(port, "GET", f"{CONFIGS}/history?{urlencode({**SCOPE, 'key': CONFIG_KEY})}").expect()
     watch = request(port, "GET", f"{CONFIGS}/watch?{urlencode({**SCOPE, 'sinceVersion': 0, 'timeoutSeconds': 1})}").expect()
+    return current, history, watch
+
+
+def check_state(port, stage, reply, *, revision, versions):
+    current, history, watch = read_config_state(port)
     returned = config_value(reply.body["data"]) if reply.body["data"] is not None else None
     current_value = config_value(current)
     history_values = [config_value(row) for row in history]
@@ -291,10 +296,14 @@ def export_session(command, run, env, *, key=CONFIG_KEY, exit_code=0):
         assert child.wait(15) == exit_code, f"Unexpected consumer exit status. Log: {child.log}"
 
 
-def check_export_batch(child, events, stage, expected, *, batch=EXPORT_IDS):
+def submit_export_batch(child, events, batch):
     child.process.stdin.write((json.dumps(batch) + "\n").encode("utf-8"))
     child.process.stdin.flush()
-    result = read_export_event(child, events, b"Export result ")
+    return read_export_event(child, events, b"Export result ")
+
+
+def check_export_batch(child, events, stage, expected, *, batch=EXPORT_IDS):
+    result = submit_export_batch(child, events, batch)
     assert result == expected, (stage, result, child.log)
     print(f"{stage}: consumer PID {child.process.pid}, {result}", flush=True)
 
