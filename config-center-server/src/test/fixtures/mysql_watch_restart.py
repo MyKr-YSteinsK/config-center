@@ -25,7 +25,7 @@ FIXTURE_KEY = "mysql-watch-restart-fixture-only"
 LIMIT, MODE = "batch.limit", "notice.mode"
 SCOPE_QUERY = urlencode(SCOPE)
 HISTORIES = {LIMIT: [(3, "10"), (2, "20"), (1, "10")], MODE: [(2, "compact"), (1, "normal")]}
-WATCH_TIMEOUT = 30
+WATCH_TIMEOUT = 10
 RECOVERY_TIMEOUT = 120
 
 
@@ -137,8 +137,8 @@ def exercise(run, sql, environment):
             write_json(run / "before-restart.json", before)
 
             client = client_lifetime.enter_context(watch_process(java, run, env, port, scope=SCOPE,
-                                                                rounds=2, timeout=WATCH_TIMEOUT))
-            source = wait_for_confirmed_round(client, port, 5, initial_rows, rounds=2, round_number=1, wait_for_next=True)
+                                                                rounds=3, timeout=WATCH_TIMEOUT))
+            source = wait_for_confirmed_round(client, port, 5, initial_rows, rounds=3, round_number=1, wait_for_next=True)
             assert source == "etag-304", source
             before_cache = cache.read_bytes()
             stopped_at = time.monotonic()
@@ -156,20 +156,27 @@ def exercise(run, sql, environment):
             restored = check_snapshot(port, sql, HISTORIES, 5)
             assert restored == before, "Restart changed the current rows, history or revision"
             write_json(run / "after-restart.json", restored)
-            wait_until(lambda: pending_waiters(port) == 1, 22, "Watch registration on the restarted server")
+            with client.log.open("rb") as log:
+                recovered = wait_for_watch_progress(
+                    client, log, "Watch round 2/3 complete:",
+                    "observedRevision=5, confirmedCursor=5, pendingSync=false, source=etag-304")
+            assert "recoveryElapsedMs=" in recovered, recovered
+            wait_until(lambda: pending_waiters(port) == 1, 22, "Watch registration after the 304 recheck")
             request_log = restarted.log.read_text(encoding="utf-8", errors="replace")
             expected_watch = f'{CONFIGS}/watch?{SCOPE_QUERY}&sinceVersion=5&timeoutSeconds={WATCH_TIMEOUT}'
             assert f'GET "{expected_watch}"' in request_log, restarted.log
+            assert request_log.count(f'GET "{CONFIGS}?{SCOPE_QUERY}"') == 2, restarted.log
             assert client.process.poll() is None
             assert cache.read_bytes() == before_cache, "The cache changed before the next update"
             print(f"Server PID {old_server.process.pid} → {restarted.process.pid}, port {port}. "
-                  f"CLI PID {client.process.pid} registered since revision 5 after {time.monotonic() - stopped_at:.2f}s. "
-                  "HTTP and SQL snapshots match the state before restart.", flush=True)
+                  f"CLI PID {client.process.pid} rechecked revision 5 with HTTP 304 and registered again "
+                  f"after {time.monotonic() - stopped_at:.2f}s. HTTP and SQL snapshots match the state before restart.",
+                  flush=True)
 
             assert config_value(save(CONFIGS, key=MODE, value="verbose", expectedVersion=2).expect()) == (3, "verbose")
             final_histories = {**HISTORIES, MODE: [(3, "verbose"), *HISTORIES[MODE]]}
             final_rows = [(key, *history[0]) for key, history in final_histories.items()]
-            assert wait_for_confirmed_round(client, port, 6, final_rows, rounds=2, round_number=2) == "http-200"
+            assert wait_for_confirmed_round(client, port, 6, final_rows, rounds=3, round_number=3) == "http-200"
             assert client.wait(15) == 0, client.log
             assert "Watch ended: reason=completed, observedRevision=6, confirmedCursor=6, pendingSync=false" in (
                 client.log.read_text(encoding="utf-8", errors="replace")), client.log

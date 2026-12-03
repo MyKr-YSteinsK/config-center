@@ -11,12 +11,12 @@ import tempfile
 import time
 from urllib.parse import urlencode, urlsplit
 
-from identity_upgrade import backup, private_mysql, restore
+from identity_upgrade import backup, private_mysql, restore, wait_until
 from jar_process import resolve_java
 from mysql_watch_restart import (FIXTURE_KEY, LIMIT, MODE, check_snapshot, config_rows, server_process, sql_snapshot,
                                  wait_for_watch_outage, watch_environment, watch_process)
 from standalone_cli import (CACHE_FILE, CLIENT_JAR, FEATURES, USER, config_value, pending_waiters, post_scoped,
-                            wait_for_confirmed_round)
+                            wait_for_confirmed_round, wait_for_watch_progress)
 from write_outcome import CONFIGS, JAR, ROOT, MysqlReadback
 from write_receipt_restore import instance_identity, write_json
 
@@ -86,6 +86,73 @@ def check_retries(run, port, target, save, before, original, source_receipts):
     replay = numbered_write(save, run, "target-new-receipt-replay", number, intent, replayed="true")
     assert replay["data"] == applied, replay
     assert capture(run, "target-after-new-receipt-replay", port, target, histories, 4) == after_write
+
+
+def check_equal_revision(run, java, source, source_environment, target, target_environment):
+    run.mkdir()
+    source_env = watch_environment(source_environment, run)
+    target_env = watch_environment(target_environment, run)
+    cache = run / "client" / CACHE_FILE
+    old_rows = [(key, *history[0]) for key, history in LATER.items()]
+    restored_histories = {**NEXT, LIMIT: LATER[LIMIT]}
+    restored_rows = [(key, *history[0]) for key, history in restored_histories.items()]
+    old_server = server_process(java, run, source_env, "source-server", scope=SCOPE)
+    with ExitStack() as client_lifetime:
+        with old_server.serving(80) as port:
+            source_before = capture(run, "source-before-switch", port, source, LATER, 4)
+            client = client_lifetime.enter_context(watch_process(java, run, source_env, port, scope=SCOPE,
+                                                                rounds=4, timeout=WATCH_TIMEOUT))
+            assert wait_for_confirmed_round(client, port, 4, old_rows, rounds=4, round_number=1,
+                                            wait_for_next=True) == "etag-304"
+            cached_before = cache.read_bytes()
+            stopped_at = time.monotonic()
+
+        assert old_server.process.poll() is not None
+        wait_for_watch_outage(client, port, 4)
+        assert cache.read_bytes() == cached_before
+
+        restored_server = server_process(java, run, target_env, "restored-server", port=port, scope=SCOPE)
+        with restored_server.serving(80) as restored_port:
+            assert restored_port == port and restored_server.process.pid != old_server.process.pid
+            target_before = capture(run, "target-before-refresh", port, target, restored_histories, 4)
+            with client.log.open("rb") as events:
+                progress = "observedRevision=4, confirmedCursor=4, pendingSync=false"
+                recovered = wait_for_watch_progress(client, events, "Watch round 2/4 complete:", progress)
+                recovered_cache = cache.read_bytes()
+                cached, = json.loads(recovered_cache).values()
+                cached_rows = config_rows(json.loads(cached["body"])["data"])
+                print(f"Same revision after reconnect: CLI cache={cached_rows}, database={restored_rows}.", flush=True)
+                assert "recoveryElapsedMs=" in recovered and "source=http-200" in recovered, recovered
+                assert cached_rows == restored_rows, cached_rows
+                old_entry, = json.loads(cached_before).values()
+                assert cached["etag"] != old_entry["etag"]
+                assert ("watch result: changed=false, latestVersion=4, observedRevision=4, "
+                        "confirmedCursor=4, pendingSync=true") in client.log.read_text(encoding="utf-8")
+                print(f"CLI PID {client.process.pid} rechecked revision 4 at the same port {port} "
+                      f"after {time.monotonic() - stopped_at:.2f}s.", flush=True)
+
+                config_get = f'GET "{CONFIGS}?{urlencode(SCOPE)}"'
+                reads = restored_server.log.read_text(encoding="utf-8").count(config_get)
+                assert reads == 2, "Expected one independent read and one CLI recovery read"
+                idle = wait_for_watch_progress(client, events, "Watch round 3/4 complete:", progress)
+                assert "source=http-200" in idle and "recoveryElapsedMs=" not in idle, idle
+                assert restored_server.log.read_text(encoding="utf-8").count(config_get) == reads
+                assert cache.read_bytes() == recovered_cache
+                assert capture(run, "target-after-idle", port, target, restored_histories, 4) == target_before
+
+            wait_until(lambda: pending_waiters(port) == 1, 20, "next Watch after the idle round")
+            saved = post_scoped(port, CONFIGS, scope=SCOPE, api_key=FIXTURE_KEY, key=LIMIT,
+                                value="30", expectedVersion=2).expect()
+            assert config_value(saved) == (3, "30"), saved
+            final_histories = {**restored_histories, LIMIT: [(3, "30"), *restored_histories[LIMIT]]}
+            final_rows = [(key, *history[0]) for key, history in final_histories.items()]
+            assert wait_for_confirmed_round(client, port, 5, final_rows, rounds=4, round_number=4) == "http-200"
+            assert client.wait(15) == 0 and pending_waiters(port) == 0
+            after_write = capture(run, "target-after-write", port, target, final_histories, 5)
+            assert after_write["receipts"] == target_before["receipts"]
+            source_after = {"sql": sql_snapshot(source, scope=SCOPE), "receipts": receipts(source)}
+            write_json(run / "source-after-switch.json", source_after)
+            assert source_after == {"sql": source_before["sql"], "receipts": source_before["receipts"]}
 
 
 def exercise(run, source, source_environment, target, target_environment):
@@ -197,6 +264,8 @@ def exercise(run, source, source_environment, target, target_environment):
                 "The original MySQL changed after the switch")
             print("The restored database accepted one new numbered write. The source remained unchanged.", flush=True)
 
+    check_equal_revision(run / "equal-revision", java, source, source_environment, target, target_environment)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -210,7 +279,7 @@ def main():
     for executable in executables:
         if shutil.which(executable) is None:
             parser.error(f"Put {executable} on PATH.")
-    parent = ROOT / ("target" if args.ci_mysql else "docs/delete/Config-Plan52")
+    parent = ROOT / ("target" if args.ci_mysql else "docs/delete/Config-Plan53")
     parent.mkdir(parents=True, exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="mysql-watch-restore-", dir=parent))
     print(f"Evidence: {run}", flush=True)

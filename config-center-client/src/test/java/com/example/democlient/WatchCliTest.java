@@ -223,6 +223,32 @@ class WatchCliTest {
                 "observedRevision=2, confirmedCursor=2, pendingSync=false");
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void recoveredWatchRechecksTheSameRevisionAndThenReturnsToIdlePolling(
+            boolean differentContents, CapturedOutput output) throws Exception {
+        Fixture cli = new Fixture();
+        cli.initiallyConfirmOldConfig(4);
+        cli.watches.add(offline());
+        cli.watch(false, 4);
+        cli.list(offline());
+        cli.list(differentContents ? config("new", NEW) : ResponseEntity.status(304).eTag("W/\"old\"").build());
+        cli.watch(false, 4);
+
+        cli.run(3);
+
+        assertThat(cli.cursors).containsExactly(0L, 4L, 4L, 4L);
+        assertThat(cli.configTimes).containsExactly(0L, 0L, 300L, 600L);
+        assertThat(cli.validators).containsExactly(null, "\"old\"", "\"old\"", "\"old\"");
+        assertThat(cli.cached().body).isEqualTo(differentContents ? NEW : OLD);
+        String source = differentContents ? "http-200" : "etag-304";
+        assertThat(output).containsSubsequence("WARN: Watch recovery pending (watch poll):",
+                "changed=false, latestVersion=4, observedRevision=4, confirmedCursor=4, pendingSync=true",
+                "WARN: Watch recovery pending (watch refresh):",
+                "Watch round 2/3 complete: observedRevision=4, confirmedCursor=4, pendingSync=false, source=" + source,
+                "Watch round 3/3 complete: observedRevision=4, confirmedCursor=4, pendingSync=false");
+    }
+
     @Test
     void concurrentWritesDoNotAdvanceTheCursorBeyondTheEvidence(CapturedOutput output) throws Exception {
         Fixture cli = new Fixture();
