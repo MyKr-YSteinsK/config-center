@@ -478,7 +478,9 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 在 Windows 构建两个 JAR 后，准备 JDK 17、Python 3.11+ 及 PATH 中的 `mysqld`、`mysql`、`mysqladmin` 和 `mysqldump`，运行 `python -X utf8 -B config-center-server/src/test/fixtures/mysql_watch_restore.py`。夹具先从独立源库取 revision 2 的备份，在另一个空库导入。两套实例通过专用账号、端口和服务器 UUID 核对，原库保留到验收结束。CI 使用 MySQL 作业内的两套隔离实例执行同一检查。
 
-保持同一个 CLI，先确认源库的 revision 4，再将原服务地址切到恢复库。夹具用 10 秒 Watch 和 120 秒恢复窗口，等待旧游标观察到 revision 2，再检查两项缓存和重新订阅。最后向恢复库保存一次到 revision 3，对照两库的历史。SQL 备份、日志和逐阶段快照在 `docs/delete/Config-Plan51/` 下的本次目录。 [实测记录](CURRENT_STATE.md#config-plan51--2026-12-03)
+保持同一个 CLI，先确认源库的 revision 4，再将原服务地址切到恢复库。夹具用 10 秒 Watch 和 120 秒恢复窗口，等待旧游标观察到 revision 2，再检查两项缓存和重新订阅。向恢复库保存一次后，CLI 在确认 revision 3 时退出。 [Watch 验收](CURRENT_STATE.md#config-plan51--2026-12-03)
+
+随后重发三个原编号。备份里的通知模式编号应返回 v1 的回执，当前值仍为 v2。备份后保存的两个编号在恢复库都缺失。通知模式的原请求应因版本不同返回 409，批量上限的原请求应保存为 v2 并生成新回执。再次重发批量上限编号应返回这份新回执。对照每阶段的当前值、历史、revision 和回执，确认恢复库只新增一笔保存，源库记录完整保留。SQL 备份、HTTP 响应、SQL 快照和日志写入 `docs/delete/Config-Plan52/` 下的本次目录。 [编号重试验收](CURRENT_STATE.md#config-plan52--2026-12-03)
 
 ### 如何读懂进度和时间
 

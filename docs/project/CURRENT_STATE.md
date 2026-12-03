@@ -1,5 +1,21 @@
 # 当前状态
 
+## Config-Plan52 · 2026-12-03
+
+用同一套实包演练对照恢复较早备份后重发保存请求的结果。审查基线 `a77273ce915f7545408252b6935405f357217876`。本机用 Windows、JDK 17.0.12 和两套独立的 MySQL 8.0.46。revision 2 的备份含两条配置历史和一份成功回执。源库随后再保存两笔带编号的请求到 revision 4。恢复库导入后仍只有备份点的一份回执。 [运行手册](RUNBOOK.md#mysql-较早备份恢复)
+
+| 恢复库上的操作 | 实测 HTTP | 独立 SQL 核对 |
+| --- | --- | --- |
+| 首次保存通知模式 `quiet` | CLI 确认 revision 3、读到 v2 后退出 | 3 条历史、1 份回执 |
+| 重发备份里已有回执的通知模式请求 | 200，`Idempotency-Replayed: true`，返回原 v1 `normal` 和原更新时间 | 通知模式仍为 v2 `quiet`，历史、revision 和回执相同 |
+| 重发源库备份后完成的通知模式请求 | 409/4091，原请求要求 v1，恢复库已有 v2 | 两项配置、历史、revision 和回执相同，冲突编号无回执 |
+| 重发源库备份后完成的批量上限请求 | 200，`Idempotency-Replayed: false`，恢复库的原版本条件 v1 成立，保存 v2 `20` | 只追加 1 条历史和 1 份回执，整组到 revision 4 |
+| 再次重发批量上限编号 | 200，`Idempotency-Replayed: true`，返回恢复库刚生成的结果 | 仍是 4 条历史和 2 份回执，整组保持 revision 4 |
+
+源库最后仍为 revision 4、4 条历史、3 份回执。原库通知模式为 `compact`，恢复库为 `quiet`，两边版本号都为 v2。先前的 Watch 验收也通过，同一 CLI 从 4 回到 2 再收到 3，在停旧服务后 33.07 秒从 revision 2 重新登记。两套隔离 MySQL 均在结束后正常关闭。
+
+本机 Maven 验收通过服务端 113 项、客户端 128 项。实包 SHA-256 为服务端 `a111f111a5fbc50a48226af784097cade2c29df87926dfaf0f0813a4532715f4`、客户端 `0a6f3611ae8e1b0cce68097699b66ff995fec704d0b906e5f7eed44d11f09919`。备份、逐次 HTTP 响应和数据库快照位于 Git 忽略目录 `docs/delete/Config-Plan52/`。MySQL CI 的双实例恢复步骤执行同一组对照。 [CI 工作流](../../.github/workflows/ci.yml)
+
 ## Config-Plan51 · 2026-12-03
 
 在独立的第二套 MySQL 恢复较早备份，再让同一个 CLI 通过原地址连接恢复库。审查基线 `22bab72aa5988b1216f82abf6909da72b9efb298`。两轮均使用 Windows、JDK 17.0.12 和 MySQL 8.0.46。两库分别核对 loopback 端口、非 root 账户、服务器 UUID 和本机专属数据目录。 [运行手册](RUNBOOK.md#mysql-较早备份恢复)

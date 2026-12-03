@@ -163,7 +163,7 @@ jobs:
         timeout-minutes: 5
         run: python3 -X utf8 -B config-center-server/src/test/fixtures/mysql_watch_restart.py --ci-mysql
 
-      - name: Verify the packaged CLI re-syncs after restoring an older backup
+      - name: Verify Watch and numbered writes after restoring an older backup
         timeout-minutes: 5
         env:
           CONFIG_CENTER_RESTORE_PORT: ${{ job.services.mysql_restore.ports['3306'] }}

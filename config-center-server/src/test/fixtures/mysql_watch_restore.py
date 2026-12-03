@@ -1,4 +1,4 @@
-"""Verify Watch re-sync after switching to an older backup on another MySQL instance."""
+"""Verify Watch and numbered writes after restoring an older backup on another MySQL instance."""
 import argparse
 from contextlib import ExitStack
 from functools import partial
@@ -25,7 +25,67 @@ SCOPE = {"app": "mysql-watch-restore", "env": "dev"}
 BACKED_UP = {LIMIT: [(1, "10")], MODE: [(1, "normal")]}
 LATER = {LIMIT: [(2, "20"), *BACKED_UP[LIMIT]], MODE: [(2, "compact"), *BACKED_UP[MODE]]}
 NEXT = {**BACKED_UP, MODE: [(2, "quiet"), *BACKED_UP[MODE]]}
+BEFORE_BACKUP_NUMBER = "restore-before-backup-mode"
+AFTER_BACKUP_NUMBERS = {LIMIT: "restore-after-backup-limit", MODE: "restore-after-backup-mode"}
+BEFORE_BACKUP_WRITE = {"key": MODE, "value": BACKED_UP[MODE][0][1]}
+AFTER_BACKUP_WRITES = {
+    key: {"key": key, "value": history[0][1], "expectedVersion": 1} for key, history in LATER.items()
+}
 WATCH_TIMEOUT = 10
+
+
+def receipts(sql):
+    app = SCOPE["app"].encode("utf-8").hex()
+    env = SCOPE["env"].encode("utf-8").hex()
+    fields = ("id", "operation", "intent_version", "intent_digest", "snapshot_version", "result_json", "created_at")
+    rows = sql.select(f"SELECT HEX(request_key), {', '.join(fields)} FROM write_receipt "
+                      f"WHERE app = X'{app}' AND env = X'{env}' ORDER BY request_key")
+    return {bytes.fromhex(number).decode("ascii"): dict(zip(fields, values, strict=True))
+            for number, *values in rows}
+
+
+def capture(run, phase, port, sql, histories, revision):
+    snapshot = check_snapshot(port, sql, histories, revision, scope=SCOPE)
+    snapshot["receipts"] = receipts(sql)
+    write_json(run / f"{phase}.json", snapshot)
+    return snapshot
+
+
+def numbered_write(save, run, phase, number, intent, *, replayed="false", status=200, code=0):
+    reply = save(CONFIGS, number=number, **intent)
+    write_json(run / f"{phase}.json", {"status": reply.status, "replayed": reply.replayed, "body": reply.body})
+    reply.expect(status, code)
+    assert reply.replayed == replayed, (phase, reply)
+    print(f"{phase}: HTTP {status}/{code}, Idempotency-Replayed={replayed}", flush=True)
+    return reply.body
+
+
+def check_retries(run, port, target, save, before, original, source_receipts):
+    preserved = numbered_write(save, run, "target-preserved-replay", BEFORE_BACKUP_NUMBER,
+                               BEFORE_BACKUP_WRITE, replayed="true")
+    assert preserved["data"] == original, preserved
+    assert capture(run, "target-after-preserved-replay", port, target, NEXT, 3) == before
+
+    conflict = numbered_write(save, run, "target-missing-receipt-conflict", AFTER_BACKUP_NUMBERS[MODE],
+                              AFTER_BACKUP_WRITES[MODE], replayed=None, status=409, code=4091)
+    assert "当前 version=2, expectedVersion=1" in conflict["message"], conflict
+    assert capture(run, "target-after-conflict", port, target, NEXT, 3) == before
+
+    number, intent = AFTER_BACKUP_NUMBERS[LIMIT], AFTER_BACKUP_WRITES[LIMIT]
+    applied = numbered_write(save, run, "target-missing-receipt-written", number, intent)["data"]
+    assert config_value(applied) == LATER[LIMIT][0], applied
+    histories = {**NEXT, LIMIT: LATER[LIMIT]}
+    after_write = capture(run, "target-after-numbered-write", port, target, histories, 4)
+    assert after_write["sql"]["history"][1:] == before["sql"]["history"]
+    assert after_write["sql"]["current"][1] == before["sql"]["current"][1]
+    new_receipt = after_write["receipts"][number]
+    assert after_write["receipts"] == {**before["receipts"], number: new_receipt}
+    assert new_receipt["intent_digest"] == source_receipts[number]["intent_digest"]
+    assert json.loads(new_receipt["result_json"]) == applied
+
+    replay = numbered_write(save, run, "target-new-receipt-replay", number, intent, replayed="true")
+    assert replay["data"] == applied, replay
+    assert capture(run, "target-after-new-receipt-replay", port, target, histories, 4) == after_write
 
 
 def exercise(run, source, source_environment, target, target_environment):
@@ -47,20 +107,32 @@ def exercise(run, source, source_environment, target, target_environment):
         with old_server.serving(80) as port:
             empty = sql_snapshot(source, scope=SCOPE)
             assert not (empty["current"] or empty["history"] or empty["revision"]), "Expected a fresh source scope"
+            assert not receipts(source), "Expected an empty source receipt scope"
             save = partial(post_scoped, port, scope=SCOPE, api_key=FIXTURE_KEY)
-            for key, history in BACKED_UP.items():
-                assert config_value(save(CONFIGS, key=key, value=history[0][1]).expect()) == history[0]
+            limit = save(CONFIGS, key=LIMIT, value=BACKED_UP[LIMIT][0][1]).expect()
+            assert config_value(limit) == BACKED_UP[LIMIT][0], limit
+            original = numbered_write(save, run, "source-before-backup-write", BEFORE_BACKUP_NUMBER,
+                                      BEFORE_BACKUP_WRITE)["data"]
+            assert config_value(original) == BACKED_UP[MODE][0], original
             save(FEATURES, name="smoke-feature", enabled=True, rolloutPercentage=0, allowlist=[USER]).expect()
-            checkpoint = check_snapshot(port, source, BACKED_UP, 2, scope=SCOPE)
-            write_json(run / "backup-point.json", checkpoint)
+            checkpoint = capture(run, "backup-point", port, source, BACKED_UP, 2)
+            assert set(checkpoint["receipts"]) == {BEFORE_BACKUP_NUMBER}
+            assert json.loads(checkpoint["receipts"][BEFORE_BACKUP_NUMBER]["result_json"]) == original
             backup(source, dump)
             backup_sha = hashlib.sha256(dump.read_bytes()).hexdigest()
             print(f"Revision 2 backup SHA-256: {backup_sha}", flush=True)
 
-            for key, history in LATER.items():
-                assert config_value(save(CONFIGS, key=key, value=history[0][1], expectedVersion=1).expect()) == history[0]
-            before_switch = check_snapshot(port, source, LATER, 4, scope=SCOPE)
-            write_json(run / "source-before-switch.json", before_switch)
+            later_results = {}
+            for key, number in AFTER_BACKUP_NUMBERS.items():
+                later_results[number] = numbered_write(save, run, f"source-after-backup-{key}", number,
+                                                       AFTER_BACKUP_WRITES[key])["data"]
+                assert config_value(later_results[number]) == LATER[key][0], later_results[number]
+            before_switch = capture(run, "source-before-switch", port, source, LATER, 4)
+            source_receipts = before_switch["receipts"]
+            assert set(source_receipts) == {BEFORE_BACKUP_NUMBER, *later_results}
+            assert source_receipts[BEFORE_BACKUP_NUMBER] == checkpoint["receipts"][BEFORE_BACKUP_NUMBER]
+            for number, data in later_results.items():
+                assert json.loads(source_receipts[number]["result_json"]) == data
 
             assert target.select("SHOW TABLES") == [], "The restore target must be empty at import"
             assert hashlib.sha256(dump.read_bytes()).hexdigest() == backup_sha
@@ -68,7 +140,9 @@ def exercise(run, source, source_environment, target, target_environment):
             expected_target = {**checkpoint["sql"], "database": [[target_uuid]]}
             restored_sql = sql_snapshot(target, scope=SCOPE)
             assert restored_sql == expected_target, "The restored SQL rows differ from the backup point"
-            write_json(run / "target-after-import.json", restored_sql)
+            restored_receipts = receipts(target)
+            assert restored_receipts == checkpoint["receipts"], "The restored receipts differ from the backup point"
+            write_json(run / "target-after-import.json", {"sql": restored_sql, "receipts": restored_receipts})
 
             later_rows = [(key, *history[0]) for key, history in LATER.items()]
             client = client_lifetime.enter_context(watch_process(java, run, source_env, port, scope=SCOPE,
@@ -85,9 +159,8 @@ def exercise(run, source, source_environment, target, target_environment):
         restored_server = server_process(java, run, target_env, "restored-server", port=port, scope=SCOPE)
         with restored_server.serving(80) as restored_port:
             assert restored_port == port and restored_server.process.pid != old_server.process.pid, restored_server.log
-            restored = check_snapshot(port, target, BACKED_UP, 2, scope=SCOPE)
-            assert restored == {"http": checkpoint["http"], "sql": expected_target}
-            write_json(run / "target-before-update.json", restored)
+            restored = capture(run, "target-before-update", port, target, BACKED_UP, 2)
+            assert restored == {**checkpoint, "sql": expected_target}
 
             restored_rows = [(key, *history[0]) for key, history in BACKED_UP.items()]
             assert wait_for_confirmed_round(client, port, 2, restored_rows, rounds=3, round_number=2,
@@ -113,13 +186,16 @@ def exercise(run, source, source_environment, target, target_environment):
             final_cache, = json.loads(cache.read_text(encoding="utf-8")).values()
             assert config_rows(json.loads(final_cache["body"])["data"]) == next_rows, final_cache
             assert pending_waiters(port) == 0
-            final = check_snapshot(port, target, NEXT, 3, scope=SCOPE)
+            final = capture(run, "target-after-update", port, target, NEXT, 3)
             assert final["http"]["history"][LIMIT] == checkpoint["http"]["history"][LIMIT]
-            source_after = sql_snapshot(source, scope=SCOPE)
-            assert source_after == before_switch["sql"], "The original MySQL changed after the switch"
-            write_json(run / "target-after-update.json", final)
-            write_json(run / "source-after-target-update.json", source_after)
-            print("One write advanced the restored database to revision 3. The source remained at revision 4.", flush=True)
+            assert final["receipts"] == restored_receipts
+            print("The CLI observed the unnumbered write at revision 3.", flush=True)
+            check_retries(run, port, target, save, final, original, source_receipts)
+            source_after = {"sql": sql_snapshot(source, scope=SCOPE), "receipts": receipts(source)}
+            write_json(run / "source-after-retries.json", source_after)
+            assert source_after == {"sql": before_switch["sql"], "receipts": source_receipts}, (
+                "The original MySQL changed after the switch")
+            print("The restored database accepted one new numbered write. The source remained unchanged.", flush=True)
 
 
 def main():
@@ -134,7 +210,7 @@ def main():
     for executable in executables:
         if shutil.which(executable) is None:
             parser.error(f"Put {executable} on PATH.")
-    parent = ROOT / ("target" if args.ci_mysql else "docs/delete/Config-Plan51")
+    parent = ROOT / ("target" if args.ci_mysql else "docs/delete/Config-Plan52")
     parent.mkdir(parents=True, exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="mysql-watch-restore-", dir=parent))
     print(f"Evidence: {run}", flush=True)
