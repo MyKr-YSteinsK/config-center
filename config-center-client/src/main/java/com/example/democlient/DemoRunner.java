@@ -49,6 +49,9 @@ public class DemoRunner implements CommandLineRunner {
     @Value("${demo.watch.rounds:5}")
     private int rounds;
 
+    @Value("${demo.watch.recheckOnIdle:false}")
+    private boolean recheckOnIdle;
+
     public DemoRunner(ConfigClient configClient,
                       @Qualifier("standardHttp") HttpFetcher standardHttp,
                       @Qualifier("exportFeatureHttp") HttpFetcher exportFeatureHttp,
@@ -109,7 +112,7 @@ public class DemoRunner implements CommandLineRunner {
 
     private WatchSession watchSession(String configUrl, WatchSession.ConfigOutput output) {
         return new WatchSession(configClient, configUrl,
-                cursor -> buildWatchUrl(baseUrl, app, env, cursor, timeoutSeconds), watchTiming, output);
+                cursor -> buildWatchUrl(baseUrl, app, env, cursor, timeoutSeconds), watchTiming, recheckOnIdle, output);
     }
 
     static ExportOptions exportOptions(String... args) {

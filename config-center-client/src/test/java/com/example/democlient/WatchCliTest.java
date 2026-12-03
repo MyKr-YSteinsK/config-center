@@ -249,6 +249,80 @@ class WatchCliTest {
                 "Watch round 3/3 complete: observedRevision=4, confirmedCursor=4, pendingSync=false");
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void idleRechecksAreOptInAndUseTheExistingValidator(boolean enabled, CapturedOutput output) throws Exception {
+        Fixture cli = new Fixture();
+        cli.recheckOnIdle = enabled;
+        cli.initiallyConfirmOldConfig(4);
+        for (int poll = 0; poll < 4; poll++) {
+            cli.watch(false, 4);
+        }
+        if (enabled) {
+            cli.list(ResponseEntity.status(304).eTag("W/\"old\"").build());
+            cli.list(config("new", NEW));
+        }
+
+        cli.run(5);
+
+        assertThat(cli.cursors).containsExactly(0L, 4L, 4L, 4L, 4L);
+        assertThat(cli.readAfterWatchAttempts).isEqualTo(enabled ? List.of(0, 1, 3, 5) : List.of(0, 1));
+        if (enabled) {
+            assertThat(cli.validators).containsExactly(null, "\"old\"", "\"old\"", "\"old\"");
+        }
+        assertThat(cli.cached().body).isEqualTo(enabled ? NEW : OLD);
+        assertThat(output).contains("reason=completed, observedRevision=4, confirmedCursor=4, pendingSync=false");
+    }
+
+    @Test
+    void changeAndWatchRecoveryEachResetTheIdleCount(CapturedOutput output) throws Exception {
+        Fixture cli = new Fixture();
+        cli.recheckOnIdle = true;
+        cli.initiallyConfirmOldConfig(4);
+        cli.watch(false, 4);
+        cli.watch(true, 5);
+        cli.list(config("new", NEW));
+        cli.watch(false, 5);
+        cli.watches.add(offline());
+        cli.watch(false, 5);
+        cli.list(ResponseEntity.status(304).eTag("\"new\"").build());
+        cli.watch(false, 5);
+        cli.watch(false, 5);
+        cli.list(ResponseEntity.status(304).eTag("\"new\"").build());
+
+        cli.run(7);
+
+        assertThat(cli.cursors).containsExactly(0L, 4L, 4L, 5L, 5L, 5L, 5L, 5L);
+        assertThat(cli.readAfterWatchAttempts).containsExactly(0, 1, 3, 6, 8);
+        assertThat(cli.validators).containsExactly(null, "\"old\"", "\"old\"", "\"new\"", "\"new\"");
+        assertThat(output).contains("WARN: Watch recovery pending (watch poll):");
+    }
+
+    @Test
+    void failedIdleRecheckRetriesTheListAndKeepsTheLastConfirmedConfiguration(CapturedOutput output)
+            throws Exception {
+        Fixture cli = new Fixture();
+        cli.recheckOnIdle = true;
+        cli.initiallyConfirmOldConfig(4);
+        cli.watch(false, 4);
+        cli.watch(false, 4);
+        cli.list(offline());
+        cli.list(() -> {
+            assertThat(cli.cached().body).isEqualTo(OLD);
+            return config("new", NEW);
+        });
+        cli.watch(false, 4);
+
+        cli.run(4);
+
+        assertThat(cli.readAfterWatchAttempts).containsExactly(0, 1, 3, 3);
+        assertThat(cli.validators).containsExactly(null, "\"old\"", "\"old\"", "\"old\"");
+        assertThat(cli.cached().body).isEqualTo(NEW);
+        assertThat(output).containsSubsequence("WARN: Watch recovery pending (watch refresh):",
+                "observedRevision=4, confirmedCursor=4, pendingSync=true, source=stale-cache",
+                "Watch round 3/4 complete: observedRevision=4, confirmedCursor=4, pendingSync=false, source=http-200");
+    }
+
     @Test
     void concurrentWritesDoNotAdvanceTheCursorBeyondTheEvidence(CapturedOutput output) throws Exception {
         Fixture cli = new Fixture();
@@ -416,10 +490,12 @@ class WatchCliTest {
         final List<Long> watchTimes = new ArrayList<>();
         final List<Long> sleeps = new ArrayList<>();
         final List<String> validators = new ArrayList<>();
+        final List<Integer> readAfterWatchAttempts = new ArrayList<>();
         ResponseEntity<String> featureResponse = ResponseEntity.ok("""
                 {"code":0,"data":{"name":"demo","userId":"user","enabled":false,"bucket":-1,"decision":"disabled"}}
                 """);
         long elapsedNanos;
+        boolean recheckOnIdle;
         WatchSession.Sleeper sleeper = nanos -> {
             sleeps.add(TimeUnit.NANOSECONDS.toMillis(nanos));
             elapsedNanos += nanos;
@@ -463,6 +539,7 @@ class WatchCliTest {
                 assertThat(url).isEqualTo(CONFIG_URL);
                 configTimes.add(TimeUnit.NANOSECONDS.toMillis(elapsedNanos));
                 validators.add(etag);
+                readAfterWatchAttempts.add(cursors.size());
                 return configResponses.remove().get();
             };
             HttpFetcher watch = (url, etag) -> {
@@ -477,7 +554,8 @@ class WatchCliTest {
                     standard, standard, mapper, timing);
             Map.of(
                     "baseUrl", BASE_URL, "app", "app", "env", "dev", "featureName", "demo", "userId", "user",
-                    "watchEnabled", watchEnabled, "timeoutSeconds", 1, "rounds", rounds
+                    "watchEnabled", watchEnabled, "timeoutSeconds", 1, "rounds", rounds,
+                    "recheckOnIdle", recheckOnIdle
             ).forEach((field, value) -> ReflectionTestUtils.setField(runner, field, value));
             runner.run();
         }

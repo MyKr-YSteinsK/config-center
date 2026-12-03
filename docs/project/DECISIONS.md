@@ -60,6 +60,10 @@ Watch 的 HTTP 请求成功后，把本次是否经历应用层重试一并交�
 
 HTTP 200 的文本正文读到传输 I/O 错误时，交给已有的有限网络重试。正的 `Content-Length` 按读取到的字节数核对。分块传输使用 HTTP 客户端的读取判断。完整收到的正文继续按配置和 Watch 各自的 JSON 合同验证，4xx 保留终止语义。 [Spring 正文提取](https://github.com/spring-projects/spring-framework/blob/v6.2.15/spring-web/src/main/java/org/springframework/web/client/HttpMessageConverterExtractor.java#L118-L123) · [实测验收](CURRENT_STATE.md#config-plan55--2026-12-03)
 
+## Config-Plan57 · 2026-12-03
+
+定期核对采用 CLI 可选项 `demo.watch.recheckOnIdle`，默认关闭。启用后，连续两次正常无变更轮询触发一次条件读取。正常变更和恢复所需的读取也会在确认后清零计数。定期核对沿用现有补读的缓存、错误和有界恢复规则，确认仍只覆盖先前看到的 revision。该选项从常规订阅和导出入口共用。日后是否默认启用，按实际读压力和恢复时间评审。 [实测验收](CURRENT_STATE.md#config-plan57--2026-12-03)
+
 ## 交接与恢复
 
 Config-Plan10 采用工程孵化器 `f50e2b1682af21842a730f20c8533cbc3372a72f` 的交接规则。J、L 和 D-011 沿用。根入口恢复仓库目标和当前状态，GPT Project Main 审查路线及其保留事项，Codex Native 可直接接收用户任务。多个来源需要统筹时，按需使用一个 Codex 对话协调。 [Issue #9](https://github.com/MyKr-YSteinsK/config-center/issues/9) · [同步入口](../项目源文件/00-START_HERE.md)

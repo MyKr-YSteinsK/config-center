@@ -271,8 +271,8 @@ def wait_for_watch_progress(child, log, prefix, progress, *, expect_no_policy=Fa
 
 
 @contextmanager
-def export_session(command, run, env):
-    command = [*command, f"--demo.export.key={CONFIG_KEY}", "--demo.watch.timeoutSeconds=2"]
+def export_session(command, run, env, *, key=CONFIG_KEY):
+    command = [*command, f"--demo.export.key={key}", "--demo.watch.timeoutSeconds=2"]
     with LoggedProcess(command, run / "client-export.log", stage="export consumer", cwd=run,
                        env=env, stdin=subprocess.PIPE, stop_timeout=10) as child:
         with child.process.stdin, child.log.open("rb") as events:

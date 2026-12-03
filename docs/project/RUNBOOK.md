@@ -508,6 +508,10 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 每轮试验固定八次无变更等待，等待参数为 2 秒。三组独立的测试探针分别每隔 1、2、4 次无变更结果做一次实际条件读取，并各自保存内容标签。读取次数包含切换前的定期核对。发现时间从代理切换到首次读完新内容计算。最后一轮向恢复库写一次，检查 CLI 能继续确认新编号。原始日志、备份、HTTP 序列、SQL 对照和 `summary.json` 位于 `docs/delete/Config-Plan56/` 下本次生成的目录。 [实测验收](CURRENT_STATE.md#config-plan56--2026-12-03)
 
+在订阅或导出命令末尾加 `--demo.watch.recheckOnIdle=true` 即可开启定期核对。连续两次正常空等后补读一次列表。正常更新或恢复完成的读取也从头计数。核对失败时沿用原轮次等待恢复，临时使用上次的配置。每次核对都会增加一次列表请求，哪怕标签相同、服务端只回 304。
+
+在上述夹具命令后加 `--check-cli` 可验收开关。默认组在切换后的两次空等中应保持旧缓存。开启组先用同库 304 核对，再在两库同为 revision 4 时用上限 12 取代原上限 20。这批 15 条数据实际导出 15 → 12 条。夹具会在下一次核对时主动关闭本机列表连接，恢复后直接重读列表。最后在恢复库保存一次，导出应调整为 8 条。MySQL 在退出时关闭，日志与独立 SQL 对照留在 `docs/delete/Config-Plan57/`。 [实测验收](CURRENT_STATE.md#config-plan57--2026-12-03)
+
 ## Config-Plan03 实包复现
 
 在第一个终端运行 `clean verify`，用 JDK 17 启动本轮 JAR。H2 适合从空库快速复现。已准备独占测试库时，按 README 设置 MySQL 连接、非 root 账户和 `CONFIG_CENTER_API_KEY`，把 `local` 改为 `mysql`。本轮实测使用后者。

@@ -8,15 +8,19 @@ import java.util.function.LongSupplier;
 
 final class WatchSession {
 
+    private static final int IDLE_POLLS_PER_RECHECK = 2;
+
     private final ConfigClient client;
     private final String configUrl;
     private final LongFunction<String> watchUrl;
     private final Timing timing;
+    private final boolean recheckOnIdle;
     private final ConfigOutput output;
 
     private Long observedRevision;
     private Long confirmedCursor;
     private boolean pendingSync = true;
+    private int idlePollsSinceRead;
     private ConfigClient.FetchResult currentConfig;
 
     private Long recoveryStartedAt;
@@ -24,11 +28,12 @@ final class WatchSession {
     private String terminalFailureStage;
 
     WatchSession(ConfigClient client, String configUrl, LongFunction<String> watchUrl,
-                 Timing timing, ConfigOutput output) {
+                 Timing timing, boolean recheckOnIdle, ConfigOutput output) {
         this.client = client;
         this.configUrl = configUrl;
         this.watchUrl = watchUrl;
         this.timing = timing;
+        this.recheckOnIdle = recheckOnIdle;
         this.output = output;
     }
 
@@ -86,6 +91,9 @@ final class WatchSession {
                     // After an interruption, the same revision may refer to different configuration.
                     pendingSync = confirmedCursor == null || recoveryStartedAt != null
                             || observation.retried() || observation.changed() || observedRevision < confirmedCursor;
+                    if (!pendingSync && recheckOnIdle) {
+                        pendingSync = ++idlePollsSinceRead == IDLE_POLLS_PER_RECHECK;
+                    }
                     System.out.println("watch result: changed=" + observation.changed()
                             + ", latestVersion=" + observedRevision + ", " + progress());
                     if (!pendingSync) {
@@ -99,6 +107,7 @@ final class WatchSession {
                 // The list carries no revision. This read can only confirm the earlier observation.
                 confirmedCursor = observedRevision;
                 pendingSync = false;
+                idlePollsSinceRead = 0;
                 return;
             } catch (HttpRequestFailedException failure) {
                 waitToRetry(observedThisRound ? "watch-refresh" : "watch-poll", failure);

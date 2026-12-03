@@ -354,7 +354,9 @@ If the service reports a change while the configuration read is failing, the CLI
 
 The session subscribes from 0 and reads again after its first valid Watch observation, including an empty namespace at revision 0. `observedRevision` reports what Watch saw. `confirmedCursor` advances only after a valid list 200 or a verified 304, up to the revision observed before the read. A smaller observed revision also triggers a read and can reset the cursor. Watch timeouts report the revision captured during registration.
 
-When a Watch poll succeeds after an HTTP retry or after the CLI has reported a temporary polling failure, it triggers a conditional list read even at the same revision. This lets a switch to a restored database update the cache when the values differ. A healthy poll that succeeds on its first attempt and returns the same revision continues waiting for changes. [Short interruption and same-revision recovery](docs/project/CURRENT_STATE.md#config-plan54--2026-12-03)
+When a Watch poll succeeds after an HTTP retry or after the CLI has reported a temporary polling failure, it triggers a conditional list read even at the same revision. This lets a switch to a restored database update the cache when the values differ. [Short interruption and same-revision recovery](docs/project/CURRENT_STATE.md#config-plan54--2026-12-03)
+
+To catch a database switch while Watch requests keep succeeding, add `--demo.watch.recheckOnIdle=true` to the Watch or export command. After two consecutive successful polls report no change, the CLI checks the configuration list with the saved ETag. A verified 304 confirms the cached value. A valid 200 applies the returned configuration. Each successful read resets the count, including reads after changes and during recovery. Scheduled reads use the same recovery window. [Silent-switch acceptance](docs/project/CURRENT_STATE.md#config-plan57--2026-12-03)
 
 The recovery window starts on the first recoverable failure in a logical round. It includes later failures, stale fallbacks and open-breaker refusals. The default is 30 seconds to start new recovery calls, with at least 1 second between failed calls and the next attempt. An in-flight call may finish its internal retries and timeouts after that window, or confirm on success unless the thread was cancelled. Budget exhaustion, terminal HTTP or protocol errors, and cancellation end the Watch session with a nonzero exit. The final status includes the confirmed cursor, pending sync status and end reason. [Reproduce recovery, H2 restart and budget exhaustion](docs/project/RUNBOOK.md#config-plan04-watch-演练)
 
@@ -504,6 +506,7 @@ The local rate limiter groups requests by source address, HTTP method, and match
 | `demo.http.*` | `800/3000 ms` | Client connect/read timeouts |
 | `demo.watch.timeoutSeconds` / `demo.watch.readTimeoutMarginMs` | `10 s` / `2000 ms` | Long-poll timeout and extra client read margin |
 | `demo.watch.rounds` | `5` | Maximum completed logical rounds. Set 0 for the one-shot read and feature evaluation |
+| `demo.watch.recheckOnIdle` | `false` | Opt in to a conditional list read after two consecutive no-change polls in Watch and export |
 | `demo.watch.recoveryTimeoutSeconds` / `demo.watch.recoveryRetryIntervalMs` | `30 s` / `1000 ms` | Recovery scheduling window and minimum retry interval. Both must be positive and convertible to nanoseconds |
 
 ## Known limits
