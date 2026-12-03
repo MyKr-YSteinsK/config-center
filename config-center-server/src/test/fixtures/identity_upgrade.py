@@ -264,6 +264,9 @@ class CliProxy(BaseHTTPRequestHandler):
     def should_block(self, path):
         return self.server.offline
 
+    def response_headers(self, path, status, headers):
+        return headers
+
     def do_GET(self):
         target = self.server
         validator = self.headers.get("If-None-Match")
@@ -276,7 +279,7 @@ class CliProxy(BaseHTTPRequestHandler):
                 status, headers, body = response.status, response.getheaders(), response.read()
         target.reads.append((route.path, parse_qs(route.query), validator, status))
         self.send_response(status)
-        for name, value in headers:
+        for name, value in self.response_headers(route.path, status, headers):
             if name.lower() in ("content-type", "etag", "x-trace-id"):
                 self.send_header(name, value)
         self.send_header("Content-Length", str(len(body)))

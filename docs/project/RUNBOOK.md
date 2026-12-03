@@ -482,6 +482,8 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 持续故障用例使用 3 秒的恢复窗口，核对退出码 1、零导出和磁盘缓存不变。恢复用例清除故障后核对 HTTP 200、v2 缓存以及恰好一次的有序导出，进程以 0 退出。两次的日志都在 `target/standalone-cli-*/`。 [Plan71 实测](CURRENT_STATE.md#config-plan71--2026-12-04)
 
+将同一命令的场景参数改为 `--scenario export-startup-304`，可对照服务确认原缓存有效的 304，以及代理替换校验标签的 304。前一种按已确认的缓存只导出一次，后一种带 `HTTP_304_ETAG_MISMATCH` 退出。两种都核对磁盘缓存与原始文件逐字节一致。 [Plan72 实测](CURRENT_STATE.md#config-plan72--2026-12-04)
+
 ### 导出时 Watch 收到 500
 
 在仓库根先用 `./mvnw -q -B clean verify` 构建客户端 JAR，再用 `./mvnw -q -B -pl config-center-server -Dtest=ConfigWatchExport500Scenario test` 单独运行专项。Windows 用 `.\mvnw.cmd`，并把 `-Dtest=ConfigWatchExport500Scenario` 放入引号。测试启动独立的 H2 和真实 Java 导出进程。短故障用例核对 500 的响应和服务日志、故障时导出使用的版本、解除故障后自动补读，以及后续更新。 [Plan69 实测](CURRENT_STATE.md#config-plan69--2026-12-03)

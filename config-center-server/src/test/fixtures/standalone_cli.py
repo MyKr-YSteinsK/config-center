@@ -337,6 +337,17 @@ class FixtureReadProxy(CliProxy):
     def should_block(self, path):
         return path == self.server.blocked_path and self.server.block_reads.is_set()
 
+    def response_headers(self, path, status, headers):
+        if path != CONFIGS or status != 304:
+            return headers
+        replacement = self.server.config_304_etag
+        outgoing = [(name, replacement if replacement and name.lower() == "etag" else value)
+                    for name, value in headers]
+        original_tag = next((value for name, value in headers if name.lower() == "etag"), None)
+        outgoing_tag = next((value for name, value in outgoing if name.lower() == "etag"), None)
+        self.server.config_304_headers.append((original_tag, outgoing_tag))
+        return outgoing
+
 
 @contextmanager
 def read_proxy(port, blocked_path=None, *, prefix=""):
@@ -347,6 +358,8 @@ def read_proxy(port, blocked_path=None, *, prefix=""):
         proxy.blocked_path = blocked_path
         proxy.block_reads = threading.Event()
         proxy.reads = []
+        proxy.config_304_etag = None
+        proxy.config_304_headers = []
         proxy.prefix = prefix
         proxy.prefixed_paths = []
         worker = threading.Thread(target=proxy.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
@@ -507,24 +520,32 @@ def play_export_recovery(port, command, run, env, proxy):
     print("PASS: consumer exited 0; outage kept v1, recovery applied v2, invalid v3 preserved v2.", flush=True)
 
 
-def play_export_startup(port, command, home, run, env, proxy):
+def play_export_startup(port, command, home, run, env, proxy, *, unchanged=False):
     v1, v2 = (1, "10"), (2, "20")
-    assert config_value(seed(port, v1[1]).expect()) == v1
+    created = seed(port, v1[1])
+    assert config_value(created.expect()) == v1
     read_cache_cli(command, run, env, proxy, "export-startup-seed", status=200, expected=v1)
     cache = home / CACHE_FILE
     old_tag, old_bytes = cached_etag(cache, v1), cache.read_bytes()
-    updated = write_config(port, value=v2[1], expectedVersion=1)
-    committed = check_state(port, "Saved before either restart", updated, revision=2, versions=[v2, v1])
+    saved = created if unchanged else write_config(port, value=v2[1], expectedVersion=1)
+    versions = [v1] if unchanged else [v2, v1]
+    revision, limit = versions[0]
+    committed = check_state(port, "Saved before either restart", saved, revision=revision, versions=versions)
 
     batch_file = run / "export-startup-batch.jsonl"
     batch_file.write_text(json.dumps(EXPORT_IDS) + "\n", encoding="utf-8")
     scope = {name: [value] for name, value in SCOPE.items()}
     blocked_read = (CONFIGS, scope, old_tag, 503)
-    expected_result = {"version": 2, "ids": EXPORT_IDS}
-    proxy.block_reads.set()
+    expected_result = {"version": revision, "ids": EXPORT_IDS[:int(limit)]}
+    cases = (("matching-304", 304, None), ("mismatched-304", 304, '"fixture-mismatched"')) if unchanged else (
+        ("outage", None, None), ("recovery", 200, None))
 
-    for stage, recover, budget in (("outage", False, 3), ("recovery", True, 30)):
+    for stage, expected_status, replacement in cases:
+        budget = 3 if expected_status is None else 30
+        proxy.block_reads.set()
+        proxy.config_304_etag = replacement
         start = len(proxy.reads)
+        start_headers = len(proxy.config_304_headers)
         log = run / f"client-export-startup-{stage}.log"
         args = [*command, f"--demo.export.key={CONFIG_KEY}", "--demo.watch.timeoutSeconds=2",
                 f"--demo.watch.recoveryTimeoutSeconds={budget}"]
@@ -536,7 +557,7 @@ def play_export_startup(port, command, home, run, env, proxy):
                     "observedRevision=unknown, confirmedCursor=unconfirmed, pendingSync=true, source=stale-cache")
                 wait_for_watch_progress(
                     child, events, "WARN: Watch recovery pending (watch refresh):",
-                    "observedRevision=2, confirmedCursor=unconfirmed, pendingSync=true, source=stale-cache")
+                    f"observedRevision={revision}, confirmedCursor=unconfirmed, pendingSync=true, source=stale-cache")
             assert "HTTP_503 after 3 attempts" in initial, log
             waiting = log.read_text(encoding="utf-8").splitlines()
             assert "Export status: waiting for a confirmed configuration from the server." in waiting, log
@@ -547,7 +568,7 @@ def play_export_startup(port, command, home, run, env, proxy):
             assert all(read == blocked_read for read in blocked if read[0] == CONFIGS), (stage, blocked)
             assert cache.read_bytes() == old_bytes, log
             print(f"{stage}: queued batch waiting; list 503 with v1 validator; disk cache still v1", flush=True)
-            if recover:
+            if expected_status is not None:
                 proxy.block_reads.clear()
             code = child.wait(20)
 
@@ -555,13 +576,31 @@ def play_export_startup(port, command, home, run, env, proxy):
         results = [json.loads(line.removeprefix("Export result ")) for line in lines if line.startswith("Export result ")]
         policies = [json.loads(line.removeprefix("Export policy ")) for line in lines if line.startswith("Export policy ")]
         lists = [read for read in proxy.reads[start:] if read[0] == CONFIGS]
-        if recover:
+        confirmed_reads = [read for read in lists if read[3] in (200, 304)]
+        if expected_status is not None:
+            assert confirmed_reads and confirmed_reads[0] == (CONFIGS, scope, old_tag, expected_status), lists
+        if expected_status == 304:
+            header_pairs = proxy.config_304_headers[start_headers:]
+            assert header_pairs and all(pair == (old_tag, replacement or old_tag) for pair in header_pairs), header_pairs
+            assert all(read == (CONFIGS, scope, old_tag, 304) for read in confirmed_reads), lists
+            assert cache.read_bytes() == old_bytes, log
+            print(f"{stage}: upstream ETag={old_tag}, wire ETag={replacement or old_tag}; original cache intact",
+                  flush=True)
+        if replacement:
+            assert code == 1 and not policies and not results, (code, policies, results, log)
+            assert len(confirmed_reads) == 1, lists
+            assert any(line.startswith(f"Watch ended: reason=terminal-error, observedRevision={revision}, "
+                                       "confirmedCursor=unconfirmed, pendingSync=true, source=stale-cache")
+                       and "failure=HTTP_304_ETAG_MISMATCH" in line and "failureStage=watch-refresh" in line
+                       for line in lines), log
+            print(f"{stage}: HTTP_304_ETAG_MISMATCH during watch refresh; zero exports; exit 1", flush=True)
+        elif expected_status is not None:
             assert code == 0 and results == [expected_result], (code, results, log)
-            assert policies and all(policy == {"version": 2, "limit": 20} for policy in policies), (policies, log)
-            first_confirmed = next((read for read in lists if read[3] in (200, 304)), None)
-            assert first_confirmed == (CONFIGS, scope, old_tag, 200), lists
-            assert cached_etag(cache, v2) != old_tag, log
-            print(f"{stage}: list 200 confirmed v2; one export in input order ({len(results[0]['ids'])} IDs); exit 0",
+            assert policies and all(policy == {"version": revision, "limit": int(limit)} for policy in policies), log
+            if expected_status == 200:
+                assert cached_etag(cache, v2) != old_tag, log
+            print(f"{stage}: list {expected_status} confirmed v{revision}; one export in input order "
+                  f"({len(results[0]['ids'])} IDs); exit 0",
                   flush=True)
         else:
             assert code == 1 and not policies and not results, (code, policies, results, log)
@@ -572,7 +611,7 @@ def play_export_startup(port, command, home, run, env, proxy):
             assert cache.read_bytes() == old_bytes, log
             print(f"{stage}: recovery window exhausted; zero exports; v1 cache unchanged; exit 1", flush=True)
 
-    checked = check_state(port, "Readback after both restarts", updated, revision=2, versions=[v2, v1])
+    checked = check_state(port, "Readback after both restarts", saved, revision=revision, versions=versions)
     assert checked == committed, "Restarting the exporter changed server state"
 
 
@@ -681,7 +720,8 @@ def serve_local_h2(java, run, *server_options):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", choices=("smoke", "config-change", "cache-recovery",
-                                                "export", "export-recovery", "export-startup", "export-rollout"),
+                                                "export", "export-recovery", "export-startup", "export-startup-304",
+                                                "export-rollout"),
                         default="smoke",
                         help="exercise standalone reads, cache recovery, watched changes, or exports")
     args = parser.parse_args()
@@ -714,10 +754,10 @@ def main():
         elif args.scenario == "export-recovery":
             with read_proxy(port, CONFIGS) as proxy:
                 play_export_recovery(port, client_command(java, isolated_jar, proxy.server_port), run, env, proxy)
-        elif args.scenario == "export-startup":
+        elif args.scenario in ("export-startup", "export-startup-304"):
             with read_proxy(port, CONFIGS) as proxy:
                 play_export_startup(port, client_command(java, isolated_jar, proxy.server_port), client_home, run, env,
-                                    proxy)
+                                    proxy, unchanged=args.scenario == "export-startup-304")
             assert pending_waiters(port) == 0, "Startup export left a pending Watch waiter"
         elif args.scenario == "export-rollout":
             with read_proxy(port, FEATURES + "/evaluate") as proxy:

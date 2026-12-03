@@ -46,6 +46,9 @@ jobs:
       - name: Verify an early export batch waits for confirmed configuration at startup
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-startup
 
+      - name: Verify matching and mismatched 304 replies during export startup
+        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-startup-304
+
       - name: Verify exporter recovery and restart after real Watch HTTP 500 replies
         run: ./mvnw -q -B -pl config-center-server -Dtest=ConfigWatchExport500Scenario test
 
