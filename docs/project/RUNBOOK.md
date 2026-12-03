@@ -502,6 +502,12 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 构建 CLI JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/cli_response_body.py`。夹具在本机随机端口发送分块截断、少于 `Content-Length` 的正文和完整的错误 JSON，记录实际请求顺序与缓存。两种传输中断均应重试并完成同步。列表补读连续三次被截断时，CLI 先保留旧缓存和游标，随后直接补读配置。完整的错误 JSON 在轮询或补读阶段报协议错误。被截断的 429 仍为终止错误。日志和请求记录位于 `docs/delete/Config-Plan55/` 下本次生成的目录。 [实测验收](CURRENT_STATE.md#config-plan55--2026-12-03)
 
+### 无报错切库与定期核对
+
+先用 Java 17 和 Maven Wrapper 打包两个模块，确认 `mysqld`、`mysql`、`mysqladmin`、`mysqldump` 在 PATH 上。在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/mysql_watch_silent_switch.py`。脚本创建两套同机独立的 `config_center_it`，将合成备份导入空的目标库。两个服务共用 CLI 所见的 loopback 入口，代理在指定轮切换到已就绪的目标服务。切换前后所有 Watch 请求都成功。
+
+每轮试验固定八次无变更等待，等待参数为 2 秒。三组独立的测试探针分别每隔 1、2、4 次无变更结果做一次实际条件读取，并各自保存内容标签。读取次数包含切换前的定期核对。发现时间从代理切换到首次读完新内容计算。最后一轮向恢复库写一次，检查 CLI 能继续确认新编号。原始日志、备份、HTTP 序列、SQL 对照和 `summary.json` 位于 `docs/delete/Config-Plan56/` 下本次生成的目录。 [实测验收](CURRENT_STATE.md#config-plan56--2026-12-03)
+
 ## Config-Plan03 实包复现
 
 在第一个终端运行 `clean verify`，用 JDK 17 启动本轮 JAR。H2 适合从空库快速复现。已准备独占测试库时，按 README 设置 MySQL 连接、非 root 账户和 `CONFIG_CENTER_API_KEY`，把 `local` 改为 `mysql`。本轮实测使用后者。

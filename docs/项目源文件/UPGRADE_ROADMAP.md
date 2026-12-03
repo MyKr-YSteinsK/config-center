@@ -28,6 +28,7 @@
 | 同编号恢复后复核配置 | Plan53 复现两库都为 revision 4 时旧 CLI 保留了源库缓存。新版在报告断连后补读一次，切库拿到 200 并更新，同库重启拿到 304 并保留缓存。后续空等继续只轮询。 [实测记录](../project/CURRENT_STATE.md#config-plan53--2026-12-03) |
 | 短故障后的配置复核 | Plan54 用一次受控 503 验证 HTTP 内部重试成功的切换。两库 revision 相同，新版 CLI 仍补读一次并更新缓存，切换前后的正常空等仅发 Watch 请求。 [实测记录](../project/CURRENT_STATE.md#config-plan54--2026-12-03) |
 | 正文中断后的恢复 | Plan55 实测分块和定长正文截断均可重试。列表补读连续中断时保留旧缓存，恢复后确认新 revision。完整错误 JSON 和 429 保留终止行为。 [实测记录](../project/CURRENT_STATE.md#config-plan55--2026-12-03) |
+| 无报错切库 | Plan56 用两套同编号的 MySQL 复现 CLI 在所有 Watch 均成功时继续使用旧值。按每 1、2、4 次空等测量补读耗时和请求数。 [实测记录](../project/CURRENT_STATE.md#config-plan56--2026-12-03) |
 | Java 业务消费 | Plan27 在一个消费进程中逐个核对导出的记录 ID。创建、更新、冲突、回滚和旧编号重放分别交付 10、15、15、10、10 条。 [实测记录](../project/CURRENT_STATE.md#config-plan27--2026-12-02) · [复跑命令](../../README.md#export-records-with-a-live-configuration-limit) |
 | 导出期间的故障恢复 | Plan28 在补读收到 503 期间用 v1 导出 10 条，恢复后无需再写即用 v2 导出 15 条。随后确认读到了非法 v3，同一进程继续用合法 v2。 [实测记录](../project/CURRENT_STATE.md#config-plan28--2026-12-02) · [复跑命令](../../README.md#export-during-a-configuration-read-outage) |
 | 配置与灰度共同影响业务 | Plan29 在同一 Java 进程中逐批评估去重开关。关闭、白名单、50% 分桶边界、回滚和评估 503 都有实际记录 ID 与 HTTP 对照。 [实测记录](../project/CURRENT_STATE.md#config-plan29--2026-12-02) · [复跑命令](../../README.md#roll-out-export-deduplication) |
@@ -76,6 +77,7 @@
 
 | 使用需求 | 最小投入与进入条件 |
 | --- | --- |
+| 长时间运行的 CLI 需要发现无报错切库 | 优先评审每两次空等做一次条件读取的可选项。同一次新变更或恢复已经补读时合并这次检查。先验证 304、缓存切换、失败恢复、正常更新和导出，用真实使用量评估是否适合作为默认。 |
 | 多处 Java 代码开始重复接入 | 出现第二处独立用法时，先比较相同的读值、失败处理和更新逻辑，再决定是否提取内部组件。公开 SDK 的接口、依赖与版本承诺另审。 |
 | 人工写入频繁或出现新的容量瓶颈 | 有重复操作成本时评估带版本保存的管理 CLI。浏览器写入前单独决定身份和密钥边界。有可复现负载时再测具体等待，沿用固定数据和独立结果核对。 |
 
