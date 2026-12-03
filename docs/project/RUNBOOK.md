@@ -518,6 +518,12 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 每轮先量四次空等中的列表请求，再在第二次空等回包时并行发起保存。日志记录实际重叠的核对请求、保存响应和最后一个客户端使用新编号的时间。最后切到已具有相同变更编号的恢复库，以客户端发出下一次 Watch 的时刻确认它已读到新内容。代理统一放行各轮 Watch，监听队列设为 32，Watch 超时参数设为 1 秒。测试服务关闭限流。原始 HTTP 时间、SQL、CLI 日志和汇总保存在 `docs/delete/Config-Plan58/` 下该轮目录。 [多客户端实测](CURRENT_STATE.md#config-plan58--2026-12-03)
 
+### 默认限流下的订阅
+
+使用同一组实包与本机 MySQL 命令，从仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/mysql_watch_default_limits.py`。两组各启动五个 CLI，保留包内 10 秒等待和服务端默认限流。代理分开启动时的首次列表与首次补读。分别记录正常空等、额外一个同来源列表读取和下一次保存后的确认。
+
+用 CLI 的追踪号可在服务端 DEBUG 日志区分两种 429。普通频率拒绝记录 `Rate limit rejected request`，对应 `config_center_rate_limit_blocked`。等待位拒绝记录 `Watch waiting limit rejected request`，对应 `config_center_watch_rejected`。夹具另用原有 Watch HTTP 入口检查同来源的短突发与默认命名空间等待位。等待位阶段用 60 秒参数维持已登记请求。每个阶段各用正常保存检查通知并独立查询 MySQL。日志、指标与请求对照保存在 `docs/delete/Config-Plan59/`。 [实测验收](CURRENT_STATE.md#config-plan59--2026-12-03)
+
 ## Config-Plan03 实包复现
 
 在第一个终端运行 `clean verify`，用 JDK 17 启动本轮 JAR。H2 适合从空库快速复现。已准备独占测试库时，按 README 设置 MySQL 连接、非 root 账户和 `CONFIG_CENTER_API_KEY`，把 `local` 改为 `mysql`。本轮实测使用后者。

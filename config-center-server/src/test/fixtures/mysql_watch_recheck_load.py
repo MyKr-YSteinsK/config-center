@@ -56,18 +56,20 @@ class TraceHandler(BaseHTTPRequestHandler):
                 port = traffic.routes[poll]
 
             started = time.perf_counter()
-            with closing(HTTPConnection("127.0.0.1", port, timeout=8)) as connection:
+            with closing(HTTPConnection("127.0.0.1", port, timeout=traffic.upstream_timeout)) as connection:
                 connection.request("GET", f"{path}?{route.query}",
                                    headers={"If-None-Match": validator} if validator else {})
                 response = connection.getresponse()
                 status, headers, body = response.status, response.getheaders(), response.read()
+                trace = response.getheader("X-Trace-Id")
             finished = time.perf_counter()
             data = None
             if path == WATCH and status == 200:
                 data = json.loads(body)["data"]
             with traffic.condition:
                 traffic.requests.append({"client": name, "round": poll, "path": path, "port": port,
-                                         "status": status, "validator": validator, "bytes": len(body), "data": data,
+                                         "status": status, "trace": trace, "validator": validator, "bytes": len(body),
+                                         "data": data, "timeout": query.get("timeoutSeconds"),
                                          "started": started, "finished": finished})
                 traffic.condition.notify_all()
                 traffic.wait_for(lambda: path != WATCH or poll not in traffic.held,
@@ -95,9 +97,10 @@ class WatchTraffic(ThreadingHTTPServer):
     request_queue_size = 32
     daemon_threads = False
 
-    def __init__(self, names, port):
+    def __init__(self, names, port, upstream_timeout):
         super().__init__(("127.0.0.1", 0), TraceHandler)
         self.condition = threading.Condition()
+        self.upstream_timeout = upstream_timeout
         self.polls = dict.fromkeys(names, 0)
         self.arrivals = defaultdict(dict)
         self.requests = []
@@ -111,9 +114,10 @@ class WatchTraffic(ThreadingHTTPServer):
         if self.stopping or self.errors or not ready():
             raise RuntimeError(f"{label}: arrived={dict(self.polls)}, errors={self.errors}")
 
-    def ready(self, poll, since):
+    def ready(self, poll, since, *, count=None):
+        expected = len(self.polls) if count is None else count
         with self.condition:
-            self.wait_for(lambda: len(self.arrivals[poll]) == len(self.polls), f"clients at Watch round {poll}")
+            self.wait_for(lambda: len(self.arrivals[poll]) == expected, f"clients at Watch round {poll}")
             arrivals = dict(self.arrivals[poll])
         assert {event["since"] for event in arrivals.values()} == {since}, arrivals
         return arrivals
@@ -150,8 +154,8 @@ class WatchTraffic(ThreadingHTTPServer):
 
 
 @contextmanager
-def trace_proxy(run, names, port):
-    proxy = WatchTraffic(names, port)
+def trace_proxy(run, names, port, *, upstream_timeout=8):
+    proxy = WatchTraffic(names, port, upstream_timeout)
     worker = threading.Thread(target=proxy.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     worker.start()
     try:
@@ -167,12 +171,14 @@ def trace_proxy(run, names, port):
         write_json(run / "watch-arrivals.json", proxy.arrivals)
 
 
-def start_cli(stack, run, java, env, proxy, name, enabled, rounds):
+def start_cli(stack, run, java, env, proxy, name, enabled, rounds, *, scope=SCOPE, timeout_seconds=WATCH_SECONDS):
     home = run / name
     home.mkdir()
-    command = client_command(java, CLIENT_JAR, proxy.server_port, prefix=f"/{name}", scope=SCOPE, home=home)
-    command.extend((f"--demo.watch.rounds={rounds}", f"--demo.watch.timeoutSeconds={WATCH_SECONDS}",
-                    "--demo.watch.readTimeoutMarginMs=60000", "--demo.http.readTimeoutMs=10000",
+    command = client_command(java, CLIENT_JAR, proxy.server_port, prefix=f"/{name}", scope=scope, home=home)
+    if timeout_seconds is not None:
+        command.append(f"--demo.watch.timeoutSeconds={timeout_seconds}")
+    command.extend((f"--demo.watch.rounds={rounds}", "--demo.watch.readTimeoutMarginMs=60000",
+                    "--demo.http.readTimeoutMs=10000",
                     f"--demo.watch.recheckOnIdle={str(enabled).lower()}"))
     return stack.enter_context(LoggedProcess(command, home / "client.log", stage=name, cwd=home, env=env,
                                              stop_timeout=8))

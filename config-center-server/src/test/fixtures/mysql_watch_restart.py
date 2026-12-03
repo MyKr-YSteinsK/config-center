@@ -29,13 +29,15 @@ WATCH_TIMEOUT = 10
 RECOVERY_TIMEOUT = 120
 
 
-def server_process(java, run, env, stage, port=0, *, scope=SCOPE):
+def server_process(java, run, env, stage, port=0, *, scope=SCOPE, rate_limited=False):
     command = [str(java), "-jar", str(JAR), "--spring.config.location=classpath:/",
                "--spring.profiles.active=mysql", "--server.address=127.0.0.1", f"--server.port={port}",
-               "--server.shutdown=immediate", "--rate-limit.enabled=false",
+               "--server.shutdown=immediate",
                f"--security.api-keys[0].key={FIXTURE_KEY}", f"--security.api-keys[0].app={scope['app']}",
                f"--security.api-keys[0].env={scope['env']}",
                "--logging.level.org.springframework.web.servlet.DispatcherServlet=DEBUG"]
+    if not rate_limited:
+        command.append("--rate-limit.enabled=false")
     return LoggedProcess(command, run / f"{stage}.log", stage=stage, cwd=run, env=env, stop_timeout=15)
 
 
