@@ -83,9 +83,9 @@ final class WatchSession {
                     ReliableHttp.checkInterrupted();
                     observedRevision = observation.latestVersion();
                     observedThisRound = true;
-                    // After a disconnect, the same revision may refer to different configuration.
+                    // After an interruption, the same revision may refer to different configuration.
                     pendingSync = confirmedCursor == null || recoveryStartedAt != null
-                            || observation.changed() || observedRevision < confirmedCursor;
+                            || observation.retried() || observation.changed() || observedRevision < confirmedCursor;
                     System.out.println("watch result: changed=" + observation.changed()
                             + ", latestVersion=" + observedRevision + ", " + progress());
                     if (!pendingSync) {

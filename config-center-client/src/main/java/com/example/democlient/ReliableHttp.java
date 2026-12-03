@@ -36,6 +36,10 @@ public class ReliableHttp implements HttpFetcher {
 
     @Override
     public ResponseEntity<String> getWithRetry(String url, String ifNoneMatch) throws InterruptedException {
+        return getWithRetryResult(url, ifNoneMatch).response();
+    }
+
+    RetryReportingFetcher.Result getWithRetryResult(String url, String ifNoneMatch) throws InterruptedException {
         checkInterrupted();
         URI uri = URI.create(url);
         HttpHeaders headers = new HttpHeaders();
@@ -57,7 +61,7 @@ public class ReliableHttp implements HttpFetcher {
         }
     }
 
-    private ResponseEntity<String> exchangeWithRetry(URI uri, HttpEntity<Void> entity) throws InterruptedException {
+    private RetryReportingFetcher.Result exchangeWithRetry(URI uri, HttpEntity<Void> entity) throws InterruptedException {
         for (int attempt = 1; attempt <= retryPolicy.getMaxAttempts(); attempt++) {
             checkInterrupted();
             try {
@@ -67,7 +71,7 @@ public class ReliableHttp implements HttpFetcher {
 
                 if (status == 200 || status == 304) {
                     breaker.recordSuccess();
-                    return response;
+                    return new RetryReportingFetcher.Result(response, attempt > 1);
                 }
 
                 if (status >= 500 && status <= 599) {

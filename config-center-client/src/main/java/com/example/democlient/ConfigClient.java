@@ -125,7 +125,10 @@ public class ConfigClient {
 
     WatchObservation observeWatch(String url) throws InterruptedException {
         ReliableHttp.checkInterrupted();
-        ResponseEntity<String> response = watchHttp.getWithRetry(url, null);
+        var result = watchHttp instanceof RetryReportingFetcher reporting
+                ? reporting.getWithRetryResult(url, null)
+                : new RetryReportingFetcher.Result(watchHttp.getWithRetry(url, null), false);
+        ResponseEntity<String> response = result.response();
         ReliableHttp.checkInterrupted();
         int status = response.getStatusCode().value();
         if (status != 200) {
@@ -147,7 +150,7 @@ public class ConfigClient {
             throw protocolError("WATCH_LATEST_VERSION_TYPE", headers);
         }
 
-        return new WatchObservation(changedNode.booleanValue(), latestVersionNode.longValue());
+        return new WatchObservation(changedNode.booleanValue(), latestVersionNode.longValue(), result.retried());
     }
 
     JsonNode requireFeatureEvaluation(ResponseEntity<String> response, String name, String userId) {
@@ -217,7 +220,7 @@ public class ConfigClient {
 
     record ReadResult(FetchResult result, HttpRequestFailedException fallbackFailure) {}
 
-    record WatchObservation(boolean changed, long latestVersion) {}
+    record WatchObservation(boolean changed, long latestVersion, boolean retried) {}
 
     public record WatchResult(boolean changed, long latestVersion, FetchResult refreshed) {}
 }

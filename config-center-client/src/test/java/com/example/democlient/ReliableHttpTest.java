@@ -120,6 +120,28 @@ class ReliableHttpTest {
                 eq(URI.create("http://test")), eq(HttpMethod.GET), any(HttpEntity.class), eq(String.class));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void reportsRetriesForTheCurrentSuccessfulRequest(boolean networkTimeout) throws Exception {
+        var firstAttempt = when(exchange());
+        var failed = networkTimeout
+                ? firstAttempt.thenThrow(new ResourceAccessException("timeout", new SocketTimeoutException()))
+                : firstAttempt.thenReturn(ResponseEntity.status(503).body("retry"));
+        var success = ResponseEntity.ok("ok");
+        failed.thenReturn(success, success);
+
+        var recovered = http.getWithRetryResult("http://test", null);
+        var clean = http.getWithRetryResult("http://test", null);
+
+        assertEquals(success, recovered.response());
+        assertTrue(recovered.retried());
+        assertEquals(success, clean.response());
+        assertFalse(clean.retried());
+        assertEquals(1, sleeps.size());
+        verify(restOperations, times(3)).exchange(
+                eq(URI.create("http://test")), eq(HttpMethod.GET), any(HttpEntity.class), eq(String.class));
+    }
+
     @Test
     void exhaustedServerErrors_allowCacheFallback() {
         when(exchange()).thenReturn(ResponseEntity.status(500).header("X-Trace-Id", "first").body("error"),

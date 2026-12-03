@@ -3,15 +3,17 @@ import argparse
 from contextlib import ExitStack
 from functools import partial
 import hashlib
+from http.server import ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import shutil
 import tempfile
+import threading
 import time
 from urllib.parse import urlencode, urlsplit
 
-from identity_upgrade import backup, private_mysql, restore, wait_until
+from identity_upgrade import CliProxy, backup, private_mysql, restore, wait_until
 from jar_process import resolve_java
 from mysql_watch_restart import (FIXTURE_KEY, LIMIT, MODE, check_snapshot, config_rows, server_process, sql_snapshot,
                                  wait_for_watch_outage, watch_environment, watch_process)
@@ -88,6 +90,54 @@ def check_retries(run, port, target, save, before, original, source_receipts):
     assert capture(run, "target-after-new-receipt-replay", port, target, histories, 4) == after_write
 
 
+class WatchCutoverProxy(CliProxy):
+    def should_block(self, path):
+        if path != f"{CONFIGS}/watch":
+            return False
+        self.server.watch_requests += 1
+        if self.server.watch_requests != 3:
+            return False
+        self.server.upstream = self.server.restored_port
+        return True
+
+
+def check_short_retry(run, java, env, source_port, restored_port, restored_rows):
+    with ThreadingHTTPServer(("127.0.0.1", 0), WatchCutoverProxy) as proxy:
+        proxy.upstream, proxy.restored_port = source_port, restored_port
+        proxy.watch_requests, proxy.reads = 0, []
+        worker = threading.Thread(target=proxy.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        worker.start()
+        try:
+            with watch_process(java, run, env, proxy.server_port, scope=SCOPE, rounds=4, timeout=2) as client:
+                assert client.wait(40) == 0, client.log
+        finally:
+            proxy.shutdown()
+            worker.join()
+
+    cache, = json.loads((run / "client" / CACHE_FILE).read_bytes()).values()
+    cached_rows = config_rows(json.loads(cache["body"])["data"])
+    config_reads = [status for path, _, _, status in proxy.reads if path == CONFIGS]
+    watch_attempts = [(query, status) for path, query, _, status in proxy.reads if path == f"{CONFIGS}/watch"]
+    watches = [(query["sinceVersion"], status) for query, status in watch_attempts]
+    write_json(run / "proxy-requests.json", proxy.reads)
+    print(f"Short cutover: Watch={watches}, configuration GET={config_reads}, "
+          f"CLI cache={cached_rows}, restored database={restored_rows}.", flush=True)
+    assert watches == [(["0"], 200), (["4"], 200), (["4"], 503), (["4"], 200), (["4"], 200)]
+    assert watch_attempts[2][0] == watch_attempts[3][0]
+    output = client.log.read_text(encoding="utf-8")
+    assert "WARN: Watch recovery pending" not in output
+    assert "Watch ended: reason=completed, observedRevision=4, confirmedCursor=4, pendingSync=false" in output
+    assert cached_rows == restored_rows, (cached_rows, restored_rows)
+    assert [(path, status) for path, _, _, status in proxy.reads] == [
+        (CONFIGS, 200), (f"{CONFIGS}/watch", 200), (CONFIGS, 304),
+        (f"{CONFIGS}/watch", 200), (f"{CONFIGS}/watch", 503), (f"{CONFIGS}/watch", 200),
+        (CONFIGS, 200), (f"{CONFIGS}/watch", 200), (FEATURES + "/evaluate", 200),
+    ]
+    validators = [validator for path, _, validator, _ in proxy.reads if path == CONFIGS]
+    assert validators[0] is None and validators[1] and validators[1] == validators[2] != cache["etag"]
+    assert pending_waiters(source_port) == pending_waiters(restored_port) == 0
+
+
 def check_equal_revision(run, java, source, source_environment, target, target_environment):
     run.mkdir()
     source_env = watch_environment(source_environment, run)
@@ -100,6 +150,16 @@ def check_equal_revision(run, java, source, source_environment, target, target_e
     with ExitStack() as client_lifetime:
         with old_server.serving(80) as port:
             source_before = capture(run, "source-before-switch", port, source, LATER, 4)
+            short_run = run.with_name("short-retry")
+            short_run.mkdir()
+            short_env = watch_environment(target_environment, short_run)
+            short_target = server_process(java, short_run, short_env, "restored-server", scope=SCOPE)
+            with short_target.serving(80) as target_port:
+                short_before = capture(short_run, "target-before-switch", target_port, target, restored_histories, 4)
+                check_short_retry(short_run, java, short_env, port, target_port, restored_rows)
+                assert capture(short_run, "target-after-switch", target_port, target, restored_histories, 4) == short_before
+            assert capture(short_run, "source-after-switch", port, source, LATER, 4) == source_before
+
             client = client_lifetime.enter_context(watch_process(java, run, source_env, port, scope=SCOPE,
                                                                 rounds=4, timeout=WATCH_TIMEOUT))
             assert wait_for_confirmed_round(client, port, 4, old_rows, rounds=4, round_number=1,
@@ -279,7 +339,7 @@ def main():
     for executable in executables:
         if shutil.which(executable) is None:
             parser.error(f"Put {executable} on PATH.")
-    parent = ROOT / ("target" if args.ci_mysql else "docs/delete/Config-Plan53")
+    parent = ROOT / ("target" if args.ci_mysql else "docs/delete/Config-Plan54")
     parent.mkdir(parents=True, exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="mysql-watch-restore-", dir=parent))
     print(f"Evidence: {run}", flush=True)

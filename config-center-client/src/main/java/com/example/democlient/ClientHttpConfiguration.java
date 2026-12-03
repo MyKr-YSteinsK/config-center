@@ -26,11 +26,11 @@ public class ClientHttpConfiguration {
 
     @Bean
     @Qualifier("watchHttp")
-    HttpFetcher watchHttp(
+    RetryReportingFetcher watchHttp(
             @Value("${demo.http.connectTimeoutMs:800}") int connectTimeoutMs,
             @Value("${demo.watch.timeoutSeconds:10}") int timeoutSeconds,
             @Value("${demo.watch.readTimeoutMarginMs:2000}") int marginMs) {
-        return reliableHttp(connectTimeoutMs, watchReadTimeoutMs(timeoutSeconds, marginMs));
+        return reliableHttp(connectTimeoutMs, watchReadTimeoutMs(timeoutSeconds, marginMs))::getWithRetryResult;
     }
 
     @Bean

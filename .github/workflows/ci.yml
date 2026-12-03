@@ -163,7 +163,7 @@ jobs:
         timeout-minutes: 5
         run: python3 -X utf8 -B config-center-server/src/test/fixtures/mysql_watch_restart.py --ci-mysql
 
-      - name: Verify Watch at lower and equal revisions and retry writes after restore
+      - name: Verify Watch recovery through long and short interruptions and retry writes after restore
         timeout-minutes: 5
         env:
           CONFIG_CENTER_RESTORE_PORT: ${{ job.services.mysql_restore.ports['3306'] }}
@@ -195,3 +195,5 @@ jobs:
             target/mysql-watch-restore-*/*.json
             target/mysql-watch-restore-*/equal-revision/*.log
             target/mysql-watch-restore-*/equal-revision/*.json
+            target/mysql-watch-restore-*/short-retry/*.log
+            target/mysql-watch-restore-*/short-retry/*.json
