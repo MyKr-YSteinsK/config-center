@@ -118,6 +118,7 @@ def wait_for_watch_outage(client, port, revision):
         progress = f"observedRevision={revision}, confirmedCursor={revision}, pendingSync=false, source=etag-304"
         failure = wait_for_watch_progress(client, log, "WARN: Watch recovery pending (watch poll):", progress)
         assert "Network request failed after 3 attempts" in failure, failure
+        return log.tell()
 
 
 def exercise(run, sql, environment):

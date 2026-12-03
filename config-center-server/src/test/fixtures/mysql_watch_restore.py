@@ -146,6 +146,7 @@ def check_equal_revision(run, java, source, source_environment, target, target_e
     old_rows = [(key, *history[0]) for key, history in LATER.items()]
     restored_histories = {**NEXT, LIMIT: LATER[LIMIT]}
     restored_rows = [(key, *history[0]) for key, history in restored_histories.items()]
+    rounds = 5
     old_server = server_process(java, run, source_env, "source-server", scope=SCOPE)
     with ExitStack() as client_lifetime:
         with old_server.serving(80) as port:
@@ -161,14 +162,14 @@ def check_equal_revision(run, java, source, source_environment, target, target_e
             assert capture(short_run, "source-after-switch", port, source, LATER, 4) == source_before
 
             client = client_lifetime.enter_context(watch_process(java, run, source_env, port, scope=SCOPE,
-                                                                rounds=4, timeout=WATCH_TIMEOUT))
-            assert wait_for_confirmed_round(client, port, 4, old_rows, rounds=4, round_number=1,
+                                                                rounds=rounds, timeout=WATCH_TIMEOUT))
+            assert wait_for_confirmed_round(client, port, 4, old_rows, rounds=rounds, round_number=1,
                                             wait_for_next=True) == "etag-304"
             cached_before = cache.read_bytes()
             stopped_at = time.monotonic()
 
         assert old_server.process.poll() is not None
-        wait_for_watch_outage(client, port, 4)
+        after_outage = wait_for_watch_outage(client, port, 4)
         assert cache.read_bytes() == cached_before
 
         restored_server = server_process(java, run, target_env, "restored-server", port=port, scope=SCOPE)
@@ -176,8 +177,12 @@ def check_equal_revision(run, java, source, source_environment, target, target_e
             assert restored_port == port and restored_server.process.pid != old_server.process.pid
             target_before = capture(run, "target-before-refresh", port, target, restored_histories, 4)
             with client.log.open("rb") as events:
+                # Shutdown can complete a pending poll on the source before the first network error.
+                events.seek(after_outage)
                 progress = "observedRevision=4, confirmedCursor=4, pendingSync=false"
-                recovered = wait_for_watch_progress(client, events, "Watch round 2/4 complete:", progress)
+                recovered = wait_for_watch_progress(client, events, "Watch round ", progress)
+                recovered_round = int(recovered.split()[2].split("/")[0])
+                assert recovered_round in (2, 3), recovered
                 recovered_cache = cache.read_bytes()
                 cached, = json.loads(recovered_cache).values()
                 cached_rows = config_rows(json.loads(cached["body"])["data"])
@@ -194,7 +199,8 @@ def check_equal_revision(run, java, source, source_environment, target, target_e
                 config_get = f'GET "{CONFIGS}?{urlencode(SCOPE)}"'
                 reads = restored_server.log.read_text(encoding="utf-8").count(config_get)
                 assert reads == 2, "Expected one independent read and one CLI recovery read"
-                idle = wait_for_watch_progress(client, events, "Watch round 3/4 complete:", progress)
+                idle = wait_for_watch_progress(
+                    client, events, f"Watch round {recovered_round + 1}/{rounds} complete:", progress)
                 assert "source=http-200" in idle and "recoveryElapsedMs=" not in idle, idle
                 assert restored_server.log.read_text(encoding="utf-8").count(config_get) == reads
                 assert cache.read_bytes() == recovered_cache
@@ -206,8 +212,9 @@ def check_equal_revision(run, java, source, source_environment, target, target_e
             assert config_value(saved) == (3, "30"), saved
             final_histories = {**restored_histories, LIMIT: [(3, "30"), *restored_histories[LIMIT]]}
             final_rows = [(key, *history[0]) for key, history in final_histories.items()]
-            assert wait_for_confirmed_round(client, port, 5, final_rows, rounds=4, round_number=4) == "http-200"
-            assert client.wait(15) == 0 and pending_waiters(port) == 0
+            assert wait_for_confirmed_round(client, port, 5, final_rows, rounds=rounds,
+                                            round_number=recovered_round + 2) == "http-200"
+            assert client.wait(25) == 0 and pending_waiters(port) == 0
             after_write = capture(run, "target-after-write", port, target, final_histories, 5)
             assert after_write["receipts"] == target_before["receipts"]
             source_after = {"sql": sql_snapshot(source, scope=SCOPE), "receipts": receipts(source)}
