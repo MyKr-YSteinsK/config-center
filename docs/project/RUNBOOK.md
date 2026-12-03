@@ -64,6 +64,8 @@ java -jar config-center-client/target/config-center-client-1.0.0.jar --demo.base
 
 普通导出和按用户去重都支持标准输入开头的一个 UTF-8 BOM。只含 BOM 的输入按空输入处理。可用 `./mvnw -q -B -pl config-center-client -Dtest=RecordExporterTest test` 验证首行、后续行和 EOF。 [导出使用方式](../../README.md#export-records-with-a-live-configuration-limit)
 
+构建两个 JAR 后，运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-mixed`，可检查有效行和错误行混在同一文件的表现。逐条读取 `Export result` 可定位错误批次。处理完文件时，进程仍可退出 0。 [Plan73 实测](CURRENT_STATE.md#config-plan73--2026-12-04)
+
 ## Config-Plan20 固定名单的 64 与 256 条带对照
 
 在仓库根使用 JDK 17、Maven Wrapper、Python 3.11+ 和 PATH 上同版本的 `mysqld`、`mysql`、`mysqladmin`、`mysqldump`。夹具需要本地 Git 历史中的审查基线 `c31fedefaf7e101f5d85331a10ca4a9c863489d0`。它归档该提交，只在归档副本更新条带数，从两份源码构建普通 JAR。当前工作树的生产源码不参与实验构建。

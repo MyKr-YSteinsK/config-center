@@ -322,6 +322,76 @@ def play_export(port, command, run, env):
           "The numbered update has one history row.", flush=True)
 
 
+def check_mixed_export_file(command, run, env, mode, cases):
+    batch_file = run / f"mixed-{mode}.jsonl"
+    batch_file.write_bytes("\n".join(line for line, _ in cases).encode("utf-8"))
+    log = run / f"client-mixed-{mode}.log"
+    args = [*command, f"--demo.export.key={CONFIG_KEY}", "--demo.watch.timeoutSeconds=2"]
+    with batch_file.open("rb") as batch, LoggedProcess(args, log, stage=f"mixed {mode} export", cwd=run, env=env,
+                                                      stdin=batch, stop_timeout=10) as child:
+        code = child.wait(30)
+    prefix = "Export result "
+    results = [json.loads(line.removeprefix(prefix)) for line in log.read_text(encoding="utf-8").splitlines()
+               if line.startswith(prefix)]
+    assert results == [expected for _, expected in cases], (mode, results, log)
+    assert code == 0, (mode, code, log)
+    for number, result in enumerate(results, 1):
+        print(f"{mode} line {number}: {json.dumps(result, ensure_ascii=False)}", flush=True)
+    print(f"{mode}: {len(results)} ordered results; exit {code}", flush=True)
+
+
+def play_export_mixed(port, command, run, env, proxy):
+    created = write_config(port, value="3")
+    assert config_value(created.expect()) == (1, "3"), created
+    initial = check_state(port, "Before mixed files", created, revision=1, versions=[(1, "3")])
+
+    ids = ["record-14", "record-03", "record-14", "record-07"]
+    array_error = {"error": "expected a JSON array of string IDs"}
+    plain = [
+        (json.dumps(ids), {"version": 1, "ids": ids[:3]}),
+        ('["truncated"', array_error),
+        ("[]", {"version": 1, "ids": []}),
+        ("", array_error),
+        (json.dumps(ids[::-1]), {"version": 1, "ids": ids[::-1][:3]}),
+        (json.dumps([*ids, 17]), array_error),
+        ('["valid"] {}', array_error),
+        ('["末尾", "é"]', {"version": 1, "ids": ["末尾", "é"]}),
+    ]
+    check_mixed_export_file(command, run, env, "plain", plain)
+    evaluate_path = FEATURES + "/evaluate"
+    assert not any(path == evaluate_path for path, _, _, _ in proxy.reads)
+
+    allowed, outside = "qa+mixed", "outside-mixed"
+    post_scoped(port, FEATURES, name=EXPORT_FLAG, enabled=True, rolloutPercentage=0, allowlist=[allowed]).expect()
+    decisions = {}
+    for user, enabled in ((allowed, True), (outside, False)):
+        decision = request(port, "GET", evaluate_path + "?" + urlencode(
+            {**SCOPE, "name": EXPORT_FLAG, "userId": user})).expect()
+        assert (decision["name"], decision["userId"], decision["enabled"]) == (EXPORT_FLAG, user, enabled), decision
+        decisions[user] = {key: decision[key] for key in ("enabled", "bucket", "decision")}
+    shape_error = {"error": "expected a JSON object with userId and an ids array of strings"}
+    user_error = {"error": "expected a nonblank userId of at most 200 characters"}
+    flagged = [
+        (json.dumps({"userId": allowed, "ids": ids}),
+         {"version": 1, "ids": ["record-14", "record-03", "record-07"], "deduplication": decisions[allowed]}),
+        ('{"userId":', shape_error),
+        (json.dumps({"userId": outside, "ids": ids}),
+         {"version": 1, "ids": ids[:3], "deduplication": decisions[outside]}),
+        (json.dumps({"userId": allowed, "ids": [*ids, 17]}), shape_error),
+        (json.dumps({"userId": " ", "ids": ids}), user_error),
+        (json.dumps(ids), shape_error),
+        (json.dumps({"userId": allowed, "ids": ["末尾", "末尾", "é"]}, ensure_ascii=False),
+         {"version": 1, "ids": ["末尾", "é"], "deduplication": decisions[allowed]}),
+    ]
+    check_mixed_export_file([*command, f"--demo.export.deduplicateFlag={EXPORT_FLAG}"], run, env, "flagged", flagged)
+    actual = [(query, validator, status) for path, query, validator, status in proxy.reads if path == evaluate_path]
+    expected = [({**{key: [value] for key, value in SCOPE.items()}, "name": [EXPORT_FLAG], "userId": [user]}, None, 200)
+                for user in (allowed, outside, allowed)]
+    assert actual == expected, actual
+    print("Only the three valid flagged batches evaluated the feature.", flush=True)
+    assert check_state(port, "After mixed files", created, revision=1, versions=[(1, "3")]) == initial
+
+
 class FixtureReadProxy(CliProxy):
     def do_GET(self):
         prefix = self.server.prefix
@@ -720,7 +790,7 @@ def serve_local_h2(java, run, *server_options):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", choices=("smoke", "config-change", "cache-recovery",
-                                                "export", "export-recovery", "export-startup", "export-startup-304",
+                                                "export", "export-mixed", "export-recovery", "export-startup", "export-startup-304",
                                                 "export-rollout"),
                         default="smoke",
                         help="exercise standalone reads, cache recovery, watched changes, or exports")
@@ -751,6 +821,10 @@ def main():
                                     run, env, proxy)
         elif args.scenario == "export":
             play_export(port, cli, run, env)
+        elif args.scenario == "export-mixed":
+            with read_proxy(port) as proxy:
+                play_export_mixed(port, client_command(java, isolated_jar, proxy.server_port), run, env, proxy)
+            assert pending_waiters(port) == 0, "Mixed export left a pending Watch waiter"
         elif args.scenario == "export-recovery":
             with read_proxy(port, CONFIGS) as proxy:
                 play_export_recovery(port, client_command(java, isolated_jar, proxy.server_port), run, env, proxy)

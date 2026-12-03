@@ -399,6 +399,8 @@ The limit accepts ASCII decimal digits in the range `1..2147483647`. After the `
 
 When redirecting a UTF-8 batch file to either export mode, the file may begin with a single byte-order mark (BOM).
 
+With a valid export policy, each input line produces one `Export result`. A malformed line returns an `error` result, then the exporter processes the next line. End of input can still produce exit code 0 after batch errors, so check each result when processing a file. [Mixed-file verification](docs/project/CURRENT_STATE.md#config-plan73--2026-12-04)
+
 ### Export during a configuration read outage
 
 After building both JARs, run the recovery scenario from the repository root:

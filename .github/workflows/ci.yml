@@ -40,6 +40,9 @@ jobs:
       - name: Verify the records exported after a configuration change
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export
 
+      - name: Verify mixed valid and invalid batches in export files
+        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-mixed
+
       - name: Verify exports during a configuration read outage and recovery
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-recovery
 
