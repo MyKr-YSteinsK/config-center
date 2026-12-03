@@ -507,6 +507,75 @@ def play_export_recovery(port, command, run, env, proxy):
     print("PASS: consumer exited 0; outage kept v1, recovery applied v2, invalid v3 preserved v2.", flush=True)
 
 
+def play_export_startup(port, command, home, run, env, proxy):
+    v1, v2 = (1, "10"), (2, "20")
+    assert config_value(seed(port, v1[1]).expect()) == v1
+    read_cache_cli(command, run, env, proxy, "export-startup-seed", status=200, expected=v1)
+    cache = home / CACHE_FILE
+    old_tag, old_bytes = cached_etag(cache, v1), cache.read_bytes()
+    updated = write_config(port, value=v2[1], expectedVersion=1)
+    committed = check_state(port, "Saved before either restart", updated, revision=2, versions=[v2, v1])
+
+    batch_file = run / "export-startup-batch.jsonl"
+    batch_file.write_text(json.dumps(EXPORT_IDS) + "\n", encoding="utf-8")
+    scope = {name: [value] for name, value in SCOPE.items()}
+    blocked_read = (CONFIGS, scope, old_tag, 503)
+    expected_result = {"version": 2, "ids": EXPORT_IDS}
+    proxy.block_reads.set()
+
+    for stage, recover, budget in (("outage", False, 3), ("recovery", True, 30)):
+        start = len(proxy.reads)
+        log = run / f"client-export-startup-{stage}.log"
+        args = [*command, f"--demo.export.key={CONFIG_KEY}", "--demo.watch.timeoutSeconds=2",
+                f"--demo.watch.recoveryTimeoutSeconds={budget}"]
+        with batch_file.open("rb") as batch, LoggedProcess(args, log, stage=f"export startup {stage}", cwd=run, env=env,
+                                                          stdin=batch, stop_timeout=10) as child:
+            with log.open("rb") as events:
+                initial = wait_for_watch_progress(
+                    child, events, "WARN: Watch recovery pending (initial fetch):",
+                    "observedRevision=unknown, confirmedCursor=unconfirmed, pendingSync=true, source=stale-cache")
+                wait_for_watch_progress(
+                    child, events, "WARN: Watch recovery pending (watch refresh):",
+                    "observedRevision=2, confirmedCursor=unconfirmed, pendingSync=true, source=stale-cache")
+            assert "HTTP_503 after 3 attempts" in initial, log
+            waiting = log.read_text(encoding="utf-8").splitlines()
+            assert "Export status: waiting for a confirmed configuration from the server." in waiting, log
+            assert not any(line.startswith(("Export policy ", "Export result ")) for line in waiting), log
+            blocked = proxy.reads[start:]
+            assert blocked[:3] == [blocked_read] * 3, (stage, blocked)
+            assert (CONFIGS + "/watch", {**scope, "sinceVersion": ["0"], "timeoutSeconds": ["2"]}, None, 200) in blocked
+            assert all(read == blocked_read for read in blocked if read[0] == CONFIGS), (stage, blocked)
+            assert cache.read_bytes() == old_bytes, log
+            print(f"{stage}: queued batch waiting; list 503 with v1 validator; disk cache still v1", flush=True)
+            if recover:
+                proxy.block_reads.clear()
+            code = child.wait(20)
+
+        lines = log.read_text(encoding="utf-8").splitlines()
+        results = [json.loads(line.removeprefix("Export result ")) for line in lines if line.startswith("Export result ")]
+        policies = [json.loads(line.removeprefix("Export policy ")) for line in lines if line.startswith("Export policy ")]
+        lists = [read for read in proxy.reads[start:] if read[0] == CONFIGS]
+        if recover:
+            assert code == 0 and results == [expected_result], (code, results, log)
+            assert policies and all(policy == {"version": 2, "limit": 20} for policy in policies), (policies, log)
+            first_confirmed = next((read for read in lists if read[3] in (200, 304)), None)
+            assert first_confirmed == (CONFIGS, scope, old_tag, 200), lists
+            assert cached_etag(cache, v2) != old_tag, log
+            print(f"{stage}: list 200 confirmed v2; one export in input order ({len(results[0]['ids'])} IDs); exit 0",
+                  flush=True)
+        else:
+            assert code == 1 and not policies and not results, (code, policies, results, log)
+            assert all(read == blocked_read for read in lists), lists
+            assert any(line.startswith("Watch ended: reason=recovery-budget-exhausted, "
+                                       "observedRevision=2, confirmedCursor=unconfirmed, pendingSync=true, "
+                                       "source=stale-cache") for line in lines), log
+            assert cache.read_bytes() == old_bytes, log
+            print(f"{stage}: recovery window exhausted; zero exports; v1 cache unchanged; exit 1", flush=True)
+
+    checked = check_state(port, "Readback after both restarts", updated, revision=2, versions=[v2, v1])
+    assert checked == committed, "Restarting the exporter changed server state"
+
+
 def play_export_rollout(port, command, run, env, proxy):
     created = write_config(port, value="5")
     assert config_value(created.expect()) == (1, "5"), created
@@ -612,7 +681,7 @@ def serve_local_h2(java, run, *server_options):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", choices=("smoke", "config-change", "cache-recovery",
-                                                "export", "export-recovery", "export-rollout"),
+                                                "export", "export-recovery", "export-startup", "export-rollout"),
                         default="smoke",
                         help="exercise standalone reads, cache recovery, watched changes, or exports")
     args = parser.parse_args()
@@ -645,6 +714,11 @@ def main():
         elif args.scenario == "export-recovery":
             with read_proxy(port, CONFIGS) as proxy:
                 play_export_recovery(port, client_command(java, isolated_jar, proxy.server_port), run, env, proxy)
+        elif args.scenario == "export-startup":
+            with read_proxy(port, CONFIGS) as proxy:
+                play_export_startup(port, client_command(java, isolated_jar, proxy.server_port), client_home, run, env,
+                                    proxy)
+            assert pending_waiters(port) == 0, "Startup export left a pending Watch waiter"
         elif args.scenario == "export-rollout":
             with read_proxy(port, FEATURES + "/evaluate") as proxy:
                 play_export_rollout(port, client_command(java, isolated_jar, proxy.server_port), run, env, proxy)
