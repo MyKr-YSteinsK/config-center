@@ -1,5 +1,17 @@
 # 当前状态
 
+## Config-Plan67 · 2026-12-03
+
+处理 Watch 异步回包遇到已关闭连接时的日志。审查基线 `1c3a5da27416de5e88b2adc0855591f96115b205`，Windows、JDK 17.0.12、隔离 H2、Spring MVC 6.2.15、嵌入式 Tomcat 10.1.50。用旧包重跑面试演示，正常退出时出现全局 `ERROR` 堆栈。用测试连接先登记 Watch、再重置连接、最后保存以触发回包，旧包再次出现同一堆栈。两次都看到了 `AsyncRequestNotUsableException` 内的 Tomcat `ClientAbortException`。 [排查入口](RUNBOOK.md#config-plan12-watch-异步回包与限流)
+
+| 验收 | 新包实测 |
+| --- | --- |
+| 已确认的断连 | 仅在 `/api/configs/watch` 的异步派发并且异常链含 `ClientAbortException` 时，以一条 `DEBUG` 记录原追踪号 `watch-response-aborted`，结束对这条连接的回包处理。受控重置与默认日志级别的面试退出均通过。 |
+| 正常回包与名额 | 受控重置的请求在提交唤醒后，等待位和命名空间数从 1 回到 0。下一条 Watch 实际登记、返回 HTTP 200，`changed=false`、`latestVersion=2`，追踪号一致，最后两项指标再次归零。原分组及全服务容量拒绝仍返回 429，提交唤醒也正常。 |
+| 其他失败 | 同样提示连接重置的普通 I/O 异常、其他路径及首次派发仍进入系统错误处理。已有受控业务故障保持 HTTP 500、错误码 5000 和完整错误日志。 |
+
+Windows Maven Wrapper 的 `verify` 通过，服务端 117 项、客户端 137 项，均为零失败、错误或跳过。现有 `build-test` 容量夹具新增受控重置与日志断言。基线和候选的日志、测试转录保存在 Git 忽略的 `docs/delete/Config-Plan67/`，各次独立服务端口已关闭。
+
 ## Config-Plan66 · 2026-12-03
 
 交付一页面试讲解和一条运行命令。审查基线 `8ea901a545fd94d222f36cd8814195ada0f83b07`，Windows、JDK 17.0.12、Python 3.14.6。用已打包的服务端与客户端，从一个隔离 H2 空库按讲解顺序实跑。压缩终端输出后再次运行，计时从脚本启动到进程关闭，为 35.2 秒。三分钟是讲解安排。 [面试演示](INTERVIEW.md)

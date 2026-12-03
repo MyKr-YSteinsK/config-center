@@ -3,7 +3,10 @@ package com.example.configcenter.exception;
 import com.example.configcenter.config.TraceIdFilter;
 import com.example.configcenter.dto.ApiResponse;
 import com.example.configcenter.dto.ErrorResponse;
+import jakarta.servlet.DispatcherType;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
+import org.apache.catalina.connector.ClientAbortException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -15,7 +18,9 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.HandlerMapping;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -117,6 +122,29 @@ public class GlobalExceptionHandler {
             org.springframework.web.servlet.resource.NoResourceFoundException e) {
         ApiResponse<?> body = ApiResponse.fail(ErrorCode.NOT_FOUND.getCode(), "资源不存在: " + e.getResourcePath());
         return org.springframework.http.ResponseEntity.status(org.springframework.http.HttpStatus.NOT_FOUND).body(body);
+    }
+
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    public org.springframework.http.ResponseEntity<ApiResponse<?>> handleAsyncResponseUnavailable(
+            AsyncRequestNotUsableException e, HttpServletRequest request) {
+        if (request.getDispatcherType() == DispatcherType.ASYNC
+                && "/api/configs/watch".equals(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE))
+                && causedByClientAbort(e)) {
+            log.debug("Watch response discarded after client disconnect, traceId={}",
+                    request.getAttribute(TraceIdFilter.REQUEST_ATTRIBUTE));
+            // Spring treats a null ResponseEntity as handled without writing a body.
+            return null;
+        }
+        return handleOthers(e);
+    }
+
+    private boolean causedByClientAbort(AsyncRequestNotUsableException failure) {
+        for (Throwable cause = failure.getCause(); cause != null; cause = cause.getCause()) {
+            if (cause instanceof ClientAbortException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // 最后一层兜底，至少保证返回结构别突然变形。

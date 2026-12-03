@@ -3,11 +3,15 @@ from contextlib import ExitStack, closing, contextmanager
 import hashlib
 from http.client import HTTPConnection
 import json
+import os
 from pathlib import Path
+import socket
+import struct
 import tempfile
 import time
 from urllib.parse import urlencode
 
+from identity_upgrade import wait_until
 from jar_process import resolve_java
 from standalone_cli import KEY, SCOPE, serve_local_h2
 from watch_rate_limit import METRICS, check_response, observe
@@ -114,6 +118,33 @@ def check_capacity_and_reuse(port):
         wait_for_metrics(port, "All slots returned", rejected=2, pending=0, namespaces=0)
 
 
+def check_aborted_response(port, server_log):
+    trace = "watch-response-aborted"
+    offset = server_log.stat().st_size
+    with open_watch(port, SCOPE, trace, since=1) as aborted:
+        wait_for_metrics(port, "Watch registered before the connection reset", rejected=2, pending=1, namespaces=1)
+        # Winsock uses two shorts for struct linger. POSIX uses two ints.
+        linger_format = "HH" if os.name == "nt" else "ii"
+        aborted.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack(linger_format, 1, 0))
+
+    write_config(port, SCOPE, KEY, 2)
+    wait_for_metrics(port, "Reset Watch returned its slot", rejected=2, pending=0, namespaces=0)
+
+    def new_log():
+        return server_log.read_bytes()[offset:].decode("utf-8", errors="replace")
+
+    marker = f"Watch response discarded after client disconnect, traceId={trace}"
+    wait_until(lambda: marker in new_log(), 5, f"the Watch disconnect log in {server_log}")
+    with open_watch(port, SCOPE, "after-response-abort", since=2, timeout=2) as healthy:
+        wait_for_metrics(port, "Healthy Watch reused the reset slot", rejected=2, pending=1, namespaces=1)
+        finish_watch(healthy, "after-response-abort", changed=False, revision=2)
+    wait_for_metrics(port, "The reused slot was returned", rejected=2, pending=0, namespaces=0)
+    logged = new_log()
+    assert logged.count(marker) == 1, server_log
+    assert "Unhandled server exception" not in logged and "Failure in @ExceptionHandler" not in logged, server_log
+    print("One disconnect diagnostic. The next Watch received its ordinary HTTP 200 reply.", flush=True)
+
+
 def main():
     if not __debug__:
         raise RuntimeError("Run without Python optimization to keep the acceptance checks enabled.")
@@ -127,9 +158,11 @@ def main():
     options = ["--config-watch.max-pending-waiters=3", "--config-watch.max-pending-per-namespace=2",
                f"--security.api-keys[1].key={SIBLING_KEY}", f"--security.api-keys[1].app={SIBLING['app']}",
                f"--security.api-keys[1].env={SIBLING['env']}",
+               "--logging.level.com.example.configcenter.exception.GlobalExceptionHandler=DEBUG",
                "--logging.level.org.springframework.web.servlet.DispatcherServlet=DEBUG"]
     with serve_local_h2(resolve_java(), run, *options) as (port, _):
         check_capacity_and_reuse(port)
+        check_aborted_response(port, run / "server.log")
 
 
 if __name__ == "__main__":

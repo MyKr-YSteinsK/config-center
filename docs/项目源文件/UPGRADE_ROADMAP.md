@@ -18,6 +18,7 @@
 | 并发测量 | Plan19 定位了不同命名空间竞争同一 Java 条带锁的等待。Plan20 在原 B 组合成负载下验证 256 条带的吞吐为 64 条带的 2.40–2.57 倍。共享 revision 行的额外成本仍待归因。 [逐对数据和适用范围](../project/MYSQL_STRIPE_COMPARISON.md) |
 | Watch 限流与诊断 | Plan12 修复异步回包二次判定，Plan17 区分 CLI 终止的三个阶段，Plan46 实包用 CLI 的追踪号查出普通限流和等待位耗尽各自的服务端原因。 [Plan12](../project/CURRENT_STATE.md#config-plan12--2026-12-01) · [Plan17](../project/CURRENT_STATE.md#config-plan17--2026-12-01) · [Plan46](../project/CURRENT_STATE.md#config-plan46--2026-12-03) |
 | Watch 等待位回收 | Plan48 用实包分别触发分组与全服务的容量拒绝。提交、自然超时和提前断开后的名额均经下一条真实请求复用。提前断开的回收时机见实测。 [Plan48](../project/CURRENT_STATE.md#config-plan48--2026-12-03) |
+| Watch 断开日志 | Plan67 在实包中识别已确认的异步回包断连，保留一条带原追踪号的调试日志。以断开、重新登记和正常回包核对名额，保留真正的系统错误。 [实测记录](../project/CURRENT_STATE.md#config-plan67--2026-12-03) |
 | 恢复、启动与读回 | Plan13 已验证 V5 跨独立 MySQL 恢复及旧编号重放。Plan14 已验证空卷与保卷重建。Plan15 已验证启用 CRLF 转换的 Windows 检出直接构建和 HTTP 健康。 [Plan13](../project/CURRENT_STATE.md#config-plan13--2026-12-01) · [Plan14](../project/CURRENT_STATE.md#config-plan14--2026-12-01) · [Plan15](../project/CURRENT_STATE.md#config-plan15--2026-12-01) |
 | 客户端缓存落盘 | Plan16 验证独占临时文件和替换失败清理。Plan47 的实包在保存失败时联网读到 v2，服务不可读时重启仍用已保存的 v1。重新保存后可在重启时读回 v2，也验证了损坏文件的忽略和在线修复。多实例共用路径时，最后一次成功替换决定磁盘快照。 [Plan16](../project/CURRENT_STATE.md#config-plan16--2026-12-01) · [Plan47](../project/CURRENT_STATE.md#config-plan47--2026-12-03) |
 | CLI 观察变更 | Plan25/26 用同一 CLI 进程确认配置值 `10 → 20 → 10`，并独立读回旧编号重放后的当前值、历史和 revision。该场景已进入 CI。 [实包步骤](../../README.md#rehearse-a-configuration-change) · [Plan26 双作业 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/46828356542) |
@@ -87,7 +88,7 @@
 
 | 使用需求 | 最小投入与进入条件 |
 | --- | --- |
-| 订阅结束后的日志 | 用实包复现客户端退出时的异步回包连接重置。区分预期断连与实际处理失败，确认后收敛日志并核对正常回包和等待位释放。 |
+| 异步失败的追踪号 | 用受控故障让仍连接的 Watch 在异步阶段真实失败，核对响应头、错误正文和日志能否按原追踪号对上。有缺口时收窄修复并保留现有错误状态。 |
 | 多处 Java 代码开始重复接入 | 出现第二处独立用法时，先比较相同的读值、失败处理和更新逻辑，再决定是否提取内部组件。公开 SDK 的接口、依赖与版本承诺另审。 |
 | 人工写入频繁或出现新的容量瓶颈 | 有重复操作成本时评估带版本保存的管理 CLI。浏览器写入前单独决定身份和密钥边界。有可复现负载时再测具体等待，沿用固定数据和独立结果核对。 |
 

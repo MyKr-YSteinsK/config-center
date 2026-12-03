@@ -139,6 +139,8 @@ python -B config-center-server/src/test/fixtures/watch_rate_limit.py
 
 要检查等待名额和回收，构建服务端 JAR 后运行 `python -X utf8 -B config-center-server/src/test/fixtures/watch_capacity.py`。夹具在独立 H2 进程中设全服务 3 个名额，每组精确 `app/env` 2 个。它用真实 HTTP 先区分两种 429，再用 `config_center_watch_pending` 和 `config_center_watch_namespaces` 对照更新、自然超时、客户端提前断开与下一次入队。断开后可继续观察这两个数，直到该请求完成。测试输出记录实际回收耗时，服务日志位于 `target/watch-capacity-*/`。 [Plan48 实测](CURRENT_STATE.md#config-plan48--2026-12-03)
 
+Watch 在异步回包时遇到 Tomcat 确认的客户端断连，诊断日志级别为 `DEBUG`。将 `com.example.configcenter.exception.GlobalExceptionHandler` 设为 `DEBUG` 后，可用 `Watch response discarded after client disconnect` 和原请求追踪号查找。夹具还核对了连接重置后名额归零和下一条 Watch 的正常回包。其他处理失败沿用系统错误响应和日志。 [Plan67 实测](CURRENT_STATE.md#config-plan67--2026-12-03)
+
 ## Config-Plan11 MySQL 配置并发写入基线
 
 本节是 64 条带的历史实验。完整复跑使用 [Plan11 交付的源码及夹具](https://github.com/MyKr-YSteinsK/config-center/tree/d7788ff70d5de728673ff9ac3dbf0b200bdcecf8)。
