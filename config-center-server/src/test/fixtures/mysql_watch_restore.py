@@ -16,7 +16,7 @@ from urllib.parse import urlencode, urlsplit
 from identity_upgrade import CliProxy, backup, private_mysql, restore, wait_until
 from jar_process import resolve_java
 from mysql_watch_restart import (FIXTURE_KEY, LIMIT, MODE, check_snapshot, config_rows, server_process, sql_snapshot,
-                                 wait_for_watch_outage, watch_environment, watch_process)
+                                 stop_server_for_watch_outage, wait_for_watch_outage, watch_environment, watch_process)
 from standalone_cli import (CACHE_FILE, CLIENT_JAR, FEATURES, USER, config_value, pending_waiters, post_scoped,
                             wait_for_confirmed_round, wait_for_watch_progress)
 from write_outcome import CONFIGS, JAR, ROOT, MysqlReadback
@@ -166,7 +166,7 @@ def check_equal_revision(run, java, source, source_environment, target, target_e
             assert wait_for_confirmed_round(client, port, 4, old_rows, rounds=rounds, round_number=1,
                                             wait_for_next=True) == "etag-304"
             cached_before = cache.read_bytes()
-            stopped_at = time.monotonic()
+            stopped_at = stop_server_for_watch_outage(old_server)
 
         assert old_server.process.poll() is not None
         after_outage = wait_for_watch_outage(client, port, 4)
@@ -284,7 +284,7 @@ def exercise(run, source, source_environment, target, target_environment):
             assert wait_for_confirmed_round(client, port, 4, later_rows, rounds=3, round_number=1,
                                             wait_for_next=True) == "etag-304"
             cached_before = cache.read_bytes()
-            stopped_at = time.monotonic()
+            stopped_at = stop_server_for_watch_outage(old_server)
 
         assert old_server.process.poll() is not None, old_server.log
         wait_for_watch_outage(client, port, 4)

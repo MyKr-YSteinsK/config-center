@@ -14,6 +14,8 @@ Maven 通过服务端 113 项、客户端 132 项。新增测试覆盖一次 503
 
 首次 MySQL CI 已通过短故障，随后旧服务在关闭时完成了一轮 Watch。夹具按固定轮号选中了这条断连前的结果，提前结束了长断连检查。现从第一条真实断连日志之后开始观察。本机完整复跑通过，重连后补读 HTTP 200，空等一轮后收到了恢复库的 revision 5。 [首次 CI 日志](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47041149407/job/144029518099)
 
+第二轮 CI 在旧服务关闭时捕捉到截断的 HTTP 正文。客户端收到 `Premature EOF` 后终止，短故障验收通过。长断连夹具统一在 Watch 已登记时结束隔离应用进程，再确认监听端口拒绝连接。同库重启与双库演练均用同一批 JAR 在本机通过复跑。截断正文时的客户端错误分类作为单独的后续验收。 [第二轮 CI 日志](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47043092455/job/144036085439)
+
 ## Config-Plan53 · 2026-12-03
 
 用两套隔离 MySQL 8.0.46 验证整组 revision 相同、实际值不同时，命令行能否在同一 HTTP 地址切换后读到恢复库。审查基线 `3b66e1c0efb0b53ef2cda2c2681872dab32bde28`。本机使用 Windows、JDK 17.0.12、10 秒 Watch 和 120 秒恢复窗口。原库与恢复库都为 revision 4，通知模式分别为 v2 `compact` 和 v2 `quiet`。 [运行手册](RUNBOOK.md#mysql-较早备份恢复)

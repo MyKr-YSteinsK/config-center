@@ -110,6 +110,14 @@ def watch_process(java, run, env, port, *, scope, rounds, timeout):
     return LoggedProcess(command, run / "client.log", stage="MySQL Watch CLI", cwd=run, env=env, stop_timeout=10)
 
 
+def stop_server_for_watch_outage(server):
+    # End the fixture JVM while the poll is pending, before shutdown hooks can write a response.
+    stopped_at = time.monotonic()
+    server.process.kill()
+    server.wait(15)
+    return stopped_at
+
+
 def wait_for_watch_outage(client, port, revision):
     with socket.socket() as connection:
         connection.settimeout(1)
@@ -142,7 +150,7 @@ def exercise(run, sql, environment):
             source = wait_for_confirmed_round(client, port, 5, initial_rows, rounds=3, round_number=1, wait_for_next=True)
             assert source == "etag-304", source
             before_cache = cache.read_bytes()
-            stopped_at = time.monotonic()
+            stopped_at = stop_server_for_watch_outage(old_server)
 
         assert old_server.process.poll() is not None, old_server.log
         wait_for_watch_outage(client, port, 5)

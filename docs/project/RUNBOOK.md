@@ -472,7 +472,7 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 构建两个 JAR 后，用 JDK 17、Python 3.11+ 和 PATH 中的 `mysqld`、`mysql`、`mysqladmin` 运行 `python -X utf8 -B config-center-server/src/test/fixtures/mysql_watch_restart.py`。脚本自建独立 loopback MySQL 和专用非 root 账户。它只重启应用 JVM，并用原地址接回同一个 CLI。CI 运行同一场景，使用 MySQL 作业的专用测试实例。
 
-验收先确认整组 revision 5，再停旧服务等 CLI 报告实际断连。重启后核对两项当前值、历史和数据库版本，等待 CLI 用条件 GET 收到 HTTP 304，然后保存一次并确认 revision 6。夹具使用 10 秒 Watch 和 120 秒恢复窗口给两个 JVM 的启动和检查留出时间。应用默认恢复窗口见下节。日志和快照位于 `docs/delete/Config-Plan50/` 下本次生成的目录。 [同编号对照](CURRENT_STATE.md#config-plan53--2026-12-03)
+验收先确认整组 revision 5，在下一轮 Watch 已登记时直接停止测试应用进程，等待 CLI 报告实际断连。重启后核对两项当前值、历史和数据库版本，等待 CLI 用条件 GET 收到 HTTP 304，然后保存一次并确认 revision 6。夹具使用 10 秒 Watch 和 120 秒恢复窗口给两个 JVM 的启动和检查留出时间。应用默认恢复窗口见下节。日志和快照位于 `docs/delete/Config-Plan50/` 下本次生成的目录。 [同编号对照](CURRENT_STATE.md#config-plan53--2026-12-03)
 
 ### MySQL 较早备份恢复
 
@@ -484,7 +484,7 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 两库都到 revision 4 后，源库的通知模式为 `compact`，恢复库为 `quiet`。夹具先通过本机代理验证短故障。前两轮请求走源库，第 3 轮首次 Watch 请求收到一次受控 503，代理在内部重试前切到已启动的恢复库。重试和下一轮空等都收到相同的 revision。对照代理记录，CLI 只在有重试的一轮补读一次，并缓存 `quiet`。 [短故障验收](CURRENT_STATE.md#config-plan54--2026-12-03)
 
-随后用实际断连验证另一种等值切换。在原 HTTP 地址重新连上恢复库后，CLI 应补读一次列表、缓存 `quiet` 并继续从 4 等待。下一轮空等只轮询，再保存一笔后应确认 revision 5。SQL 备份、HTTP 响应、快照和日志写入 `docs/delete/Config-Plan54/` 下的本次目录。 [同编号恢复验收](CURRENT_STATE.md#config-plan53--2026-12-03)
+随后在 Watch 等待时直接停止测试应用进程，以真实连接中断验证另一种等值切换。在原 HTTP 地址重新连上恢复库后，CLI 应补读一次列表、缓存 `quiet` 并继续从 4 等待。下一轮空等只轮询，再保存一笔后应确认 revision 5。SQL 备份、HTTP 响应、快照和日志写入 `docs/delete/Config-Plan54/` 下的本次目录。 [同编号恢复验收](CURRENT_STATE.md#config-plan53--2026-12-03)
 
 ### 如何读懂进度和时间
 
