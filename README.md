@@ -485,6 +485,8 @@ After restoring an older backup, a successful write made after the backup can be
 
 The same request number can be used for separate flag saves in two environments. The export walkthrough checks each original receipt, the two flag histories and the resulting files after retrying both saves. [Same-number flag walkthrough](docs/project/RUNBOOK.md#两个环境用同一编号保存开关)
 
+After rolling a flag back, retrying the earlier numbered save returns its original receipt. A fresh evaluation and export use the current flag. [Rollback and prior receipt verification](docs/project/CURRENT_STATE.md#config-plan88--2026-12-04)
+
 The four write handlers share a web adapter for authorization, request numbers and response envelopes. Each service uses one persistence path for saves and rollbacks. The packaged rehearsal compares both builds against identical data and replays the baseline's four receipts on the same V5 database. [Write architecture](docs/project-map.md#numbered-writes) · [Compatibility rehearsal](docs/project/RUNBOOK.md#config-plan08-写入调用链对照)
 
 ### Follow a save in the history page

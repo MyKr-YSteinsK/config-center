@@ -55,7 +55,7 @@ jobs:
       - name: Verify per-environment deduplication in live and file exports
         run: python3 -B config-center-server/src/test/fixtures/export_environment_flags.py
 
-      - name: Verify same-number flag receipts across export environments
+      - name: Verify flag receipts across environments and after rollback
         run: python3 -B config-center-server/src/test/fixtures/export_environment_flags.py --numbered
 
       - name: Verify the exporter reports a closed result pipe to stderr

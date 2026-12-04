@@ -532,6 +532,8 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/export_environment_flags.py --numbered`。隔离 H2 中的开发和测试环境各用自己的写入密钥，在同一个请求编号下分别保存开启和关闭两种去重设置。待两次保存成功后生成文件，再交换顺序用各自原请求重试。夹具核对回执标头和返回数据、两边的版本历史，以及重试前后的文件内容。 [Plan87 实测](CURRENT_STATE.md#config-plan87--2026-12-04)
 
+同一命令继续把开发开关回滚至 v1 的关闭设置，保存为 v3，再重试旧的开启请求。比较原 v2 回执、开发环境当前 v3 和新的导出结果，并核对测试环境的历史与文件。生产操作时，通过开关列表确认当前值，通过原编号查询某次保存的结果。 [Plan88 实测](CURRENT_STATE.md#config-plan88--2026-12-04)
+
 ### 配置读取与去重同时故障
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-flag-first`。将场景换为 `export-config-first` 可交换恢复顺序。两组各自启动隔离 H2 和一个 Java 导出进程。代理只让配置列表和去重判断返回 503，Watch 通知仍会送达。夹具核对故障期的旧缓存和确认游标、只恢复一项时的输出，以及两项都恢复后自动用上最新设置。最后再改一次上限，确认同一进程继续收到更新。 [Plan79 实测](CURRENT_STATE.md#config-plan79--2026-12-04)

@@ -86,34 +86,61 @@ def numbered_exports(port, run, env, source, commands):
     saved = read_state(port, NUMBERED, since=1)
     expected_rows = {name: row["exports"] for name, row in saved.items()}
     first_files = file_exports("first-save", run, source, commands, env, expected_rows)
-    replays = {}
-    for name in reversed(SCOPES):
+
+    def replay(name):
         response = save(name)
         data = response.expect()
         assert response.replayed == "true" and response.trace and response.trace != receipts[name]["trace"], response
         assert data == receipts[name]["data"], (name, data, receipts[name])
-        replays[name] = {"trace": response.trace, "replayed": response.replayed, "data": data}
         print(f"{name} retry: HTTP {response.status}, replayed={response.replayed}, "
               f"trace={response.trace}; original v2 receipt returned.", flush=True)
+        return {"trace": response.trace, "replayed": response.replayed, "data": data}
 
-    assert len({row["trace"] for row in (*receipts.values(), *replays.values())}) == 4
+    replays = {name: replay(name) for name in reversed(SCOPES)}
     after = read_state(port, NUMBERED, since=1)
     assert after == saved, (saved, after)
     retried_files = file_exports("retry", run, source, commands, env, expected_rows)
     for name in SCOPES:
         assert read_rows(first_files[name]) == read_rows(retried_files[name]), name
         assert (run / f"{name}-first-save.jsonl").read_bytes() == first_files[name]
+
+    reason = "Restore original dev flag"
+    rollback = post_scoped(port, FEATURES + "/rollback", name=EXPORT_FLAG, targetVersion=1, reason=reason)
+    restored = rollback.expect()
+    assert rollback.trace and rollback.replayed is None
+    assert (restored["env"], restored["name"], restored["version"], restored["enabled"]) == (
+        SCOPES["dev"]["env"], EXPORT_FLAG, 3, False), restored
+    expected_history = {**NUMBERED, "dev": [(3, False, f"rollback-to=1, {reason}"), *NUMBERED["dev"]]}
+    rolled_back = read_state(port, expected_history, since=1)
+    assert [row["action"] for row in rolled_back["dev"]["history"]] == ["ROLLBACK", "UPSERT", "UPSERT"]
+    assert rolled_back["dev"]["history"][1:] == saved["dev"]["history"]
+    assert rolled_back["qa"] == saved["qa"] and rolled_back["dev"]["config"] == saved["dev"]["config"]
+    print(f"dev rollback: HTTP {rollback.status}, current v3 disabled, trace={rollback.trace}.", flush=True)
+
+    old_receipt = replay("dev")
+    final = read_state(port, expected_history, since=1)
+    assert final == rolled_back, (rolled_back, final)
+    final_files = file_exports("after-rollback-retry", run, source, commands, env,
+                               {name: row["exports"] for name, row in final.items()})
+    assert read_rows(final_files["qa"]) == read_rows(first_files["qa"])
+    assert all((run / f"{name}-first-save.jsonl").read_bytes() == contents for name, contents in first_files.items())
+    assert len({row["trace"] for row in (*receipts.values(), *replays.values(), old_receipt)}
+               | {rollback.trace}) == 6
     (run / "numbered-state.json").write_text(json.dumps(
-        {"number": NUMBER, "first": receipts, "retry": replays, "afterFirstWrite": saved, "afterRetry": after},
+        {"number": NUMBER, "first": receipts, "retry": replays, "afterFirstWrite": saved, "afterRetry": after,
+         "rollback": {"trace": rollback.trace, "data": restored}, "afterRollback": rolled_back,
+         "retryAfterRollback": old_receipt, "afterRollbackRetry": final},
         ensure_ascii=False, indent=2), encoding="utf-8")
     wait_until(lambda: pending_waiters(port) == 0, 8, "numbered export Watch slots to be released")
     print("PASS: two independent writes under the same number, two exact replays, no extra history, "
           "and identical parsed exports before and after replay.", flush=True)
+    print("PASS: retry after rollback returned enabled v2; current v3 and exports stayed disabled; qa stayed unchanged.",
+          flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--numbered", action="store_true", help="check same-number receipts across environments")
+    parser.add_argument("--numbered", action="store_true", help="check same-number receipts and replay after rollback")
     args = parser.parse_args()
     if not __debug__:
         parser.error("Run without Python optimization to keep the acceptance checks enabled.")
