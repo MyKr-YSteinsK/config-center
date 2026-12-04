@@ -1,7 +1,9 @@
 """Save a completed config-center CLI export as UTF-8 JSON Lines."""
 
 import argparse
+from codecs import BOM_UTF8
 from itertools import combinations
+import io
 import json
 from pathlib import Path
 import shutil
@@ -14,6 +16,7 @@ RESULT_PREFIX = b"Export result "
 
 
 def write_results(source, destination, diagnostics):
+    count = 0
     for line in source:
         if not line.startswith(RESULT_PREFIX):
             diagnostics.write(line)
@@ -22,6 +25,8 @@ def write_results(source, destination, diagnostics):
         if not isinstance(json.loads(payload.decode("utf-8")), dict):
             raise ValueError("Expected an export result object.")
         destination.write(payload + b"\n")
+        count += 1
+    return count
 
 
 def main():
@@ -50,9 +55,19 @@ def main():
                 diagnostics.write((message + "\n").encode("utf-8"))
                 print(message, file=sys.stderr)
                 return result.returncode if result.returncode > 0 else 128 - result.returncode
+            batches.seek(0)
+            # Skip only a complete BOM. Java still treats an incomplete UTF-8 sequence as input.
+            if batches.read(len(BOM_UTF8)) != BOM_UTF8:
+                batches.seek(0)
+            with io.TextIOWrapper(batches, encoding="utf-8", errors="replace") as lines:
+                expected = sum(1 for _ in lines)
             with tempfile.NamedTemporaryFile(dir=args.output.parent, prefix=".export-", delete=False) as destination:
                 staged = Path(destination.name)
-                write_results(captured, destination, diagnostics)
+                actual = write_results(captured, destination, diagnostics)
+                if actual != expected:
+                    message = f"Expected {expected} export results, received {actual}."
+                    diagnostics.write((message + "\n").encode("utf-8"))
+                    raise ValueError(message)
         staged.replace(args.output)
     except (OSError, ValueError) as error:
         print(f"Could not save export results: {error}", file=sys.stderr)

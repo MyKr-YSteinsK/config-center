@@ -491,8 +491,9 @@ def play_export_mixed(port, command, run, env, proxy):
 
 
 def play_export_jsonl(port, command, run, env):
-    created = write_config(port, value="3")
+    created = seed(port, "3")
     assert config_value(created.expect()) == (1, "3"), created
+    ordinary = [*command, "--demo.watch.enabled=false"]
     command = [*command, f"--demo.export.key={CONFIG_KEY}", "--demo.watch.timeoutSeconds=2"]
     source = run / "input.jsonl"
     output = run / "results.jsonl"
@@ -515,27 +516,46 @@ def play_export_jsonl(port, command, run, env):
     assert "Export policy " in log and "Export result " not in log, log
     assert [json.loads(line) for line in output.read_bytes().splitlines()] == [first, last]
 
-    source.write_bytes('["中文","é","中文","截断"]\n["missing end"\n["末尾"]'.encode("utf-8"))
+    source.write_bytes('["中文","é","中文","截断"]\r\n["missing end"\r\r\n["末尾"]'.encode("utf-8"))
     export("mixed", command, 0)
     saved = output.read_bytes()
-    assert [json.loads(line) for line in saved.splitlines()] == [first, error, last]
+    assert [json.loads(line) for line in saved.splitlines()] == [first, error, error, last]
     assert saved.startswith(b'{"') and b"\r" not in saved and "中文".encode("utf-8") in saved
-    assert saved.count(b"\n") == 3, saved
+    assert saved.count(b"\n") == 4, saved
+
+    log = export("ordinary-client", ordinary, 1)
+    assert "=== Config Center Client ===" in log and "Expected 4 export results, received 0." in log, log
+    assert output.read_bytes() == saved
+
+    result_line = 'Export result {"version":9,"ids":[]}'
+    for count in (1, 5):
+        incomplete = [sys.executable, "-c", f"print(({result_line!r} + '\\n') * {count}, end='')"]
+        log = export(f"result-count-{count}", incomplete, 1)
+        assert f"Expected 4 export results, received {count}." in log, log
+        assert output.read_bytes() == saved
 
     invalid_address = [arg for arg in command if not arg.startswith("--demo.baseUrl=")]
     log = export("failed-client", [*invalid_address, "--demo.baseUrl=missing-scheme"], 1)
     assert "Invalid --demo.baseUrl." in log and "Exporter exited with status 1" in log, log
     assert output.read_bytes() == saved
 
-    partial = [sys.executable, "-c", 'import sys; print(\'Export result {"version":9,"ids":[]}\'); sys.exit(7)']
+    partial = [sys.executable, "-c", f"import sys; print({result_line!r}); sys.exit(7)"]
     log = export("partial-output", partial, 7)
     assert 'Export result {"version":9,"ids":[]}' in log and "Exporter exited with status 7" in log, log
     assert output.read_bytes() == saved
+
+    for stage, content in (("empty", b""), ("bom-only", bytes.fromhex("efbbbf"))):
+        source.write_bytes(content)
+        export(stage, command, 0)
+        assert output.read_bytes() == b"", stage
+    source.write_bytes(bytes.fromhex("efbb"))
+    export("incomplete-bom", command, 0)
+    assert [json.loads(line) for line in output.read_bytes().splitlines()] == [error]
     assert not list(run.glob(".export-*")), run
     check_state(port, "After file exports", created, revision=1, versions=[(1, "3")])
     wait_until(lambda: pending_waiters(port) == 0, 8, "file exports to release Watch slots")
-    print("PASS: UTF-8 JSONL, per-batch error and continuation, real exit 1, partial output exit 7, "
-          "and unchanged published results after failure.", flush=True)
+    print("PASS: complete JSONL, preserved files on mismatches and child errors, and accepted empty or BOM-only input.",
+          flush=True)
 
 
 class FixtureReadProxy(CliProxy):
