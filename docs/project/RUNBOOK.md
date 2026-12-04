@@ -498,6 +498,10 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-retry-switch`。夹具暂缓首条评估失败的 503，先送入下一批，再调高导出上限并关闭去重。等 Watch 确认写入且读回新开关后放行。重试读到关闭的开关，当批按原上限输出 3 条，下一批按新上限输出 5 条。两批都保留重复 ID，各输出一次。 [Plan77 实测](CURRENT_STATE.md#config-plan77--2026-12-04)
 
+### 去重服务持续报错后恢复
+
+构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-breaker-recovery`。夹具让去重查询连续返回三次 503，并在第三次回包放行前上调导出上限。等 Watch 确认且本机缓存更新后，再核对原批次、暂停查询期间的一批，以及恢复后的两批。暂停期间没有发出去重查询，恢复后的两批各查一次。 [Plan78 实测](CURRENT_STATE.md#config-plan78--2026-12-04)
+
 ### 导出接收端提前关闭
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-closed-output`。夹具收到首批后关闭标准输出的读取端，再送入第二批。保持标准输入打开，检查退出码 1、标准错误中的 `ERROR: could not write export output`，以及隔离服务的 Watch 等待位归零。 [Plan75 实测](CURRENT_STATE.md#config-plan75--2026-12-04)

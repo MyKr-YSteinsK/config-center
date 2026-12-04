@@ -55,6 +55,9 @@ jobs:
       - name: Verify limit and flag changes before an export evaluation retry
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-retry-switch
 
+      - name: Verify exports while feature requests pause and after they recover
+        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-breaker-recovery
+
       - name: Verify exports during a configuration read outage and recovery
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-recovery
 

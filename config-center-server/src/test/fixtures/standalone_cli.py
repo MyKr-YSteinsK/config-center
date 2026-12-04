@@ -1067,6 +1067,97 @@ def play_export_retry_switch(port, java, isolated_jar, run, env):
     print("PASS: evaluation HTTP 200, 503, 200, 200; three ordered export results; exit 0.", flush=True)
 
 
+def play_export_breaker_recovery(port, java, isolated_jar, run, env):
+    evaluate_path = FEATURES + "/evaluate"
+    third_failure = threading.Event()
+    release_failure = threading.Event()
+
+    class HoldThirdFailure(FixtureReadProxy):
+        def response_headers(self, path, status, headers):
+            if path == evaluate_path and status == 503:
+                failures = sum(route == path and code == 503 for route, _, _, code in self.server.reads)
+                if failures == 3:
+                    third_failure.set()
+                    if not release_failure.wait(15):
+                        raise TimeoutError("Timed out holding the third evaluation failure")
+            return super().response_headers(path, status, headers)
+
+    created = write_config(port, value="3")
+    assert config_value(created.expect()) == (1, "3"), created
+    check_state(port, "Initial export limit", created, revision=1, versions=[(1, "3")])
+    flag = post_scoped(port, FEATURES, name=EXPORT_FLAG, enabled=True, rolloutPercentage=0, allowlist=[USER]).expect()
+    assert (flag["version"], flag["enabled"]) == (1, True), flag
+    query = {**SCOPE, "name": EXPORT_FLAG, "userId": USER}
+    evaluated = request(port, "GET", evaluate_path + "?" + urlencode(query)).expect()
+    assert (evaluated["enabled"], evaluated["bucket"]) == (True, -1), evaluated
+    decision = {field: evaluated[field] for field in ("enabled", "bucket", "decision")}
+    unique_ids = EXPORT_IDS[:6]
+    ids = [unique_ids[0], *unique_ids]
+    batch = {"userId": USER, "ids": ids}
+    control = {"version": 1, "ids": unique_ids[:3], "deduplication": decision}
+    failed = {"version": 1, "ids": ids[:3],
+              "deduplication": {"enabled": False, "error": "HTTP_503 after 3 attempts"}}
+    recovered = {"version": 2, "ids": unique_ids[:5], "deduplication": decision}
+
+    with read_proxy(port, evaluate_path, handler=HoldThirdFailure) as proxy:
+        command = client_command(java, isolated_jar, proxy.server_port)
+        command += [f"--demo.export.deduplicateFlag={EXPORT_FLAG}", "--demo.http.readTimeoutMs=20000"]
+        with export_session(command, run, env) as (child, events):
+            read_export_event(child, events, b"Export policy ", expected={"version": 1, "limit": 3})
+            wait_for_watch_progress(child, events, "Watch round ",
+                                    "observedRevision=1, confirmedCursor=1, pendingSync=false")
+            check_export_batch(child, events, "Before evaluation outage", control, batch=batch)
+            wait_until(lambda: pending_waiters(port) == 1, 10, "exporter's next Watch to register")
+            cache = isolated_jar.parent / CACHE_FILE
+            old_tag = cached_etag(cache, (1, "3"))
+            try:
+                proxy.block_reads.set()
+                send_export_batch(child, batch)
+                assert third_failure.wait(12), f"Third evaluation did not reach the proxy. Log: {child.log}"
+                print("Two failures reached the exporter; the third reply is held.", flush=True)
+                updated = write_config(port, value="5", expectedVersion=1)
+                assert config_value(updated.expect()) == (2, "5"), updated
+                wait_for_watch_progress(child, events, "Watch round ",
+                                        "observedRevision=2, confirmedCursor=2, pendingSync=false, source=http-200")
+                assert cached_etag(cache, (2, "5")) != old_tag
+                send_export_batch(child, batch)
+            finally:
+                release_failure.set()
+
+            result = read_export_event(child, events, b"Export result ")
+            assert result == failed, (result, child.log)
+            print(f"Exhausted three evaluation attempts: {result}", flush=True)
+            paused = read_export_event(child, events, b"Export result ")
+            error = paused["deduplication"].get("error", "")
+            opened = re.fullmatch(r"CIRCUIT_OPEN: state=OPEN, failures=3, openUntilMs=(\d+)", error)
+            assert opened and paused == {"version": 2, "ids": ids[:5],
+                                         "deduplication": {"enabled": False, "error": error}}, (paused, child.log)
+            attempts = [code for route, _, _, code in proxy.reads if route == evaluate_path]
+            assert attempts == [200, 503, 503, 503], attempts
+            print(f"During the five-second pause, the next batch made no evaluation request: {paused}", flush=True)
+
+            proxy.block_reads.clear()
+            remaining = int(opened[1]) / 1000 - time.time()
+            assert remaining <= 5, (remaining, paused)
+            time.sleep(max(0, remaining) + 0.05)
+            check_export_batch(child, events, "First batch after evaluation recovered", recovered, batch=batch)
+            check_export_batch(child, events, "Following healthy batch", recovered, batch=batch)
+        evaluations = [read for read in proxy.reads if read[0] == evaluate_path]
+
+    params = {field: [value] for field, value in query.items()}
+    assert evaluations == [(evaluate_path, params, None, code) for code in (200, 503, 503, 503, 200, 200)], evaluations
+    prefix = "Export result "
+    results = [json.loads(line.removeprefix(prefix)) for line in child.log.read_text(encoding="utf-8").splitlines()
+               if line.startswith(prefix)]
+    assert results == [control, failed, paused, recovered, recovered], (results, child.log)
+    check_state(port, "After evaluation recovered", updated, revision=2, versions=[(2, "5"), (1, "3")])
+    history = request(port, "GET", FEATURES + "/history?" + urlencode({**SCOPE, "name": EXPORT_FLAG})).expect()
+    assert [(row["version"], row["enabled"]) for row in history] == [(1, True)], history
+    wait_until(lambda: pending_waiters(port) == 0, 8, "export breaker recovery to release its Watch waiter")
+    print("PASS: three HTTP 503 replies, no request during the pause, two successful evaluations after recovery, "
+          "five export results and exit 0.", flush=True)
+
+
 @contextmanager
 def serve_local_h2(java, run, *server_options):
     excluded = ("SPRING_", "SERVER_", "SECURITY_", "LOGGING_", "MANAGEMENT_", "RATE_LIMIT_", "CONFIG_WATCH_",
@@ -1089,7 +1180,7 @@ def main():
     parser.add_argument("--scenario", choices=("smoke", "config-change", "cache-recovery",
                                                 "export", "export-mixed", "export-recovery", "export-startup", "export-startup-304",
                                                 "export-limit-repair", "export-limit-switch", "export-retry-switch",
-                                                "export-closed-output",
+                                                "export-breaker-recovery", "export-closed-output",
                                                 "export-rollout"),
                         default="smoke",
                         help="exercise standalone reads, cache recovery, watched changes, or exports")
@@ -1128,6 +1219,8 @@ def main():
             play_export_limit_switch(port, java, isolated_jar, run, env)
         elif args.scenario == "export-retry-switch":
             play_export_retry_switch(port, java, isolated_jar, run, env)
+        elif args.scenario == "export-breaker-recovery":
+            play_export_breaker_recovery(port, java, isolated_jar, run, env)
         elif args.scenario == "export-mixed":
             with read_proxy(port) as proxy:
                 play_export_mixed(port, client_command(java, isolated_jar, proxy.server_port), run, env, proxy)
