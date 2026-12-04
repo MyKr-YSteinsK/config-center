@@ -502,13 +502,15 @@ def play_export_jsonl(port, command, run, env):
     first = {"version": 1, "ids": ["中文", "é", "中文"]}
     last = {"version": 1, "ids": ["末尾"]}
 
-    def export(stage, child_command, code):
+    def export(stage, child_command, code, *, error_text=None):
         diagnostics = run / f"export-jsonl-{stage}.log"
         process = subprocess.run(
             [sys.executable, "-B", str(wrapper), "--input", str(source), "--output", str(output),
              "--log", str(diagnostics), "--", *child_command],
-            cwd=run, env=env, capture_output=True, timeout=55, check=False)
+            cwd=run, env={**env, "PYTHONIOENCODING": "utf-8"}, capture_output=True, timeout=55, check=False)
         assert process.returncode == code and not process.stdout, (stage, process, diagnostics)
+        if error_text is not None:
+            assert error_text in process.stderr.decode("utf-8"), (stage, process, diagnostics)
         return diagnostics.read_text(encoding="utf-8")
 
     source.write_bytes('["中文","é","中文","截断"]\n["末尾"]'.encode("utf-8-sig"))
@@ -544,6 +546,36 @@ def play_export_jsonl(port, command, run, env):
     assert 'Export result {"version":9,"ids":[]}' in log and "Exporter exited with status 7" in log, log
     assert output.read_bytes() == saved
 
+    source.write_bytes('["中文","é","中文","截断"]\n["末尾"]'.encode("utf-8"))
+    replacement_error = f"Could not replace results file {output}"
+    with ExitStack() as release:
+        prior = output
+        if os.name == "nt":
+            holder_log = run / "result-holder.log"
+            holder_script = ('import sys\nwith open(sys.argv[1], "rb"):\n'
+                             '    print("held", flush=True)\n    sys.stdin.buffer.read(1)')
+            holder = release.enter_context(LoggedProcess(
+                [sys.executable, "-B", "-c", holder_script, str(output)], holder_log, stage="result file holder",
+                cwd=run, env=env, stop_timeout=5, stdin=subprocess.PIPE))
+            wait_until(lambda: b"held" in holder_log.read_bytes(), 5, "results file to be held")
+        else:
+            prior = run / "previous-results.jsonl"
+            output.rename(prior)
+            release.callback(prior.rename, output)
+            output.mkdir()
+            release.callback(output.rmdir)
+        log = export("replace", command, 1, error_text=replacement_error)
+        assert replacement_error in log and "Export policy " in log, log
+        assert prior.read_bytes() == saved and not list(run.glob(".export-*"))
+        if os.name == "nt":
+            assert "close it before retrying" in log and holder.process.poll() is None
+            holder.process.stdin.close()
+            assert holder.wait(5) == 0
+    assert output.read_bytes() == saved
+    log = export("replace", command, 0)
+    assert log.count(replacement_error) == 1, log
+    assert [json.loads(line) for line in output.read_bytes().splitlines()] == [first, last]
+
     for stage, content in (("empty", b""), ("bom-only", bytes.fromhex("efbbbf"))):
         source.write_bytes(content)
         export(stage, command, 0)
@@ -554,8 +586,8 @@ def play_export_jsonl(port, command, run, env):
     assert not list(run.glob(".export-*")), run
     check_state(port, "After file exports", created, revision=1, versions=[(1, "3")])
     wait_until(lambda: pending_waiters(port) == 0, 8, "file exports to release Watch slots")
-    print("PASS: complete JSONL, preserved files on mismatches and child errors, and accepted empty or BOM-only input.",
-          flush=True)
+    print("PASS: complete JSONL, preserved files on failures, successful retry after a blocked replacement, "
+          "and accepted empty or BOM-only input.", flush=True)
 
 
 class FixtureReadProxy(CliProxy):

@@ -506,7 +506,9 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 用现有 CLI 处理 UTF-8 输入。Java 正常退出且结果数与输入批次数一致后，辅助脚本发布结果文件。输入按 Java 的规则跳过开头的一个 BOM，识别 CR、LF 和 CRLF，空白行也算一批。真正的空输入可以发布空结果。初次运行可新建结果文件，后续成功会替换旧结果。脚本将诊断追加到所选日志。程序退出失败或结果缺少、多出时，返回非零并保留旧文件。下游先检查退出码，成功后再检查每条结果的顶层 `error`。 [命令示例](../../README.md#save-export-results-for-another-program)
 
-构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-jsonl`。复验包括空输入、正常多批、坏行后的继续处理、程序退出非零，以及退出 0 但结果数量不符。 [Plan82 实测](CURRENT_STATE.md#config-plan82--2026-12-04)
+如果替换结果文件失败，终端和诊断日志会标出目标路径，原文件保留。Windows 上关闭正在使用该文件的程序后，可用同一份输入重跑。日志追加本次记录，判断重跑结果时先看本次退出码。
+
+构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-jsonl`。复验包括空输入、正常多批、坏行、结果数量不符和目标路径阻断后重跑。Windows 使用独立进程持有旧文件，Linux 使用目标路径是目录的对照。 [Plan82 计数实测](CURRENT_STATE.md#config-plan82--2026-12-04) · [Plan83 替换实测](CURRENT_STATE.md#config-plan83--2026-12-04)
 
 ### 配置读取与去重同时故障
 

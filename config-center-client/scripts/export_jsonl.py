@@ -68,7 +68,16 @@ def main():
                     message = f"Expected {expected} export results, received {actual}."
                     diagnostics.write((message + "\n").encode("utf-8"))
                     raise ValueError(message)
-        staged.replace(args.output)
+        try:
+            staged.replace(args.output)
+        except OSError as error:
+            message = f"Could not replace results file {args.output} ({error.strerror or error})."
+            if isinstance(error, PermissionError):
+                message += " If another program is using the file, close it before retrying."
+            print(message, file=sys.stderr)
+            with args.log.open("ab") as diagnostics:
+                diagnostics.write((message + "\n").encode("utf-8"))
+            return 1
     except (OSError, ValueError) as error:
         print(f"Could not save export results: {error}", file=sys.stderr)
         return 1

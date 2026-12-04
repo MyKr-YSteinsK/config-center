@@ -34,6 +34,7 @@
 | 把导出结果交给下游程序 | Plan80 用辅助脚本将结果保存为 UTF-8 JSONL。混合输入保留批次错误和后续成功结果。进程失败时保留此前发布的文件和本次诊断。 [实测记录](../project/CURRENT_STATE.md#config-plan80--2026-12-04) |
 | 从空库演示到文件交付 | Plan81 在两版 PowerShell 从空库各生成两份结果，按原序写出 3 条和 5 条。独立 HTTP 读回核对版本及原因。 [演示入口](../project/DEMO.md#从空库导出两份结果文件) |
 | 导出文件缺少批次时的保护 | Plan82 复现程序退出 0 却用空文件或部分结果覆盖原文件。辅助脚本发布前核对批次数，失败时保留此前结果。 [实测记录](../project/CURRENT_STATE.md#config-plan82--2026-12-04) |
+| 导出目标文件被占用 | Plan83 在 Windows 由独立进程持有旧文件，确认替换失败时保留原文件，释放后同命令发布完整结果。替换失败的目标路径和原因同步写入诊断日志。 [实测记录](../project/CURRENT_STATE.md#config-plan83--2026-12-04) |
 | 恢复、启动与读回 | Plan13 已验证 V5 跨独立 MySQL 恢复及旧编号重放。Plan14 已验证空卷与保卷重建。Plan15 已验证启用 CRLF 转换的 Windows 检出直接构建和 HTTP 健康。 [Plan13](../project/CURRENT_STATE.md#config-plan13--2026-12-01) · [Plan14](../project/CURRENT_STATE.md#config-plan14--2026-12-01) · [Plan15](../project/CURRENT_STATE.md#config-plan15--2026-12-01) |
 | 客户端缓存落盘 | Plan16 验证独占临时文件和替换失败清理。Plan47 的实包在保存失败时联网读到 v2，服务不可读时重启仍用已保存的 v1。重新保存后可在重启时读回 v2，也验证了损坏文件的忽略和在线修复。多实例共用路径时，最后一次成功替换决定磁盘快照。 [Plan16](../project/CURRENT_STATE.md#config-plan16--2026-12-01) · [Plan47](../project/CURRENT_STATE.md#config-plan47--2026-12-03) |
 | CLI 观察变更 | Plan25/26 用同一 CLI 进程确认配置值 `10 → 20 → 10`，并独立读回旧编号重放后的当前值、历史和 revision。该场景已进入 CI。 [实包步骤](../../README.md#rehearse-a-configuration-change) · [Plan26 双作业 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/46828356542) |
@@ -103,7 +104,7 @@
 
 | 使用需求 | 最小投入与进入条件 |
 | --- | --- |
-| 导出目标文件被占用 | 在 Windows 用独立进程占用已有结果，核对替换失败时的退出码、诊断和旧文件。释放后用同一输入重跑，核对可完整发布。 |
+| 多次导出同时发布 | 用两份可区分的输入并行导出。核对共用目标时可读到的总是一次完整结果，分别使用独立目标时两份结果都能发布，并能按日志追查各进程。 |
 | 多处 Java 代码开始重复接入 | 出现第二处独立用法时，先比较相同的读值、失败处理和更新逻辑，再决定是否提取内部组件。公开 SDK 的接口、依赖与版本承诺另审。 |
 | 人工写入频繁或出现新的容量瓶颈 | 有重复操作成本时评估带版本保存的管理 CLI。浏览器写入前单独决定身份和密钥边界。有可复现负载时再测具体等待，沿用固定数据和独立结果核对。 |
 
