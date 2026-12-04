@@ -421,6 +421,8 @@ Give parallel exports separate result and log files when you need to keep both r
 
 To see two exports from the same input, start with an empty H2 database, save a limit of 3, then raise it to 5. The walkthrough compares the two result files and their configuration history. [File export walkthrough in Chinese](docs/project/DEMO.md#从空库导出两份结果文件)
 
+Two environments can use the same export key with their own limits. The isolated walkthrough compares live subscriptions and exported files after changing just the development environment. [Environment isolation verification](docs/project/RUNBOOK.md#按环境交付导出文件)
+
 ### Export during a configuration read outage
 
 After building both JARs, run the recovery scenario from the repository root:

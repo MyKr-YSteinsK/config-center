@@ -49,6 +49,9 @@ jobs:
       - name: Verify independent and shared destinations for parallel exports
         run: python3 -B config-center-server/src/test/fixtures/export_parallel.py
 
+      - name: Verify environment isolation for live and file exports
+        run: python3 -B config-center-server/src/test/fixtures/export_environments.py
+
       - name: Verify the exporter reports a closed result pipe to stderr
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-closed-output
 
@@ -102,6 +105,7 @@ jobs:
           path: |
             target/standalone-cli-*/*.log
             target/export-parallel-*/**/*.log
+            target/export-environments-*/**/*.log
             target/interview-demo-*/*.log
             target/cli-response-body-*/*/client.log
             target/cli-response-body-*/*/requests.json

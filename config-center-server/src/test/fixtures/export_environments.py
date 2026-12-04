@@ -1,0 +1,164 @@
+"""Verify live and file exports from two environments on one packaged server."""
+
+from contextlib import ExitStack
+import json
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+from urllib.parse import urlencode
+
+from identity_upgrade import wait_until
+from jar_process import LoggedProcess, resolve_java
+from standalone_cli import (
+    CACHE_FILE, CLIENT_JAR, CONFIG_KEY, SCOPE, cached_etag, check_export_batch, client_command,
+    config_value, export_session, pending_waiters, post_scoped, read_export_event, serve_local_h2,
+    wait_for_watch_progress, write_config,
+)
+from write_outcome import CONFIGS, ROOT, request
+
+
+WRAPPER = ROOT / "config-center-client/scripts/export_jsonl.py"
+SCOPES = {"dev": SCOPE, "qa": {**SCOPE, "env": "qa"}}
+QA_KEY = "fixture-qa-only"
+BATCHES = [
+    ["record-3", "中文", "record-1", "é", "record-2", "record-4"],
+    ["last-6", "last-4", "last-6", "last-1", "last-3", "last-2"],
+]
+BEFORE = {"dev": (1, 2), "qa": (1, 4)}
+AFTER = {**BEFORE, "dev": (2, 5)}
+
+
+def rows_for(policy):
+    version, limit = policy
+    return [{"version": version, "ids": batch[:limit]} for batch in BATCHES]
+
+
+def read_rows(contents):
+    return [json.loads(line) for line in contents.splitlines()]
+
+
+def read_scope(port, name, *, versions, since):
+    scope = SCOPES[name]
+    query = urlencode(scope)
+    current = request(port, "GET", f"{CONFIGS}/{CONFIG_KEY}?{query}").expect()
+    listing = request(port, "GET", f"{CONFIGS}?{query}").expect()
+    history = request(port, "GET", f"{CONFIGS}/history?{query}&key={CONFIG_KEY}").expect()
+    watch = request(port, "GET", f"{CONFIGS}/watch?{query}&sinceVersion={since}&timeoutSeconds=1").expect()
+    expected = [(version, str(limit)) for version, limit in versions]
+    revision = versions[0][0]
+    assert {field: current[field] for field in ("app", "env", "key")} == {**scope, "key": CONFIG_KEY}, current
+    assert config_value(current) == expected[0] and listing == [current], (listing, current)
+    assert [config_value(row) for row in history] == expected, history
+    assert watch == {"changed": revision > since, "latestVersion": revision}, watch
+    return {"current": current, "history": history, "watch": watch}
+
+
+def file_exports(stage, run, source, commands, env, policies):
+    outputs = {}
+    with ExitStack() as processes:
+        running = {}
+        for name, command in commands.items():
+            output = run / f"{name}-{stage}.jsonl"
+            outputs[name] = output
+            diagnostics = run / f"{name}-{stage}.log"
+            args = [sys.executable, "-B", str(WRAPPER), "--input", str(source),
+                    "--output", str(output), "--log", str(diagnostics), "--", *command,
+                    f"--demo.export.key={CONFIG_KEY}", "--demo.watch.timeoutSeconds=2"]
+            running[name] = processes.enter_context(LoggedProcess(
+                args, run / f"{name}-{stage}-wrapper.log", stage=f"{stage} export for {name}",
+                cwd=run, env=env, stop_timeout=10))
+        for name, child in running.items():
+            assert child.wait(50) == 0, child.log
+            assert read_rows(outputs[name].read_bytes()) == rows_for(policies[name]), name
+    print(f"{stage} files: dev v{policies['dev'][0]} / {policies['dev'][1]} IDs per batch, "
+          f"qa v{policies['qa'][0]} / {policies['qa'][1]} IDs per batch.", flush=True)
+    return {name: output.read_bytes() for name, output in outputs.items()}
+
+
+def live_update(port, run, env, java, jar):
+    homes = {name: run / f"live-{name}" for name in SCOPES}
+    with ExitStack() as processes:
+        clients = {}
+        for name, home in homes.items():
+            home.mkdir()
+            command = client_command(java, jar, port, scope=SCOPES[name], home=home)
+            clients[name] = processes.enter_context(export_session(command, home, env))
+        for name, (child, events) in clients.items():
+            _, limit = BEFORE[name]
+            read_export_event(child, events, b"Export policy ", expected={"version": 1, "limit": limit})
+            wait_for_watch_progress(child, events, "Watch round ",
+                                    "observedRevision=1, confirmedCursor=1, pendingSync=false")
+            check_export_batch(child, events, f"{name} before save", rows_for(BEFORE[name])[0], batch=BATCHES[0])
+        wait_until(lambda: pending_waiters(port) == 2, 10, "both environment watchers to register")
+        dev_cache = homes["dev"] / CACHE_FILE
+        old_tag = cached_etag(dev_cache, (1, "2"))
+        qa_cache = homes["qa"] / CACHE_FILE
+        cached_etag(qa_cache, (1, "4"))
+        qa_before = qa_cache.read_bytes()
+
+        updated = write_config(port, value="5", expectedVersion=1, reason="Only update dev").expect()
+        assert config_value(updated) == (2, "5"), updated
+        wait_for_watch_progress(*clients["dev"], "Watch round ",
+                                "observedRevision=2, confirmedCursor=2, pendingSync=false, source=http-200")
+        assert cached_etag(dev_cache, (2, "5")) != old_tag
+        qa_child, _ = clients["qa"]
+        idle = "watch result: changed=false, latestVersion=1, observedRevision=1, confirmedCursor=1, pendingSync=false"
+        qa_idle_count = qa_child.log.read_text(encoding="utf-8").count(idle)
+        wait_until(lambda: qa_child.log.read_text(encoding="utf-8").count(idle) > qa_idle_count,
+                   10, "qa to finish an idle Watch after the dev save")
+        assert qa_cache.read_bytes() == qa_before, qa_cache
+        for name, (child, events) in clients.items():
+            check_export_batch(child, events, f"{name} after save", rows_for(AFTER[name])[0], batch=BATCHES[0])
+    print("Live exporters: dev confirmed revision 2; qa completed a later idle round at revision 1.", flush=True)
+
+
+def main():
+    if not __debug__:
+        raise SystemExit("Run without Python optimization to keep the acceptance checks enabled.")
+    target = ROOT / "target"
+    target.mkdir(exist_ok=True)
+    run = Path(tempfile.mkdtemp(prefix="export-environments-", dir=target))
+    print(f"Logs: {run}", flush=True)
+    jar = run / CLIENT_JAR.name
+    shutil.copyfile(CLIENT_JAR, jar)
+    source = run / "input.jsonl"
+    source.write_text("".join(json.dumps(batch, ensure_ascii=False) + "\n" for batch in BATCHES), encoding="utf-8")
+    qa = SCOPES["qa"]
+    java = resolve_java()
+    with serve_local_h2(java, run, f"--security.api-keys[1].key={QA_KEY}",
+                        f"--security.api-keys[1].app={qa['app']}", f"--security.api-keys[1].env={qa['env']}") as (port, env):
+        first_dev = write_config(port, value="2", reason="Dev initial limit").expect()
+        first_qa = post_scoped(port, CONFIGS, scope=qa, api_key=QA_KEY, key=CONFIG_KEY, value="4",
+                               reason="QA initial limit").expect()
+        assert config_value(first_dev) == (1, "2") and config_value(first_qa) == (1, "4")
+        baseline = {name: read_scope(port, name, versions=[policy], since=0) for name, policy in BEFORE.items()}
+        (run / "before-state.json").write_text(json.dumps(baseline, indent=2), encoding="utf-8")
+        commands = {}
+        for name, scope in SCOPES.items():
+            home = run / f"file-{name}"
+            home.mkdir()
+            commands[name] = client_command(java, jar, port, scope=scope, home=home)
+        before_files = file_exports("before", run, source, commands, env, BEFORE)
+        wait_until(lambda: pending_waiters(port) == 0, 8, "first file exporters to release Watch slots")
+        live_update(port, run, env, java, jar)
+        wait_until(lambda: pending_waiters(port) == 0, 8, "both live exporters to release Watch slots")
+        after_files = file_exports("after", run, source, commands, env, AFTER)
+        assert read_rows(after_files["qa"]) == read_rows(before_files["qa"])
+        assert all((run / f"{name}-before.jsonl").read_bytes() == contents for name, contents in before_files.items())
+        state = {
+            "dev": read_scope(port, "dev", versions=[AFTER["dev"], BEFORE["dev"]], since=1),
+            "qa": read_scope(port, "qa", versions=[AFTER["qa"]], since=1),
+        }
+        assert state["qa"]["current"] == baseline["qa"]["current"]
+        assert state["qa"]["history"] == baseline["qa"]["history"]
+        assert [row["reason"] for row in state["dev"]["history"]] == ["Only update dev", "Dev initial limit"]
+        (run / "after-state.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
+        wait_until(lambda: pending_waiters(port) == 0, 8, "remaining file exporters to release Watch slots")
+        assert not list(run.glob(".export-*")), run
+    print("PASS: separate files, preserved qa cache and history, independent Watch revisions, all exporters exited 0.",
+          flush=True)
+
+
+if __name__ == "__main__":
+    main()

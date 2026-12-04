@@ -516,6 +516,12 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/export_parallel.py`。每组两个 Java 进程都先完成导出，夹具暂缓辅助脚本的文件替换。三组分别核对独立路径、共用路径先交付 2 批和共用路径先交付 3 批。每次替换后按字节对照实际文件，并核对各自的诊断和等待位回收。 [Plan84 实测](CURRENT_STATE.md#config-plan84--2026-12-04)
 
+### 按环境交付导出文件
+
+构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/export_environments.py`。隔离 H2 为同一个应用的 `dev` 和 `qa` 各保存同名配置。先用同一份输入生成两份文件，再让两个 Java 客户端持续订阅，只把开发环境的上限从 2 改到 5。测试环境继续用上限 4。最后复跑文件导出，浏览两边的历史、订阅进度和实际 ID。 [Plan85 实测](CURRENT_STATE.md#config-plan85--2026-12-04)
+
+使用辅助脚本时，为每个环境传入相应的 `--demo.env`，并给结果和诊断分配独立路径。每行结果的 `version` 属于该环境的配置项。
+
 ### 配置读取与去重同时故障
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-flag-first`。将场景换为 `export-config-first` 可交换恢复顺序。两组各自启动隔离 H2 和一个 Java 导出进程。代理只让配置列表和去重判断返回 503，Watch 通知仍会送达。夹具核对故障期的旧缓存和确认游标、只恢复一项时的输出，以及两项都恢复后自动用上最新设置。最后再改一次上限，确认同一进程继续收到更新。 [Plan79 实测](CURRENT_STATE.md#config-plan79--2026-12-04)
