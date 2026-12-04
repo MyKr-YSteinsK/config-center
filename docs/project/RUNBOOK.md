@@ -534,6 +534,8 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 同一命令继续把开发开关回滚至 v1 的关闭设置，保存为 v3，再重试旧的开启请求。比较原 v2 回执、开发环境当前 v3 和新的导出结果，并核对测试环境的历史与文件。生产操作时，通过开关列表确认当前值，通过原编号查询某次保存的结果。 [Plan88 实测](CURRENT_STATE.md#config-plan88--2026-12-04)
 
+随后带正确的前置版本 v3，把开发环境的全量去重设置发到原编号。服务返回 HTTP `409` 和业务码 `4091`，旧回执仍可取回，历史和导出保持一致。只换一个新编号再提交相同的请求体，保存 v4。两批开发数据各去重为 4 条，测试环境两批仍各有 5 条。 [Plan90 实测](CURRENT_STATE.md#config-plan90--2026-12-04)
+
 ### 配置读取与去重同时故障
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-flag-first`。将场景换为 `export-config-first` 可交换恢复顺序。两组各自启动隔离 H2 和一个 Java 导出进程。代理只让配置列表和去重判断返回 503，Watch 通知仍会送达。夹具核对故障期的旧缓存和确认游标、只恢复一项时的输出，以及两项都恢复后自动用上最新设置。最后再改一次上限，确认同一进程继续收到更新。 [Plan79 实测](CURRENT_STATE.md#config-plan79--2026-12-04)

@@ -487,6 +487,8 @@ The same request number can be used for separate flag saves in two environments.
 
 After rolling a flag back, retrying the earlier numbered save returns its original receipt. A fresh evaluation and export use the current flag. [Interview walkthrough and result files](docs/project/INTERVIEW.md#演示回滚后的旧回执与当前导出)
 
+The walkthrough also sends a new flag setting under the old number. The service returns `409` and exports keep using the current setting. Sending the same new setting under a fresh number saves it and updates the export. [Number-conflict rehearsal](docs/project/RUNBOOK.md#两个环境用同一编号保存开关)
+
 The four write handlers share a web adapter for authorization, request numbers and response envelopes. Each service uses one persistence path for saves and rollbacks. The packaged rehearsal compares both builds against identical data and replays the baseline's four receipts on the same V5 database. [Write architecture](docs/project-map.md#numbered-writes) · [Compatibility rehearsal](docs/project/RUNBOOK.md#config-plan08-写入调用链对照)
 
 ### Follow a save in the history page

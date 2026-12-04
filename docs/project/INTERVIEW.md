@@ -44,3 +44,5 @@ python -X utf8 -B config-center-server/src/test/fixtures/export_environment_flag
 | 并排打开 `dev-first-save.jsonl` 和 `dev-after-rollback-retry.jsonl` | 第一行都是试点用户的同一批数据。开关开启时去重后导出 4 条，回滚后保留重复项并导出 5 条。测试环境的对应文件始终为 5 条。 |
 
 需要指出原始证据时，打开 `numbered-state.json`。其中 `retryAfterRollback.data` 是开启的 v2 回执，`afterRollbackRetry.dev.flag` 是当前关闭的 v3，旁边的 `history` 只有三条。文件行里的 `version` 对应导出上限，这次两边的上限都是第 1 版。 [实测记录](CURRENT_STATE.md#config-plan89--2026-12-04)
+
+继续演示时，可以对照 `dev-conflict.jsonl` 和 `dev-fresh-number.jsonl`。复用旧编号提交全量去重被拒绝，两批各留 5 条。只换新编号后保存 v4，两批各去重为 4 条。 `changedIntent` 保留了拒绝响应、原回执和新版本。 [实测记录](CURRENT_STATE.md#config-plan90--2026-12-04)

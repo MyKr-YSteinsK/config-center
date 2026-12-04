@@ -32,7 +32,7 @@ NUMBER = "two-environments-flag-save"
 NUMBERED = {**AFTER, "qa": [(2, False, "Keep QA disabled"), *BEFORE["qa"]]}
 
 
-def read_state(port, expected, *, since):
+def read_state(port, expected, *, since, dev_rollout=0):
     state = {}
     for name, scope in SCOPES.items():
         query = urlencode(scope)
@@ -40,16 +40,17 @@ def read_state(port, expected, *, since):
         history = request(port, "GET", FEATURES + "/history?" + urlencode({**scope, "name": EXPORT_FLAG})).expect()
         assert [(entry["version"], entry["enabled"], entry["reason"]) for entry in history] == expected[name], history
         version, enabled, _ = expected[name][0]
-        flag = {**scope, **FLAG, "version": version, "enabled": enabled}
+        rollout = dev_rollout if name == "dev" else 0
+        flag = {**scope, **FLAG, "version": version, "enabled": enabled, "rolloutPercentage": rollout}
         assert {field: current[field] for field in flag} == flag, current
         rows = []
         for user in USERS:
             params = urlencode({**scope, "name": EXPORT_FLAG, "userId": user})
             decision = request(port, "GET", FEATURES + "/evaluate?" + params).expect()
-            allowed = enabled and user == PILOT
+            allowed = enabled and (user == PILOT or rollout == 100)
             assert (decision["name"], decision["userId"], decision["enabled"]) == (EXPORT_FLAG, user, allowed), decision
             bucket = decision["bucket"]
-            assert (-1 == bucket if allowed or not enabled else 0 <= bucket < 100), decision
+            assert (bucket == -1 if user == PILOT or not enabled else 0 <= bucket < 100), decision
             rows.append({"version": 1, "ids": DEDUPLICATED if allowed else IDS[:5],
                          "deduplication": {key: decision[key] for key in ("enabled", "bucket", "decision")}})
         state[name] = {"flag": current, "history": history, "exports": rows,
@@ -126,10 +127,48 @@ def numbered_exports(port, run, env, source, commands):
     assert all((run / f"{name}-first-save.jsonl").read_bytes() == contents for name, contents in first_files.items())
     assert len({row["trace"] for row in (*receipts.values(), *replays.values(), old_receipt)}
                | {rollback.trace}) == 6
+
+    reason = "Enable deduplication for all dev users"
+    intent = {**FLAG, "rolloutPercentage": 100, "enabled": True, "expectedVersion": 3, "reason": reason}
+    conflict = post_scoped(port, FEATURES, number=NUMBER, **intent)
+    assert conflict.expect(409, 4091) is None and conflict.replayed is None and conflict.trace, conflict
+    rejected = read_state(port, expected_history, since=1)
+    assert rejected == final, (final, rejected)
+    rejected_files = file_exports("conflict", run, source, commands, env,
+                                  {name: row["exports"] for name, row in rejected.items()})
+    for name in SCOPES:
+        assert read_rows(rejected_files[name]) == read_rows(final_files[name]), name
+    print(f"dev changed intent with old number: HTTP {conflict.status}/{conflict.body['code']}, "
+          f"trace={conflict.trace}; history and exports unchanged.", flush=True)
+    receipt_after_conflict = replay("dev")
+
+    new_number = "two-environments-dev-open-all"
+    fresh = post_scoped(port, FEATURES, number=new_number, **intent)
+    data = fresh.expect()
+    assert fresh.replayed == "false" and fresh.trace, fresh
+    assert (data["env"], data["name"], data["version"], data["enabled"], data["rolloutPercentage"]) == (
+        SCOPES["dev"]["env"], EXPORT_FLAG, 4, True, 100), data
+    updated_history = {**expected_history, "dev": [(4, True, reason), *expected_history["dev"]]}
+    updated = read_state(port, updated_history, since=1, dev_rollout=100)
+    assert updated["dev"]["history"][0]["action"] == "UPSERT"
+    assert updated["dev"]["history"][1:] == final["dev"]["history"]
+    assert updated["qa"] == final["qa"] and updated["dev"]["config"] == final["dev"]["config"]
+    updated_files = file_exports("fresh-number", run, source, commands, env,
+                                 {name: row["exports"] for name, row in updated.items()})
+    assert read_rows(updated_files["qa"]) == read_rows(rejected_files["qa"])
+    for name in SCOPES:
+        assert (run / f"{name}-conflict.jsonl").read_bytes() == rejected_files[name]
+    print(f"dev same intent with new number: HTTP {fresh.status}, replayed={fresh.replayed}, "
+          f"v4 enabled for all users, trace={fresh.trace}.", flush=True)
+
     (run / "numbered-state.json").write_text(json.dumps(
         {"number": NUMBER, "first": receipts, "retry": replays, "afterFirstWrite": saved, "afterRetry": after,
          "rollback": {"trace": rollback.trace, "data": restored}, "afterRollback": rolled_back,
-         "retryAfterRollback": old_receipt, "afterRollbackRetry": final},
+         "retryAfterRollback": old_receipt, "afterRollbackRetry": final,
+         "changedIntent": {"intent": intent, "conflict": {"status": conflict.status, "body": conflict.body},
+                           "afterConflict": rejected, "originalReceipt": receipt_after_conflict,
+                           "newNumber": new_number, "newReceipt": {"trace": fresh.trace, "replayed": fresh.replayed,
+                                                                  "data": data}, "afterNewWrite": updated}},
         ensure_ascii=False, indent=2), encoding="utf-8")
     wait_until(lambda: pending_waiters(port) == 0, 8, "numbered export Watch slots to be released")
     print("PASS: two independent writes under the same number, two exact replays, no extra history, "
@@ -140,7 +179,7 @@ def numbered_exports(port, run, env, source, commands):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--numbered", action="store_true", help="check same-number receipts and replay after rollback")
+    parser.add_argument("--numbered", action="store_true", help="check receipts, replay after rollback and number reuse")
     args = parser.parse_args()
     if not __debug__:
         parser.error("Run without Python optimization to keep the acceptance checks enabled.")
