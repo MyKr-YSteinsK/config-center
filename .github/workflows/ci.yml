@@ -58,6 +58,12 @@ jobs:
       - name: Verify exports while feature requests pause and after they recover
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-breaker-recovery
 
+      - name: Verify combined export outage with flag evaluation restored first
+        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-flag-first
+
+      - name: Verify combined export outage with configuration reads restored first
+        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-config-first
+
       - name: Verify exports during a configuration read outage and recovery
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-recovery
 

@@ -1158,6 +1158,126 @@ def play_export_breaker_recovery(port, java, isolated_jar, run, env):
           "five export results and exit 0.", flush=True)
 
 
+def play_export_dual_recovery(port, java, isolated_jar, run, env, *, flag_first):
+    evaluate_path = FEATURES + "/evaluate"
+    config_offline = threading.Event()
+
+    class BlockConfigReads(FixtureReadProxy):
+        def should_block(self, path):
+            return (path == CONFIGS and config_offline.is_set()) or super().should_block(path)
+
+    v1, v2, v3 = (1, "3"), (2, "5"), (3, "4")
+    created = write_config(port, value=v1[1])
+    assert config_value(created.expect()) == v1, created
+    check_state(port, "Initial export limit", created, revision=1, versions=[v1])
+    flag = post_scoped(port, FEATURES, name=EXPORT_FLAG, enabled=True, rolloutPercentage=0, allowlist=[USER]).expect()
+    assert (flag["version"], flag["enabled"]) == (1, True), flag
+    query = {**SCOPE, "name": EXPORT_FLAG, "userId": USER}
+    evaluated = request(port, "GET", evaluate_path + "?" + urlencode(query)).expect()
+    assert (evaluated["enabled"], evaluated["bucket"]) == (True, -1), evaluated
+    decision = {field: evaluated[field] for field in ("enabled", "bucket", "decision")}
+    unavailable = {"enabled": False, "error": "HTTP_503 after 3 attempts"}
+    unique_ids = EXPORT_IDS[:6]
+    original_ids = [unique_ids[0], *unique_ids]
+    batch = {"userId": USER, "ids": original_ids}
+
+    def result(policy, deduplication):
+        version, limit = policy
+        ids = unique_ids if deduplication["enabled"] else original_ids
+        return {"version": version, "ids": ids[:int(limit)], "deduplication": deduplication}
+
+    pending_progress = "observedRevision=2, confirmedCursor=1, pendingSync=true, source=stale-cache"
+    fresh_progress = "observedRevision=2, confirmedCursor=2, pendingSync=false, source=http-200"
+    pending_message = "WARN: Watch recovery pending (watch refresh):"
+    control = result(v1, decision)
+    degraded = result(v1, unavailable)
+    partial = control if flag_first else result(v2, unavailable)
+    restored = result(v2, decision)
+    continued = result(v3, decision)
+    first_path = "flag evaluation" if flag_first else "configuration reads"
+    # The HTTP breaker can stay open for five seconds after an exhausted evaluation.
+    # Allow that interval from the completed batch before sending a new probe.
+    probe_delay = 5.1
+
+    with read_proxy(port, evaluate_path, handler=BlockConfigReads) as proxy:
+        command = client_command(java, isolated_jar, proxy.server_port)
+        command += [f"--demo.export.deduplicateFlag={EXPORT_FLAG}", "--demo.watch.recoveryTimeoutSeconds=60"]
+        with export_session(command, run, env) as (child, events):
+            read_export_event(child, events, b"Export policy ", expected={"version": 1, "limit": 3})
+            wait_for_watch_progress(child, events, "Watch round ",
+                                    "observedRevision=1, confirmedCursor=1, pendingSync=false")
+            check_export_batch(child, events, "Before either outage", control, batch=batch)
+            cache = isolated_jar.parent / CACHE_FILE
+            old_tag, old_bytes = cached_etag(cache, v1), cache.read_bytes()
+
+            start = len(proxy.reads)
+            config_offline.set()
+            proxy.block_reads.set()
+            updated = write_config(port, value=v2[1], expectedVersion=1)
+            assert config_value(updated.expect()) == v2, updated
+            wait_for_watch_progress(child, events, pending_message, pending_progress, expect_no_policy=True)
+            check_export_batch(child, events, "Both endpoints unavailable", degraded, batch=batch)
+            assert cache.read_bytes() == old_bytes, cache
+            next_probe = time.monotonic() + probe_delay
+
+            if flag_first:
+                proxy.block_reads.clear()
+            else:
+                config_offline.clear()
+                wait_for_watch_progress(child, events, "Watch round ", fresh_progress)
+                assert cached_etag(cache, v2) != old_tag
+            time.sleep(max(0, next_probe - time.monotonic()))
+            check_export_batch(child, events, f"Only {first_path} restored", partial, batch=batch)
+
+            if flag_first:
+                later = len(proxy.reads)
+                wait_until(lambda: any(path == CONFIGS and status == 503
+                                       for path, _, _, status in proxy.reads[later:]),
+                           10, "a list read to fail after evaluation recovered")
+                wait_for_watch_progress(child, events, pending_message, pending_progress, expect_no_policy=True)
+                assert cache.read_bytes() == old_bytes, cache
+                config_offline.clear()
+                wait_for_watch_progress(child, events, "Watch round ", fresh_progress)
+            else:
+                proxy.block_reads.clear()
+                time.sleep(probe_delay)
+
+            new_tag = cached_etag(cache, v2)
+            assert new_tag != old_tag
+            check_export_batch(child, events, "Both endpoints restored without another write", restored, batch=batch)
+            check_state(port, "After both recoveries", updated, revision=2, versions=[v2, v1])
+
+            following = write_config(port, value=v3[1], expectedVersion=2)
+            assert config_value(following.expect()) == v3, following
+            wait_for_watch_progress(child, events, "Watch round ",
+                                    "observedRevision=3, confirmedCursor=3, pendingSync=false, source=http-200")
+            assert cached_etag(cache, v3) != new_tag
+            check_export_batch(child, events, "Export after the next ordinary update", continued, batch=batch)
+        reads = proxy.reads[start:]
+        first_refresh = next(index for index, read in enumerate(reads) if read[0] == CONFIGS and read[3] == 200)
+        failed_reads = [(tag, status) for path, _, tag, status in reads[:first_refresh] if path == CONFIGS]
+        assert failed_reads and set(failed_reads) == {(old_tag, 503)}, failed_reads
+        assert reads[first_refresh][2] == old_tag, reads[first_refresh]
+        partial_evaluation = [index for index, read in enumerate(reads) if read[0] == evaluate_path][3]
+        assert (partial_evaluation < first_refresh) == flag_first, reads
+        assert any(path == CONFIGS + "/watch" and params["sinceVersion"] == ["2"] and status == 200
+                   for path, params, _, status in reads), reads
+        evaluations = [read for read in proxy.reads if read[0] == evaluate_path]
+
+    codes = [200, 503, 503, 503] + ([200] if flag_first else [503, 503, 503]) + [200, 200]
+    params = {field: [value] for field, value in query.items()}
+    assert evaluations == [(evaluate_path, params, None, code) for code in codes], evaluations
+    prefix = "Export result "
+    results = [json.loads(line.removeprefix(prefix)) for line in child.log.read_text(encoding="utf-8").splitlines()
+               if line.startswith(prefix)]
+    assert results == [control, degraded, partial, restored, continued], (results, child.log)
+    check_state(port, "After the next ordinary update", following, revision=3, versions=[v3, v2, v1])
+    history = request(port, "GET", FEATURES + "/history?" + urlencode({**SCOPE, "name": EXPORT_FLAG})).expect()
+    assert [(row["version"], row["enabled"]) for row in history] == [(1, True)], history
+    wait_until(lambda: pending_waiters(port) == 0, 8, "dual recovery to release its Watch waiter")
+    print(f"PASS: {first_path} recovered first; evaluation HTTP {codes}; five export results; exit 0.", flush=True)
+
+
 @contextmanager
 def serve_local_h2(java, run, *server_options):
     excluded = ("SPRING_", "SERVER_", "SECURITY_", "LOGGING_", "MANAGEMENT_", "RATE_LIMIT_", "CONFIG_WATCH_",
@@ -1180,7 +1300,8 @@ def main():
     parser.add_argument("--scenario", choices=("smoke", "config-change", "cache-recovery",
                                                 "export", "export-mixed", "export-recovery", "export-startup", "export-startup-304",
                                                 "export-limit-repair", "export-limit-switch", "export-retry-switch",
-                                                "export-breaker-recovery", "export-closed-output",
+                                                "export-breaker-recovery", "export-flag-first", "export-config-first",
+                                                "export-closed-output",
                                                 "export-rollout"),
                         default="smoke",
                         help="exercise standalone reads, cache recovery, watched changes, or exports")
@@ -1221,6 +1342,9 @@ def main():
             play_export_retry_switch(port, java, isolated_jar, run, env)
         elif args.scenario == "export-breaker-recovery":
             play_export_breaker_recovery(port, java, isolated_jar, run, env)
+        elif args.scenario in ("export-flag-first", "export-config-first"):
+            play_export_dual_recovery(port, java, isolated_jar, run, env,
+                                      flag_first=args.scenario == "export-flag-first")
         elif args.scenario == "export-mixed":
             with read_proxy(port) as proxy:
                 play_export_mixed(port, client_command(java, isolated_jar, proxy.server_port), run, env, proxy)

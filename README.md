@@ -445,6 +445,8 @@ If the flag request receives a 503 and succeeds on retry, the retry can pick up 
 
 If flag evaluation keeps returning 503, export continues with duplicates and the client temporarily pauses its flag requests. Configuration updates can still change the limit for later batches. The same process resumes deduplication when evaluation succeeds again. [Recovery walkthrough](docs/project/RUNBOOK.md#去重服务持续报错后恢复)
 
+Configuration reads and flag evaluation can recover independently. If evaluation recovers first, batches can deduplicate using the last usable limit. If configuration reads recover first, batches can use the new limit while keeping duplicates. The same process applies both when the two reads are available again. [Both recovery orders](docs/project/RUNBOOK.md#配置读取与去重同时故障)
+
 ## Concurrent writes and lost responses
 
 If two writes start from the same version, the losing write returns HTTP 409. Read the current row and history before choosing whether to submit a new write. `expectedVersion` checks an existing row. Creating a missing row and updating without a version condition remain supported. Configuration writes commit the current row, history and namespace revision together, and Watch signals after commit.
