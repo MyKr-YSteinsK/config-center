@@ -115,7 +115,16 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/config-history-venv"
           browser_python="$RUNNER_TEMP/config-history-venv/bin/python"
           "$browser_python" -m pip install --disable-pip-version-check playwright==1.61.0
-          "$browser_python" -m playwright install --with-deps --only-shell chromium
+          "$browser_python" -m playwright install --only-shell chromium
+          if ! "$browser_python" - <<'PY'
+          from playwright.sync_api import sync_playwright
+
+          with sync_playwright() as playwright:
+              playwright.chromium.launch().close()
+          PY
+          then
+            "$browser_python" -m playwright install-deps chromium
+          fi
           "$browser_python" -X utf8 -B config-center-server/src/test/fixtures/config_history_browser.py
 
       - name: Upload history browser fixture outputs
