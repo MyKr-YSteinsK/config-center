@@ -85,6 +85,57 @@ Save-DemoConfig '/api/configs/rollback' @{ targetVersion = 1; reason = 'Restore 
 
 结束时在终端三按 Ctrl+Z 再按回车，在终端一按 Ctrl+C。下一次启动 H2 会重新得到空库。
 
+## 从空库导出两份结果文件
+
+准备 Python 3，按 [第 1 步](#1-启动服务) 启动新的 H2 演示服务。在第二个终端从仓库根目录运行下面一段。程序先检查空库，再把上限设为 3，用同一份含五条 ID 的文件导出第一版。结果和日志写入 `target` 下的本轮目录。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$base = 'http://127.0.0.1:18080'
+$headers = @{ 'X-API-Key' = 'interview-demo-only' }
+$scope = 'app=demo-app&env=dev'
+$empty = Invoke-RestMethod "$base/api/configs?$scope"
+if ($empty.data.Count -ne 0) { throw 'Start a fresh H2 demo before running this walkthrough.' }
+
+function Save-FileDemoLimit($fields) {
+  $identity = @{ app = 'demo-app'; env = 'dev'; key = 'export.limit' }
+  $body = ($identity + $fields) | ConvertTo-Json
+  (Invoke-RestMethod -Method Post -Uri "$base/api/configs" -Headers $headers `
+    -ContentType 'application/json' -Body $body).data | Select-Object version, value
+}
+
+$folder = Join-Path (Get-Location).Path "target/file-export-demo-$([guid]::NewGuid())"
+New-Item -ItemType Directory -Path $folder | Out-Null
+$batch = Join-Path $folder 'batch input.jsonl'
+'["r-3","中文","r-1","é","r-2"]' | Set-Content -LiteralPath $batch -Encoding utf8
+
+function Export-FileDemo($name) {
+  $result = Join-Path $folder "$name.jsonl"
+  $log = Join-Path $folder "$name.log"
+  python -B config-center-client/scripts/export_jsonl.py --input $batch --output $result --log $log -- `
+    java "-Dfile.encoding=UTF-8" "-Duser.home=$folder" -jar config-center-client/target/config-center-client-1.0.0.jar `
+    --spring.config.location=classpath:/ "--demo.baseUrl=$base" `
+    --demo.app=demo-app --demo.env=dev --demo.export.key=export.limit
+  if ($LASTEXITCODE -ne 0) { throw "Export failed. See $log" }
+  Get-Content -LiteralPath $result -Encoding utf8
+}
+
+Save-FileDemoLimit @{ value = '3'; reason = 'Start file export' }
+Export-FileDemo 'before'
+```
+
+第一份 `before.jsonl` 显示版本 1，保留输入的前三条。保持服务运行，在同一个终端把上限调到 5，再用原输入生成 `after.jsonl`。
+
+```powershell
+Save-FileDemoLimit @{ value = '5'; expectedVersion = 1; reason = 'Raise file export limit' }
+Export-FileDemo 'after'
+(Invoke-RestMethod "$base/api/configs/history?$scope&key=export.limit").data |
+  Select-Object version, value, reason
+$folder
+```
+
+第二份文件显示版本 2，按原顺序包含五条。历史从新到旧显示 v2 的 5 和 v1 的 3，原因对应两次保存。现场可以并排打开两份结果，指出每份文件的版本、条数和保存原因。结束后在第一个终端按 Ctrl+C。 [实测记录](CURRENT_STATE.md#config-plan81--2026-12-04)
+
 ## 自动检查
 
 打包后可用浏览器夹具快速核对整条演示。Windows 已安装 Edge 时可选下面的命令。Python 与 Playwright 的安装见 README。运行结果显示每次 Watch 确认的版本和实际导出的 ID，回滚截图及日志在 `target/config-history-*/` 下。 [浏览器验收准备](../../README.md#browse-configuration-history)

@@ -24,3 +24,5 @@ python -X utf8 -B config-center-server/src/test/fixtures/interview_demo.py
 收尾指出 `Final histories` 一行。配置的三条历史对应创建、带编号保存、回滚。开关有四个版本，可以追溯每一步开放范围。脚本逐批比较导出的 ID 和顺序，并独立读取当前值与历史。完整记录在 `Logs` 所示目录的 `client-export.log`。
 
 如果面试官想看浏览器里的版本差异，可接手动演示。想了解服务重启后怎样保留配置，可接隔离 MySQL 的重启实测。 [历史页上手](DEMO.md) · [MySQL 重启](DEMO.md#重启服务后继续导出)
+
+想展示导出文件怎样交给下游程序时，可从空库用同一输入导出两份文件，现场对照 3 条和 5 条结果，再用配置历史说明两个版本的来源。 [文件交付演示](DEMO.md#从空库导出两份结果文件)

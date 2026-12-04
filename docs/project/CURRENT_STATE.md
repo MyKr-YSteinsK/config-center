@@ -1,5 +1,13 @@
 # 当前状态
 
+## Config-Plan81 · 2026-12-04
+
+审查基线 `3545b0a396fa6ceeecbc749ebbd1915c1ae3d8b1`。按演示文档构建普通 JAR，分别在 Windows PowerShell 5.1 和 PowerShell 7 执行文档中的两段命令。每组新启动独立的 loopback 内存 H2。首次列表读取为空。 [演示步骤](DEMO.md#从空库导出两份结果文件)
+
+两组共四份结果文件。每组的 `before.jsonl` 保存 v1 和原顺序的前 3 条 ID，`after.jsonl` 保存 v2 和全部 5 条。逐条读回核对中文、重音和顺序。两组都独立通过 HTTP 读回当前 v2/5、历史 v2/5 和 v1/3 及各自保存原因，并核对 Watch revision 2、等待位归零。两套服务进程结束。
+
+本轮更新 README、演示和面试入口。构建日志、原样结果、进程日志、HTTP 读回和 JAR 指纹位于 Git 忽略目录 `docs/delete/Config-Plan81/`。
+
 ## Config-Plan80 · 2026-12-04
 
 审查基线 `74197c55018e8b983a037dcfa064df32354251e3`。Python 辅助脚本调用原有 Java CLI，先保存诊断，再发布 UTF-8 JSONL 结果。只有进程退出 0 且结果可解析时才替换目标文件。结果对象保留输入顺序及原有字段。 [使用与复验](RUNBOOK.md#导出为下游结果文件)

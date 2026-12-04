@@ -415,6 +415,8 @@ python -B config-center-client/scripts/export_jsonl.py --input batches.jsonl --o
 
 Read `results.jsonl` after exit code 0. Each line is an export result object in input order. A top-level `error` belongs to one batch, and later batches can still succeed. If the exporter exits with an error, the helper returns a nonzero status, preserves any previous results file and appends diagnostics to `export.log`. Use distinct paths for input, output and diagnostics. [Verification and file behavior](docs/project/RUNBOOK.md#导出为下游结果文件)
 
+To see two exports from the same input, start with an empty H2 database, save a limit of 3, then raise it to 5. The walkthrough compares the two result files and their configuration history. [File export walkthrough in Chinese](docs/project/DEMO.md#从空库导出两份结果文件)
+
 ### Export during a configuration read outage
 
 After building both JARs, run the recovery scenario from the repository root:
