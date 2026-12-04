@@ -522,6 +522,12 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 使用辅助脚本时，为每个环境传入相应的 `--demo.env`，并给结果和诊断分配独立路径。每行结果的 `version` 属于该环境的配置项。
 
+### 按环境启用导出去重
+
+构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/export_environment_flags.py`。同一个隔离服务分别在 `dev` 和 `qa` 保存同名的去重开关，上限都设为 5。夹具给两边传入相同的试点用户和普通用户批次，先比较关闭时的文件，再只打开开发环境的开关，核对同一进程及重跑文件的实际输出。 [Plan86 实测](CURRENT_STATE.md#config-plan86--2026-12-04)
+
+用文件辅助脚本时，将对应的 `--demo.env` 和 `--demo.export.deduplicateFlag` 传给 Java CLI。每行结果的 `version` 对应导出上限的版本。去重开关自己的版本和保存原因可从旗标历史读回。
+
 ### 配置读取与去重同时故障
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-flag-first`。将场景换为 `export-config-first` 可交换恢复顺序。两组各自启动隔离 H2 和一个 Java 导出进程。代理只让配置列表和去重判断返回 503，Watch 通知仍会送达。夹具核对故障期的旧缓存和确认游标、只恢复一项时的输出，以及两项都恢复后自动用上最新设置。最后再改一次上限，确认同一进程继续收到更新。 [Plan79 实测](CURRENT_STATE.md#config-plan79--2026-12-04)

@@ -457,6 +457,8 @@ In this mode, send each batch as a single JSON line with `userId` and `ids`.
 
 The CLI fetches the flag decision for each valid batch. An enabled decision keeps each ID's first occurrence before applying the configured limit. A disabled decision keeps duplicates. If evaluation fails, the result keeps duplicates and reports the error in `deduplication`. In `Export result`, `version` identifies the configuration used for that batch, and `deduplication` includes the flag decision and bucket or the evaluation error. Start with just `--demo.export.key` to use array input and export duplicates. [Acceptance results](docs/project/CURRENT_STATE.md#config-plan29--2026-12-02)
 
+The same flag name can have different settings in each environment. The isolated walkthrough enables deduplication for a pilot user in development and checks the resulting file and flag history for both environments. [Per-environment verification](docs/project/RUNBOOK.md#按环境启用导出去重)
+
 Each batch uses the export limit in effect when it starts processing. An update or rollback while that batch waits for its flag decision takes effect for the next batch once the client has confirmed the new limit, including when the next line is already queued. [In-flight batch verification](docs/project/CURRENT_STATE.md#config-plan76--2026-12-04)
 
 If the flag request receives a 503 and succeeds on retry, the retry can pick up a flag change. The batch still uses the limit it started with. The next batch uses the newly confirmed limit. [Retry walkthrough](docs/project/RUNBOOK.md#去重重试期间调整设置)

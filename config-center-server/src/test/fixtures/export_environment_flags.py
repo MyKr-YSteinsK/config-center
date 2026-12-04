@@ -1,0 +1,134 @@
+"""Verify same-name deduplication flags are independent across export environments."""
+
+from contextlib import ExitStack
+import json
+from pathlib import Path
+import shutil
+import tempfile
+from urllib.parse import urlencode
+
+from export_environments import QA_KEY, SCOPES, file_exports, read_rows, read_scope
+from identity_upgrade import wait_until
+from jar_process import resolve_java
+from standalone_cli import (
+    CACHE_FILE, CLIENT_JAR, CONFIG_KEY, EXPORT_FLAG, FEATURES, KEY, cached_etag, check_export_batch,
+    client_command, config_value, export_session, pending_waiters, post_scoped, read_export_event,
+    serve_local_h2, wait_for_watch_progress,
+)
+from write_outcome import CONFIGS, ROOT, request
+
+
+PILOT = "pilot+export"
+USERS = (PILOT, "ordinary-export")
+IDS = ["record-3", "record-3", "record-1", "中文", "record-1", "é"]
+DEDUPLICATED = ["record-3", "record-1", "中文", "é"]
+BATCHES = [{"userId": user, "ids": IDS} for user in USERS]
+FLAG = {"name": EXPORT_FLAG, "allowlist": [PILOT], "rolloutPercentage": 0}
+CONFIG = (1, 5)
+BEFORE = {name: [(1, False, "Initial flag")] for name in SCOPES}
+AFTER = {**BEFORE, "dev": [(2, True, "Enable dev pilot"), *BEFORE["dev"]]}
+
+
+def read_state(port, expected, *, since):
+    state = {}
+    for name, scope in SCOPES.items():
+        query = urlencode(scope)
+        current, = request(port, "GET", FEATURES + "?" + query).expect()
+        history = request(port, "GET", FEATURES + "/history?" + urlencode({**scope, "name": EXPORT_FLAG})).expect()
+        assert [(entry["version"], entry["enabled"], entry["reason"]) for entry in history] == expected[name], history
+        version, enabled, _ = expected[name][0]
+        flag = {**scope, **FLAG, "version": version, "enabled": enabled}
+        assert {field: current[field] for field in flag} == flag, current
+        rows = []
+        for user in USERS:
+            params = urlencode({**scope, "name": EXPORT_FLAG, "userId": user})
+            decision = request(port, "GET", FEATURES + "/evaluate?" + params).expect()
+            allowed = enabled and user == PILOT
+            assert (decision["name"], decision["userId"], decision["enabled"]) == (EXPORT_FLAG, user, allowed), decision
+            bucket = decision["bucket"]
+            assert (-1 == bucket if allowed or not enabled else 0 <= bucket < 100), decision
+            rows.append({"version": 1, "ids": DEDUPLICATED if allowed else IDS[:5],
+                         "deduplication": {key: decision[key] for key in ("enabled", "bucket", "decision")}})
+        state[name] = {"flag": current, "history": history, "exports": rows,
+                       "config": read_scope(port, name, versions=[CONFIG], since=since)}
+    return state
+
+
+def live_exports(clients, stage, state):
+    for name, (child, events) in clients.items():
+        for batch, expected in zip(BATCHES, state[name]["exports"], strict=True):
+            check_export_batch(child, events, f"{stage} {name}/{batch['userId']}", expected, batch=batch)
+
+
+def main():
+    if not __debug__:
+        raise SystemExit("Run without Python optimization to keep the acceptance checks enabled.")
+    target = ROOT / "target"
+    target.mkdir(exist_ok=True)
+    run = Path(tempfile.mkdtemp(prefix="export-environment-flags-", dir=target))
+    print(f"Logs: {run}", flush=True)
+    jar = run / CLIENT_JAR.name
+    shutil.copyfile(CLIENT_JAR, jar)
+    source = run / "input.jsonl"
+    source.write_text("".join(json.dumps(batch, ensure_ascii=False) + "\n" for batch in BATCHES), encoding="utf-8")
+    qa = SCOPES["qa"]
+    java = resolve_java()
+    with serve_local_h2(java, run, f"--security.api-keys[1].key={QA_KEY}",
+                        f"--security.api-keys[1].app={qa['app']}", f"--security.api-keys[1].env={qa['env']}") as (port, env):
+        commands = {}
+        for name, scope in SCOPES.items():
+            key = KEY if name == "dev" else QA_KEY
+            limit = post_scoped(port, CONFIGS, scope=scope, api_key=key, key=CONFIG_KEY, value="5").expect()
+            assert config_value(limit) == (1, "5"), limit
+            post_scoped(port, FEATURES, scope=scope, api_key=key, **FLAG, enabled=False, reason="Initial flag").expect()
+            home = run / f"file-{name}"
+            home.mkdir()
+            commands[name] = [*client_command(java, jar, port, scope=scope, home=home),
+                              f"--demo.export.deduplicateFlag={EXPORT_FLAG}"]
+        before = read_state(port, BEFORE, since=0)
+        before_files = file_exports("before", run, source, commands, env,
+                                    {name: row["exports"] for name, row in before.items()})
+        (run / "before-state.json").write_text(json.dumps(before, ensure_ascii=False, indent=2), encoding="utf-8")
+        wait_until(lambda: pending_waiters(port) == 0, 8, "first file exports to release their Watch slots")
+
+        with ExitStack() as processes:
+            clients = {}
+            cache_paths = {}
+            for name, scope in SCOPES.items():
+                home = run / f"live-{name}"
+                home.mkdir()
+                command = [*client_command(java, jar, port, scope=scope, home=home),
+                           f"--demo.export.deduplicateFlag={EXPORT_FLAG}"]
+                clients[name] = processes.enter_context(export_session(command, home, env))
+                cache_paths[name] = home / CACHE_FILE
+            for client in clients.values():
+                read_export_event(*client, b"Export policy ", expected={"version": 1, "limit": 5})
+                wait_for_watch_progress(*client, "Watch round ",
+                                        "observedRevision=1, confirmedCursor=1, pendingSync=false")
+            live_exports(clients, "before", before)
+            for cache in cache_paths.values():
+                cached_etag(cache, (1, "5"))
+            original_cache = {name: path.read_bytes() for name, path in cache_paths.items()}
+            wait_until(lambda: pending_waiters(port) == 2, 10, "both clients to wait for configuration updates")
+
+            post_scoped(port, FEATURES, **FLAG, enabled=True, expectedVersion=1, reason="Enable dev pilot").expect()
+            after = read_state(port, AFTER, since=1)
+            live_exports(clients, "after", after)
+            assert {name: path.read_bytes() for name, path in cache_paths.items()} == original_cache
+        wait_until(lambda: pending_waiters(port) == 0, 8, "live exports to release their Watch slots")
+        after_files = file_exports("after", run, source, commands, env,
+                                   {name: row["exports"] for name, row in after.items()})
+        assert read_rows(after_files["qa"]) == read_rows(before_files["qa"])
+        assert all((run / f"{name}-before.jsonl").read_bytes() == contents for name, contents in before_files.items())
+        assert after["qa"]["flag"] == before["qa"]["flag"] and after["qa"]["history"] == before["qa"]["history"]
+        for name in SCOPES:
+            for field in ("current", "history"):
+                assert after[name]["config"][field] == before[name]["config"][field], after[name]
+        (run / "after-state.json").write_text(json.dumps(after, ensure_ascii=False, indent=2), encoding="utf-8")
+        wait_until(lambda: pending_waiters(port) == 0, 8, "remaining file exports to release their Watch slots")
+    print("PASS: only the dev pilot deduplicated after activation, exact files and histories, config revision 1 in both.",
+          flush=True)
+
+
+if __name__ == "__main__":
+    main()

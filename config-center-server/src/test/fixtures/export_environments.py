@@ -54,7 +54,7 @@ def read_scope(port, name, *, versions, since):
     return {"current": current, "history": history, "watch": watch}
 
 
-def file_exports(stage, run, source, commands, env, policies):
+def file_exports(stage, run, source, commands, env, expected_rows):
     outputs = {}
     with ExitStack() as processes:
         running = {}
@@ -70,9 +70,10 @@ def file_exports(stage, run, source, commands, env, policies):
                 cwd=run, env=env, stop_timeout=10))
         for name, child in running.items():
             assert child.wait(50) == 0, child.log
-            assert read_rows(outputs[name].read_bytes()) == rows_for(policies[name]), name
-    print(f"{stage} files: dev v{policies['dev'][0]} / {policies['dev'][1]} IDs per batch, "
-          f"qa v{policies['qa'][0]} / {policies['qa'][1]} IDs per batch.", flush=True)
+            rows = read_rows(outputs[name].read_bytes())
+            assert rows == expected_rows[name], (stage, name, rows, child.log)
+            print(f"{stage} {name} file: version and ID count per batch "
+                  f"{[(row['version'], len(row['ids'])) for row in rows]}.", flush=True)
     return {name: output.read_bytes() for name, output in outputs.items()}
 
 
@@ -139,11 +140,13 @@ def main():
             home = run / f"file-{name}"
             home.mkdir()
             commands[name] = client_command(java, jar, port, scope=scope, home=home)
-        before_files = file_exports("before", run, source, commands, env, BEFORE)
+        before_files = file_exports("before", run, source, commands, env,
+                                    {name: rows_for(policy) for name, policy in BEFORE.items()})
         wait_until(lambda: pending_waiters(port) == 0, 8, "first file exporters to release Watch slots")
         live_update(port, run, env, java, jar)
         wait_until(lambda: pending_waiters(port) == 0, 8, "both live exporters to release Watch slots")
-        after_files = file_exports("after", run, source, commands, env, AFTER)
+        after_files = file_exports("after", run, source, commands, env,
+                                   {name: rows_for(policy) for name, policy in AFTER.items()})
         assert read_rows(after_files["qa"]) == read_rows(before_files["qa"])
         assert all((run / f"{name}-before.jsonl").read_bytes() == contents for name, contents in before_files.items())
         state = {
