@@ -568,6 +568,12 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 日志目录中有 `flag-v2.sql`、备份摘要、各阶段 SQL 和实际导出文件。用备份点的文件对照恢复库第一次重试，再用源库第 3 版的文件对照恢复库补写结果。源库保留到对照结束。 [Plan94 实测](CURRENT_STATE.md#config-plan94--2026-12-05)
 
+### 恢复库已有更新时重试开关保存
+
+在上一节命令末尾加 `--version-conflict`。同样先把第 2 版备份导入空测试库，验证其中的旧回执。随后在恢复库保存一个自己的第 3 版，仅为试点用户去重。
+
+此时再发源库备份后的原保存请求，该请求仍带 `expectedVersion=2`。脚本核对返回 `409/4091`，并比较冲突前后的当前开关、历史、回执和实际导出文件。随后读回当前版本，以新编号提交关闭去重的设置，保存为第 4 版。最后重试第 2 版和第 4 版各自的请求，核对回执和最终导出。 [Plan95 实测](CURRENT_STATE.md#config-plan95--2026-12-05)
+
 ### 配置读取与去重同时故障
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-flag-first`。将场景换为 `export-config-first` 可交换恢复顺序。两组各自启动隔离 H2 和一个 Java 导出进程。代理只让配置列表和去重判断返回 503，Watch 通知仍会送达。夹具核对故障期的旧缓存和确认游标、只恢复一项时的输出，以及两项都恢复后自动用上最新设置。最后再改一次上限，确认同一进程继续收到更新。 [Plan79 实测](CURRENT_STATE.md#config-plan79--2026-12-04)

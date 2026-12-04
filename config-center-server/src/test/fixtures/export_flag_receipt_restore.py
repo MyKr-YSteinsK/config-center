@@ -22,13 +22,18 @@ from write_receipt_restore import instance_identity, launch, write_json
 
 BACKUP_NUMBER = "flag-before-backup"
 LATER_NUMBER = "flag-after-backup"
+LOCAL_NUMBER = "flag-restored-local-change"
+CONFIRMED_NUMBER = "flag-restored-confirmed-change"
 ENABLE = {**FLAG, "enabled": True, "rolloutPercentage": 100, "expectedVersion": 1, "reason": "Deduplicate for all"}
 DISABLE = {**FLAG, "enabled": False, "expectedVersion": 2, "reason": "Keep duplicate records"}
+LOCAL = {**FLAG, "enabled": True, "expectedVersion": 2, "reason": "Deduplicate for the pilot"}
 BACKED_UP = {**BEFORE, "dev": [(2, True, ENABLE["reason"]), *BEFORE["dev"]]}
 LATER = {**BEFORE, "dev": [(3, False, DISABLE["reason"]), *BACKED_UP["dev"]]}
+LOCAL_HISTORY = {**BEFORE, "dev": [(3, True, LOCAL["reason"]), *BACKED_UP["dev"]]}
+CONFIRMED_HISTORY = {**BEFORE, "dev": [(4, False, DISABLE["reason"]), *LOCAL_HISTORY["dev"]]}
 
 
-def exercise(run, source, source_env, target, target_env):
+def exercise(run, source, source_env, target, target_env, *, version_conflict=False):
     original = instance_identity(source, source_env, run / "source-db")
     restored = instance_identity(target, target_env, run / "target-db")
     assert original["port"] != restored["port"] and original["server_uuid"] != restored["server_uuid"]
@@ -41,12 +46,16 @@ def exercise(run, source, source_env, target, target_env):
     jar, batches = prepare_export_files(run)
     dump = run / "flag-v2.sql"
 
-    def save(port, stage, number, intent, replayed):
+    def send(port, stage, number, intent):
         body = json.dumps({**SCOPES["dev"], **intent}).encode("utf-8")
         headers = {"Content-Type": "application/json", "X-API-Key": keys["dev"],
                    "Idempotency-Key": number, TRACE: stage}
         reply = request(port, "POST", FEATURES, body, headers)
         write_json(run / f"{stage}-reply.json", asdict(reply))
+        return reply
+
+    def save(port, stage, number, intent, replayed):
+        reply = send(port, stage, number, intent)
         saved = expect_save(reply, stage, replayed)
         print(f"{stage}: HTTP {reply.status}, replayed={reply.replayed}, flag v{saved['version']}.", flush=True)
         return saved
@@ -55,6 +64,28 @@ def exercise(run, source, source_env, target, target_env):
         write_json(run / f"{stage}-state.json", state)
         rows = {name: scope["exports"] for name, scope in state.items()}
         return file_exports(stage, run, batches, commands, env, rows)
+
+    def verify_stale_retry(port, before, receipts, commands):
+        local = save(port, "target-local-write", LOCAL_NUMBER, LOCAL, "false")
+        local_state = read_state(port, LOCAL_HISTORY, since=1)
+        check_saved_flag(before, local_state, local)
+        receipts = {**receipts, LOCAL_NUMBER: local}
+        local_sql = check_sql(run / "target-local-sql.json", target, receipts, local_state)
+        local_files = export("target-local", local_state, commands, target_env)
+
+        stage = "target-stale-write"
+        rejected = send(port, stage, LATER_NUMBER, DISABLE)
+        assert rejected.expect(409, 4091) is None and rejected.replayed is None and rejected.trace == stage, rejected
+        assert "当前 version=3, expectedVersion=2" in rejected.body["message"], rejected
+        after_conflict = read_state(port, LOCAL_HISTORY, since=1)
+        assert after_conflict == local_state
+        assert check_sql(run / "target-conflict-sql.json", target, receipts, after_conflict) == local_sql
+        conflict_files = export("target-conflict", after_conflict, commands, target_env)
+        for name, raw in local_files.items():
+            assert read_rows(conflict_files[name]) == read_rows(raw), name
+            assert (run / f"{name}-target-local.jsonl").read_bytes() == raw
+        print("target-stale-write: HTTP 409/4091, no receipt or flag change.", flush=True)
+        return after_conflict, receipts
 
     with launch(jars, JAR, source_env, original, "source-server") as source_port:
         commands = prepare_exports(source_port, run, jars.java, jar, keys)
@@ -97,15 +128,28 @@ def exercise(run, source, source_env, target, target_env):
             for name in SCOPES:
                 assert read_rows(restored_files[name]) == read_rows(checkpoint_files[name]), name
 
-            written = save(target_port, "target-later-first-write", LATER_NUMBER, DISABLE, "false")
-            assert {**written, "updatedAt": saved_v3["updatedAt"]} == saved_v3
-            target_updated = read_state(target_port, LATER, since=1)
+            target_receipts = checkpoint_receipts
+            if version_conflict:
+                target_before, target_receipts = verify_stale_retry(
+                    target_port, target_before, target_receipts, commands)
+                current_version = target_before["dev"]["flag"]["version"]
+                number = CONFIRMED_NUMBER
+                intent = {**DISABLE, "expectedVersion": current_version}
+                history = CONFIRMED_HISTORY
+                write_stage, replay_stage = "target-confirmed-write", "target-confirmed-replay"
+            else:
+                number, intent, history = LATER_NUMBER, DISABLE, LATER
+                write_stage, replay_stage = "target-later-first-write", "target-later-replay"
+            written = save(target_port, write_stage, number, intent, "false")
+            if not version_conflict:
+                assert {**written, "updatedAt": saved_v3["updatedAt"]} == saved_v3
+            target_updated = read_state(target_port, history, since=1)
             check_saved_flag(target_before, target_updated, written)
-            target_receipts = {**checkpoint_receipts, LATER_NUMBER: written}
+            target_receipts = {**target_receipts, number: written}
             written_sql = check_sql(run / "target-written-sql.json", target, target_receipts, target_updated)
-            assert save(target_port, "target-later-replay", LATER_NUMBER, DISABLE, "true") == written
+            assert save(target_port, replay_stage, number, intent, "true") == written
             assert save(target_port, "target-old-replay", BACKUP_NUMBER, ENABLE, "true") == saved_v2
-            target_final = read_state(target_port, LATER, since=1)
+            target_final = read_state(target_port, history, since=1)
             assert target_final == target_updated
             assert check_sql(run / "target-final-sql.json", target, target_receipts, target_final) == written_sql
             final_files = export("target-final", target_final, commands, target_env)
@@ -121,14 +165,21 @@ def exercise(run, source, source_env, target, target_env):
         wait_until(lambda: pending_waiters(source_port) == 0, 8, "source Watch slots to be released")
 
     write_json(run / "backup.json", {"source": original, "target": restored, "sha256": backup_sha,
-                                    "bytes": dump.stat().st_size, "flyway": migrations})
-    print("PASS: the old receipt survived restore, the later number wrote once on the target, "
-          "and both export files matched the active setting.", flush=True)
+                                    "bytes": dump.stat().st_size, "flyway": migrations,
+                                    "versionConflict": version_conflict})
+    if version_conflict:
+        print("PASS: the stale request preserved the restore-side edit. A fresh number saved the confirmed change once.",
+              flush=True)
+    else:
+        print("PASS: the old receipt survived restore, the later number wrote once on the target, "
+              "and both export files matched the active setting.", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.parse_args()
+    parser.add_argument("--version-conflict", action="store_true",
+                        help="add a restore-side edit before retrying the later write")
+    args = parser.parse_args()
     if not __debug__ or not JAR.is_file() or not CLIENT_JAR.is_file():
         parser.error("Enable Python assertions and build both JARs with Maven first.")
     for executable in ("mysql", "mysqldump", "mysqld", "mysqladmin"):
@@ -141,7 +192,7 @@ def main():
     print(f"Logs: {run}", flush=True)
     with private_mysql(run / "source-db") as (source, source_env, _), \
             private_mysql(run / "target-db") as (restored, target_env, _):
-        exercise(run, source, source_env, restored, target_env)
+        exercise(run, source, source_env, restored, target_env, version_conflict=args.version_conflict)
 
 
 if __name__ == "__main__":

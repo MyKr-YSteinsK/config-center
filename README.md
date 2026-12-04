@@ -497,6 +497,8 @@ The MySQL restart walkthrough recovers the original flag receipt in a new servic
 
 The flag restore walkthrough uses two private MySQL instances to compare retrying a receipt preserved by the backup with retrying a write made after that backup. Both databases are checked against the actual export files. [Flag receipts after restoring a backup](docs/project/RUNBOOK.md#恢复较早备份后重试开关保存)
 
+The same walkthrough can save a different setting on the restored database first. It then checks the stale request's version conflict and saves the intended change under a fresh number using the current version. [Version conflict after restoring a backup](docs/project/RUNBOOK.md#恢复库已有更新时重试开关保存)
+
 The four write handlers share a web adapter for authorization, request numbers and response envelopes. Each service uses one persistence path for saves and rollbacks. The packaged rehearsal compares both builds against identical data and replays the baseline's four receipts on the same V5 database. [Write architecture](docs/project-map.md#numbered-writes) · [Compatibility rehearsal](docs/project/RUNBOOK.md#config-plan08-写入调用链对照)
 
 ### Follow a save in the history page
