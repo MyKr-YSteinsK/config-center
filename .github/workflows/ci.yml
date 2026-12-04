@@ -58,6 +58,9 @@ jobs:
       - name: Verify flag receipts across environments, after rollback and on number reuse
         run: python3 -B config-center-server/src/test/fixtures/export_environment_flags.py --numbered
 
+      - name: Verify concurrent flag receipts and the resulting export files
+        run: python3 -B config-center-server/src/test/fixtures/export_flag_receipt_race.py
+
       - name: Verify the exporter reports a closed result pipe to stderr
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-closed-output
 
@@ -113,6 +116,9 @@ jobs:
             target/export-parallel-*/**/*.log
             target/export-environments-*/**/*.log
             target/export-environment-flags-*/**/*.log
+            target/export-flag-receipt-race-*/*.log
+            target/export-flag-receipt-race-*/*.json
+            target/export-flag-receipt-race-*/*.jsonl
             target/interview-demo-*/*.log
             target/cli-response-body-*/*/client.log
             target/cli-response-body-*/*/requests.json

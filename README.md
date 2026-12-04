@@ -489,6 +489,8 @@ After rolling a flag back, retrying the earlier numbered save returns its origin
 
 The walkthrough also sends a new flag setting under the old number. The service returns `409` and exports keep using the current setting. Sending the same new setting under a fresh number saves it and updates the export. [Number-conflict rehearsal](docs/project/RUNBOOK.md#两个环境用同一编号保存开关)
 
+When two clients send flag saves with the same number together, the concurrent walkthrough checks which setting was saved, what each client received, and which setting the exported files use. [Concurrent flag saves](docs/project/RUNBOOK.md#并发使用同一编号保存开关)
+
 The four write handlers share a web adapter for authorization, request numbers and response envelopes. Each service uses one persistence path for saves and rollbacks. The packaged rehearsal compares both builds against identical data and replays the baseline's four receipts on the same V5 database. [Write architecture](docs/project-map.md#numbered-writes) · [Compatibility rehearsal](docs/project/RUNBOOK.md#config-plan08-写入调用链对照)
 
 ### Follow a save in the history page

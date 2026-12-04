@@ -64,6 +64,26 @@ def live_exports(clients, stage, state):
             check_export_batch(child, events, f"{stage} {name}/{batch['userId']}", expected, batch=batch)
 
 
+def serve_flags_h2(java, run):
+    qa = SCOPES["qa"]
+    return serve_local_h2(java, run, f"--security.api-keys[1].key={QA_KEY}",
+                          f"--security.api-keys[1].app={qa['app']}", f"--security.api-keys[1].env={qa['env']}")
+
+
+def prepare_exports(port, run, java, jar, keys):
+    commands = {}
+    for name, scope in SCOPES.items():
+        key = keys[name]
+        limit = post_scoped(port, CONFIGS, scope=scope, api_key=key, key=CONFIG_KEY, value="5").expect()
+        assert config_value(limit) == (1, "5"), limit
+        post_scoped(port, FEATURES, scope=scope, api_key=key, **FLAG, enabled=False, reason="Initial flag").expect()
+        home = run / f"file-{name}"
+        home.mkdir()
+        commands[name] = [*client_command(java, jar, port, scope=scope, home=home),
+                          f"--demo.export.deduplicateFlag={EXPORT_FLAG}"]
+    return commands
+
+
 def numbered_exports(port, run, env, source, commands):
     def save(name):
         _, enabled, reason = NUMBERED[name][0]
@@ -191,20 +211,9 @@ def main():
     shutil.copyfile(CLIENT_JAR, jar)
     source = run / "input.jsonl"
     source.write_text("".join(json.dumps(batch, ensure_ascii=False) + "\n" for batch in BATCHES), encoding="utf-8")
-    qa = SCOPES["qa"]
     java = resolve_java()
-    with serve_local_h2(java, run, f"--security.api-keys[1].key={QA_KEY}",
-                        f"--security.api-keys[1].app={qa['app']}", f"--security.api-keys[1].env={qa['env']}") as (port, env):
-        commands = {}
-        for name, scope in SCOPES.items():
-            key = KEY if name == "dev" else QA_KEY
-            limit = post_scoped(port, CONFIGS, scope=scope, api_key=key, key=CONFIG_KEY, value="5").expect()
-            assert config_value(limit) == (1, "5"), limit
-            post_scoped(port, FEATURES, scope=scope, api_key=key, **FLAG, enabled=False, reason="Initial flag").expect()
-            home = run / f"file-{name}"
-            home.mkdir()
-            commands[name] = [*client_command(java, jar, port, scope=scope, home=home),
-                              f"--demo.export.deduplicateFlag={EXPORT_FLAG}"]
+    with serve_flags_h2(java, run) as (port, env):
+        commands = prepare_exports(port, run, java, jar, {"dev": KEY, "qa": QA_KEY})
         if args.numbered:
             numbered_exports(port, run, env, source, commands)
             return
