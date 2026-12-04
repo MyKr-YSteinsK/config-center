@@ -672,8 +672,11 @@ def play_export_startup(port, command, home, run, env, proxy, *, unchanged=False
             assert "Export status: waiting for a confirmed configuration from the server." in waiting, log
             assert not any(line.startswith(("Export policy ", "Export result ")) for line in waiting), log
             blocked = proxy.reads[start:]
-            assert blocked[:3] == [blocked_read] * 3, (stage, blocked)
-            assert (CONFIGS + "/watch", {**scope, "sinceVersion": ["0"], "timeoutSeconds": ["2"]}, None, 200) in blocked
+            initial_watch = (CONFIGS + "/watch", {**scope, "sinceVersion": ["0"], "timeoutSeconds": ["2"]}, None, 200)
+            assert initial_watch in blocked, (stage, blocked)
+            # A previous process can leave a final established-cursor poll in flight.
+            assert [read for read in blocked[:blocked.index(initial_watch)] if read[0] == CONFIGS] == [
+                blocked_read] * 3, (stage, blocked)
             assert all(read == blocked_read for read in blocked if read[0] == CONFIGS), (stage, blocked)
             assert cache.read_bytes() == old_bytes, log
             print(f"{stage}: queued batch waiting; list 503 with v1 validator; disk cache still v1", flush=True)

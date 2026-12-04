@@ -13,6 +13,8 @@
 
 进程处理四批后以 0 退出，等待位归零。专项加入 `build-test`。本机 Maven Wrapper 通过服务端 118 项和客户端 139 项测试。进程日志和 JAR 指纹位于 Git 忽略目录 `docs/delete/Config-Plan74/`。
 
+首次 CI 的旧 304 用例捕获到上一进程尚未返回的轮询。夹具按请求路径核对前三次列表 503，并单独核对本次进程从 0 开始的轮询。后台收到的上轮轮询不参与前三次列表请求的计数。
+
 ## Config-Plan73 · 2026-12-04
 
 审查基线 `36eebbd318ff3d0104b4a9dca55d72bcbad1683a`。隔离 H2 服务和普通客户端 JAR 使用同一个 v1 导出上限 3。两个进程分别重定向一份 UTF-8 文件，末行均无换行符。夹具逐行比较 `Export result` 的数量、顺序和字段。 [导出用法](../../README.md#export-records-with-a-live-configuration-limit)
