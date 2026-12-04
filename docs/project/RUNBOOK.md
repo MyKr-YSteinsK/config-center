@@ -490,6 +490,10 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-limit-repair`。同一导出进程先遇到无效上限，再收到有效更新、无效更新和回滚。核对 `confirmedCursor` 与 `Export result` 的版本：确认收到新配置后，导出仍可能保留上一次可用的上限。 [Plan74 实测](CURRENT_STATE.md#config-plan74--2026-12-04)
 
+### 导出接收端提前关闭
+
+构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-closed-output`。夹具收到首批后关闭标准输出的读取端，再送入第二批。保持标准输入打开，检查退出码 1、标准错误中的 `ERROR: could not write export output`，以及隔离服务的 Watch 等待位归零。 [Plan75 实测](CURRENT_STATE.md#config-plan75--2026-12-04)
+
 ### 导出时 Watch 收到 500
 
 在仓库根先用 `./mvnw -q -B clean verify` 构建客户端 JAR，再用 `./mvnw -q -B -pl config-center-server -Dtest=ConfigWatchExport500Scenario test` 单独运行专项。Windows 用 `.\mvnw.cmd`，并把 `-Dtest=ConfigWatchExport500Scenario` 放入引号。测试启动独立的 H2 和真实 Java 导出进程。短故障用例核对 500 的响应和服务日志、故障时导出使用的版本、解除故障后自动补读，以及后续更新。 [Plan69 实测](CURRENT_STATE.md#config-plan69--2026-12-03)

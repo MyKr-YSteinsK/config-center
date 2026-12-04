@@ -1,5 +1,13 @@
 # 当前状态
 
+## Config-Plan75 · 2026-12-04
+
+审查基线 `23b18f5ccaf8a187d0045b516a55f19be019fef1`。用普通客户端 JAR、隔离 H2 和本机标准输出管道。读取端收到 v1 的首批 10 条记录后，确认服务端有一个 Watch 请求在等待。随后关闭读取端，再送入第二批，并保持标准输入打开。 [验收入口](RUNBOOK.md#导出接收端提前关闭)
+
+基线退出 1，独立捕获的标准错误没有输出故障提示。候选在原失败退出路径上额外将 `ERROR: could not write export output` 写到标准错误，退出码仍为 1。两次服务端等待位最终均归零。独立 HTTP 读回的当前值、历史和 Watch 编号前后一致。
+
+Maven Wrapper 通过服务端 118 项、客户端 139 项测试。实包管道专项加入 `build-test`。JAR 指纹、首批输出、标准错误和服务日志位于 Git 忽略目录 `docs/delete/Config-Plan75/`。
+
 ## Config-Plan74 · 2026-12-04
 
 审查基线 `08c560610f9865c5d01075624dc8d32e386ffa19`。隔离 H2 和普通客户端 JAR。先保存无效的上限，再启动一个导出进程。每次都用同一批 15 个合成 ID，通过独立 HTTP 读取核对当前值、历史和 Watch 编号。夹具等到客户端确认该次更新，并核对磁盘缓存，才提交下一批。 [导出用法](../../README.md#export-records-with-a-live-configuration-limit)

@@ -1,11 +1,12 @@
 """Exercise the copied client JAR against an isolated H2 server."""
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import hashlib
 from http.server import ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+from queue import Empty, SimpleQueue
 import re
 import shutil
 import socket
@@ -320,6 +321,59 @@ def play_export(port, command, run, env):
             check_export_batch(child, events, stage, {"version": version, "ids": EXPORT_IDS[:int(value)]})
     print("PASS: one Java consumer exported 10, 15, 15, 15, 10, 10 records in input order and exited 0. "
           "The numbered update has one history row.", flush=True)
+
+
+def play_export_closed_output(port, command, run, env):
+    created = write_config(port, value="10")
+    created.expect()
+    before = check_state(port, "Before export", created, revision=1, versions=[(1, "10")])
+    stdout_log = run / "client-before-pipe-close.log"
+    stderr_log = run / "client-after-pipe-close.log"
+    batch = (json.dumps(EXPORT_IDS) + "\n").encode("utf-8")
+    args = [*command, f"--demo.export.key={CONFIG_KEY}", "--demo.watch.timeoutSeconds=10"]
+    messages = SimpleQueue()
+    prefix = b"Export result "
+
+    def receive_first_export(stdout):
+        with stdout_log.open("wb") as log:
+            for line in stdout:
+                log.write(line)
+                if line.startswith(prefix):
+                    messages.put(line)
+                    return
+        messages.put(None)
+
+    # On timeout, stop the child before closing a pipe the reader thread may be using.
+    with ExitStack() as pipes, LoggedProcess(args, stderr_log, stage="export into a pipe", cwd=run, env=env,
+                                             stop_timeout=10, stdin=subprocess.PIPE, separate_stdout=True) as child:
+        sender = pipes.enter_context(child.process.stdin)
+        receiver = pipes.enter_context(child.process.stdout)
+        reader = threading.Thread(target=receive_first_export, args=(receiver,), daemon=True)
+        reader.start()
+        sender.write(batch)
+        sender.flush()
+        try:
+            received = messages.get(timeout=35)
+        except Empty:
+            raise AssertionError(f"No first export received. Logs: {stdout_log}, {stderr_log}") from None
+        assert received is not None, (stdout_log, stderr_log)
+        reader.join(2)
+        assert not reader.is_alive(), stdout_log
+        assert json.loads(received[len(prefix):]) == {"version": 1, "ids": EXPORT_IDS[:10]}, received
+        wait_until(lambda: pending_waiters(port) == 1, 10, "exporter Watch registration")
+        print("First batch delivered 10 records; one Watch request is waiting.", flush=True)
+        receiver.close()
+        sender.write(batch)
+        sender.flush()
+        code = child.wait(12)  # Keep stdin open until the exporter handles the failed write.
+        print(f"Closed the stdout reader and submitted the second batch; exit {code}.", flush=True)
+
+    assert code == 1, (code, stderr_log)
+    wait_until(lambda: pending_waiters(port) == 0, 15, "Watch slot to be released after exporter exit")
+    assert check_state(port, "After pipe failure", created, revision=1, versions=[(1, "10")]) == before
+    print("Watch waiters returned to zero; current value and history are intact.", flush=True)
+    assert stderr_log.read_text(encoding="utf-8").splitlines().count("ERROR: could not write export output") == 1, stderr_log
+    print("The output error reached stderr with the result pipe closed.", flush=True)
 
 
 def play_export_limit_repair(port, command, run, env):
@@ -833,7 +887,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", choices=("smoke", "config-change", "cache-recovery",
                                                 "export", "export-mixed", "export-recovery", "export-startup", "export-startup-304",
-                                                "export-limit-repair", "export-rollout"),
+                                                "export-limit-repair", "export-closed-output", "export-rollout"),
                         default="smoke",
                         help="exercise standalone reads, cache recovery, watched changes, or exports")
     args = parser.parse_args()
@@ -863,6 +917,8 @@ def main():
                                     run, env, proxy)
         elif args.scenario == "export":
             play_export(port, cli, run, env)
+        elif args.scenario == "export-closed-output":
+            play_export_closed_output(port, cli, run, env)
         elif args.scenario == "export-limit-repair":
             play_export_limit_repair(port, cli, run, env)
         elif args.scenario == "export-mixed":

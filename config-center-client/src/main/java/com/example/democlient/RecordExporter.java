@@ -177,7 +177,13 @@ final class RecordExporter {
     private void print(String prefix, Map<String, ?> fields) throws JsonProcessingException {
         String line = prefix + writer.writeValueAsString(fields) + System.lineSeparator();
         output.writeBytes(line.getBytes(StandardCharsets.UTF_8));
-        if (output.checkError()) throw new UncheckedIOException(new IOException("could not write export output"));
+        if (output.checkError()) throw new OutputFailure();
+    }
+
+    static final class OutputFailure extends UncheckedIOException {
+        private OutputFailure() {
+            super(new IOException("could not write export output"));
+        }
     }
 
     private record Policy(long version, int limit, String error) {

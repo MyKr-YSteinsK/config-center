@@ -80,7 +80,12 @@ public class DemoRunner implements CommandLineRunner {
                     : new ExportDeduplication(flag, exportFeatureHttp, configClient,
                             user -> buildEvaluationUrl(baseUrl, app, env, flag, user));
             var exporter = new RecordExporter(options.key(), mapper, System.out, deduplication);
-            exporter.run(watchSession(configUrl, exporter::accept), System.in);
+            try {
+                exporter.run(watchSession(configUrl, exporter::accept), System.in);
+            } catch (RecordExporter.OutputFailure failure) {
+                System.err.println("ERROR: " + failure.getCause().getMessage());
+                throw failure;
+            }
             return;
         }
 

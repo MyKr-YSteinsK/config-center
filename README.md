@@ -403,6 +403,8 @@ If the exporter starts with an invalid limit, each submitted batch receives an e
 
 With a valid export policy, each input line produces one `Export result`. A malformed line returns an `error` result, then the exporter processes the next line. End of input can still produce exit code 0 after batch errors, so check each result when processing a file. [Mixed-file verification](docs/project/CURRENT_STATE.md#config-plan73--2026-12-04)
 
+If the program receiving the results closes its pipe early, the exporter reports the failed write on standard error and exits with an error. Keep standard error available to diagnose an interrupted export. [Closed-output verification](docs/project/CURRENT_STATE.md#config-plan75--2026-12-04)
+
 ### Export during a configuration read outage
 
 After building both JARs, run the recovery scenario from the repository root:
