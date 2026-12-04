@@ -502,6 +502,12 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-breaker-recovery`。夹具让去重查询连续返回三次 503，并在第三次回包放行前上调导出上限。等 Watch 确认且本机缓存更新后，再核对原批次、暂停查询期间的一批，以及恢复后的两批。暂停期间没有发出去重查询，恢复后的两批各查一次。 [Plan78 实测](CURRENT_STATE.md#config-plan78--2026-12-04)
 
+### 导出为下游结果文件
+
+用现有 CLI 处理 UTF-8 输入。辅助脚本在 Java 正常退出后发布结果文件，每行保留一个原始 JSON 结果对象。初次运行可新建结果文件，后续成功会替换旧结果。脚本将诊断追加到所选日志。整次失败时退出非零，日志可能包含失败前已输出的结果。下游先检查退出码，成功后再检查每条结果的顶层 `error`。 [命令示例](../../README.md#save-export-results-for-another-program)
+
+构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-jsonl`。现场验证正常输入、坏行后的继续处理、真实 Java 退出失败以及替身进程已输出一行后退出失败。 [Plan80 实测](CURRENT_STATE.md#config-plan80--2026-12-04)
+
 ### 配置读取与去重同时故障
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-flag-first`。将场景换为 `export-config-first` 可交换恢复顺序。两组各自启动隔离 H2 和一个 Java 导出进程。代理只让配置列表和去重判断返回 503，Watch 通知仍会送达。夹具核对故障期的旧缓存和确认游标、只恢复一项时的输出，以及两项都恢复后自动用上最新设置。最后再改一次上限，确认同一进程继续收到更新。 [Plan79 实测](CURRENT_STATE.md#config-plan79--2026-12-04)

@@ -405,6 +405,16 @@ With a valid export policy, each input line produces one `Export result`. A malf
 
 If the program receiving the results closes its pipe early, the exporter reports the failed write on standard error and exits with an error. Keep standard error available to diagnose an interrupted export. [Closed-output verification](docs/project/CURRENT_STATE.md#config-plan75--2026-12-04)
 
+### Save export results for another program
+
+Save one UTF-8 JSON array per line in `batches.jsonl`. With the local server running and `export.limit` set in `demo-app/dev`, run the helper with Python 3 from the repository root.
+
+```powershell
+python -B config-center-client/scripts/export_jsonl.py --input batches.jsonl --output results.jsonl --log export.log -- java "-Dfile.encoding=UTF-8" -jar config-center-client/target/config-center-client-1.0.0.jar --demo.export.key=export.limit --demo.app=demo-app --demo.env=dev
+```
+
+Read `results.jsonl` after exit code 0. Each line is an export result object in input order. A top-level `error` belongs to one batch, and later batches can still succeed. If the exporter exits with an error, the helper returns a nonzero status, preserves any previous results file and appends diagnostics to `export.log`. Use distinct paths for input, output and diagnostics. [Verification and file behavior](docs/project/RUNBOOK.md#导出为下游结果文件)
+
 ### Export during a configuration read outage
 
 After building both JARs, run the recovery scenario from the repository root:

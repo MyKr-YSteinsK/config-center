@@ -43,6 +43,9 @@ jobs:
       - name: Verify mixed valid and invalid batches in export files
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-mixed
 
+      - name: Verify JSONL export results and process failure handling
+        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-jsonl
+
       - name: Verify the exporter reports a closed result pipe to stderr
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-closed-output
 
