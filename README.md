@@ -399,6 +399,8 @@ The limit accepts ASCII decimal digits in the range `1..2147483647`. After the `
 
 When redirecting a UTF-8 batch file to either export mode, the file may begin with a single byte-order mark (BOM).
 
+If the exporter starts with an invalid limit, each submitted batch receives an error until a usable limit arrives. Once a usable limit is active, a later invalid value leaves that limit in use. A rollback to usable content takes effect under the new version created by the server. [Limit repair and rollback verification](docs/project/CURRENT_STATE.md#config-plan74--2026-12-04)
+
 With a valid export policy, each input line produces one `Export result`. A malformed line returns an `error` result, then the exporter processes the next line. End of input can still produce exit code 0 after batch errors, so check each result when processing a file. [Mixed-file verification](docs/project/CURRENT_STATE.md#config-plan73--2026-12-04)
 
 ### Export during a configuration read outage

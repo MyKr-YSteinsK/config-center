@@ -486,6 +486,10 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 将同一命令的场景参数改为 `--scenario export-startup-304`，可对照服务确认原缓存有效的 304，以及代理替换校验标签的 304。前一种按已确认的缓存只导出一次，后一种带 `HTTP_304_ETAG_MISMATCH` 退出。两种都核对磁盘缓存与原始文件逐字节一致。 [Plan72 实测](CURRENT_STATE.md#config-plan72--2026-12-04)
 
+### 导出上限修复和回滚
+
+构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-limit-repair`。同一导出进程先遇到无效上限，再收到有效更新、无效更新和回滚。核对 `confirmedCursor` 与 `Export result` 的版本：确认收到新配置后，导出仍可能保留上一次可用的上限。 [Plan74 实测](CURRENT_STATE.md#config-plan74--2026-12-04)
+
 ### 导出时 Watch 收到 500
 
 在仓库根先用 `./mvnw -q -B clean verify` 构建客户端 JAR，再用 `./mvnw -q -B -pl config-center-server -Dtest=ConfigWatchExport500Scenario test` 单独运行专项。Windows 用 `.\mvnw.cmd`，并把 `-Dtest=ConfigWatchExport500Scenario` 放入引号。测试启动独立的 H2 和真实 Java 导出进程。短故障用例核对 500 的响应和服务日志、故障时导出使用的版本、解除故障后自动补读，以及后续更新。 [Plan69 实测](CURRENT_STATE.md#config-plan69--2026-12-03)

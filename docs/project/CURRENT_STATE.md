@@ -1,5 +1,18 @@
 # 当前状态
 
+## Config-Plan74 · 2026-12-04
+
+审查基线 `08c560610f9865c5d01075624dc8d32e386ffa19`。隔离 H2 和普通客户端 JAR。先保存无效的上限，再启动一个导出进程。每次都用同一批 15 个合成 ID，通过独立 HTTP 读取核对当前值、历史和 Watch 编号。夹具等到客户端确认该次更新，并核对磁盘缓存，才提交下一批。 [导出用法](../../README.md#export-records-with-a-live-configuration-limit)
+
+| 服务端配置 | 实际导出 |
+| --- | --- |
+| v1，上限 0 | 首批返回 `export limit must be a positive integer`，没有导出记录。 |
+| v2，上限 12 | 同一进程恢复导出，结果为 v2、原序前 12 条。 |
+| v3，上限 2147483648 | 客户端已确认并缓存 v3，输出沿用 v2 的提示，仍按 v2 返回原序前 12 条。 |
+| v4，回滚到 v2 的内容 | 历史写入 `ROLLBACK`，原因记录目标 v2。缓存和导出都切到 v4，输出仍是原序前 12 条。 |
+
+进程处理四批后以 0 退出，等待位归零。专项加入 `build-test`。本机 Maven Wrapper 通过服务端 118 项和客户端 139 项测试。进程日志和 JAR 指纹位于 Git 忽略目录 `docs/delete/Config-Plan74/`。
+
 ## Config-Plan73 · 2026-12-04
 
 审查基线 `36eebbd318ff3d0104b4a9dca55d72bcbad1683a`。隔离 H2 服务和普通客户端 JAR 使用同一个 v1 导出上限 3。两个进程分别重定向一份 UTF-8 文件，末行均无换行符。夹具逐行比较 `Export result` 的数量、顺序和字段。 [导出用法](../../README.md#export-records-with-a-live-configuration-limit)

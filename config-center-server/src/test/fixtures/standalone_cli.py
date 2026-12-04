@@ -16,7 +16,7 @@ import threading
 import time
 from urllib.parse import urlencode, urlsplit
 
-from identity_upgrade import CliProxy
+from identity_upgrade import CliProxy, wait_until
 from jar_process import LoggedProcess, resolve_java
 from write_outcome import CONFIGS, JAR, ROOT, TRACE, drop, request
 
@@ -320,6 +320,45 @@ def play_export(port, command, run, env):
             check_export_batch(child, events, stage, {"version": version, "ids": EXPORT_IDS[:int(value)]})
     print("PASS: one Java consumer exported 10, 15, 15, 15, 10, 10 records in input order and exited 0. "
           "The numbered update has one history row.", flush=True)
+
+
+def play_export_limit_repair(port, command, run, env):
+    invalid = {"error": "export limit must be a positive integer"}
+    history = []
+    cache = run / "client" / CACHE_FILE
+    created = write_config(port, value="0")
+    created.expect()
+    with export_session(command, run, env) as (child, events):
+        def check(stage, reply, version, value, policy, result):
+            assert config_value(reply.expect()) == (version, value), reply
+            history.insert(0, (version, value))
+            state = check_state(port, stage, reply, revision=version, versions=history)
+            assert read_export_event(child, events, b"Export policy ") == policy, child.log
+            if version == 3:
+                wait_for_watch_progress(child, events, "Export status:",
+                                        "still using version 2 because the new value is unusable.")
+            wait_for_watch_progress(child, events, "Watch round ",
+                                    f"observedRevision={version}, confirmedCursor={version}, pendingSync=false")
+            cached_etag(cache, (version, value))
+            check_export_batch(child, events, stage, result)
+            return state
+
+        check("Invalid on startup", created, 1, "0", invalid, invalid)
+        v2 = {"version": 2, "ids": EXPORT_IDS[:12]}
+        check("Valid update", write_config(port, value="12", expectedVersion=1), 2, "12",
+              {"version": 2, "limit": 12}, v2)
+        check("Invalid update", write_config(port, value="2147483648", expectedVersion=2), 3, "2147483648",
+              invalid, v2)
+        rolled_back = write_config(port, CONFIGS + "/rollback", targetVersion=2, expectedVersion=3,
+                                   reason="Restore a usable export limit")
+        _, rows, _ = check("Rollback", rolled_back, 4, "12", {"version": 4, "limit": 12},
+                           {"version": 4, "ids": EXPORT_IDS[:12]})
+        assert rows[0]["action"] == "ROLLBACK" and rows[0]["reason"] == (
+            "rollback-to=2, Restore a usable export limit"), rows[0]
+    results = [line for line in child.log.read_text(encoding="utf-8").splitlines() if line.startswith("Export result ")]
+    assert len(results) == 4, results
+    wait_until(lambda: pending_waiters(port) == 0, 8, "policy repair export to release its Watch waiter")
+    print("PASS: one exporter handled invalid v1, valid v2, invalid v3 and rollback v4; exit 0.", flush=True)
 
 
 def check_mixed_export_file(command, run, env, mode, cases):
@@ -791,7 +830,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", choices=("smoke", "config-change", "cache-recovery",
                                                 "export", "export-mixed", "export-recovery", "export-startup", "export-startup-304",
-                                                "export-rollout"),
+                                                "export-limit-repair", "export-rollout"),
                         default="smoke",
                         help="exercise standalone reads, cache recovery, watched changes, or exports")
     args = parser.parse_args()
@@ -821,6 +860,8 @@ def main():
                                     run, env, proxy)
         elif args.scenario == "export":
             play_export(port, cli, run, env)
+        elif args.scenario == "export-limit-repair":
+            play_export_limit_repair(port, cli, run, env)
         elif args.scenario == "export-mixed":
             with read_proxy(port) as proxy:
                 play_export_mixed(port, client_command(java, isolated_jar, proxy.server_port), run, env, proxy)
