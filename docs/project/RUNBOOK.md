@@ -494,6 +494,10 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-limit-switch`。夹具暂缓第一批的去重判断回包，将相同数据送入下一批，再调高上限。待客户端确认新上限后放行，核对先后两批分别使用的版本。用回滚重复同一顺序，对照四批记录和配置历史。 [Plan76 实测](CURRENT_STATE.md#config-plan76--2026-12-04)
 
+### 去重重试期间调整设置
+
+构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-retry-switch`。夹具暂缓首条评估失败的 503，先送入下一批，再调高导出上限并关闭去重。等 Watch 确认写入且读回新开关后放行。重试读到关闭的开关，当批按原上限输出 3 条，下一批按新上限输出 5 条。两批都保留重复 ID，各输出一次。 [Plan77 实测](CURRENT_STATE.md#config-plan77--2026-12-04)
+
 ### 导出接收端提前关闭
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-closed-output`。夹具收到首批后关闭标准输出的读取端，再送入第二批。保持标准输入打开，检查退出码 1、标准错误中的 `ERROR: could not write export output`，以及隔离服务的 Watch 等待位归零。 [Plan75 实测](CURRENT_STATE.md#config-plan75--2026-12-04)

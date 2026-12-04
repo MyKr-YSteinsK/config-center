@@ -441,6 +441,8 @@ The CLI fetches the flag decision for each valid batch. An enabled decision keep
 
 Each batch uses the export limit in effect when it starts processing. An update or rollback while that batch waits for its flag decision takes effect for the next batch once the client has confirmed the new limit, including when the next line is already queued. [In-flight batch verification](docs/project/CURRENT_STATE.md#config-plan76--2026-12-04)
 
+If the flag request receives a 503 and succeeds on retry, the retry can pick up a flag change. The batch still uses the limit it started with. The next batch uses the newly confirmed limit. [Retry walkthrough](docs/project/RUNBOOK.md#去重重试期间调整设置)
+
 ## Concurrent writes and lost responses
 
 If two writes start from the same version, the losing write returns HTTP 409. Read the current row and history before choosing whether to submit a new write. `expectedVersion` checks an existing row. Creating a missing row and updating without a version condition remain supported. Configuration writes commit the current row, history and namespace revision together, and Watch signals after commit.

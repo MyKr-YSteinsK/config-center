@@ -968,6 +968,105 @@ def play_export_limit_switch(port, java, isolated_jar, run, env):
     print("PASS: one exporter applied v1, v2, v2, v3 in order with four evaluations and exited 0.", flush=True)
 
 
+def play_export_retry_switch(port, java, isolated_jar, run, env):
+    evaluate_path = FEATURES + "/evaluate"
+    fail_next, response_held, release_response = threading.Event(), threading.Event(), threading.Event()
+
+    class HoldEvaluationFailure(FixtureReadProxy):
+        def should_block(self, path):
+            if path == evaluate_path and fail_next.is_set():
+                fail_next.clear()
+                return True
+            return super().should_block(path)
+
+        def response_headers(self, path, status, headers):
+            if path == evaluate_path and status == 503:
+                response_held.set()
+                if not release_response.wait(30):
+                    raise TimeoutError("Timed out holding the first export evaluation failure")
+            return super().response_headers(path, status, headers)
+
+    queued_user = "queued-export-user"
+    flag = {"name": EXPORT_FLAG, "rolloutPercentage": 0, "allowlist": [USER, queued_user]}
+    scope = {key: [value] for key, value in SCOPE.items()}
+
+    def decision_for(user, enabled):
+        url = evaluate_path + "?" + urlencode({**SCOPE, "name": EXPORT_FLAG, "userId": user})
+        decision = request(port, "GET", url).expect()
+        assert (decision["name"], decision["userId"], decision["enabled"], decision["bucket"]) == (
+            EXPORT_FLAG, user, enabled, -1), decision
+        return {key: decision[key] for key in ("enabled", "bucket", "decision")}
+
+    def evaluation(user, status):
+        return (evaluate_path, {**scope, "name": [EXPORT_FLAG], "userId": [user]}, None, status)
+
+    first = write_config(port, value="3")
+    assert config_value(first.expect()) == (1, "3"), first
+    check_state(port, "Initial export limit", first, revision=1, versions=[(1, "3")])
+    active_flag = post_scoped(port, FEATURES, **flag, enabled=True).expect()
+    assert (active_flag["version"], active_flag["enabled"]) == (1, True), active_flag
+    ids = EXPORT_IDS[:6]
+    batch = {"userId": USER, "ids": [ids[0], *ids]}
+    control = {"version": 1, "ids": ids[:3], "deduplication": decision_for(USER, True)}
+
+    with read_proxy(port, handler=HoldEvaluationFailure) as proxy:
+        command = client_command(java, isolated_jar, proxy.server_port)
+        command += [f"--demo.export.deduplicateFlag={EXPORT_FLAG}", "--demo.http.readTimeoutMs=45000"]
+        with export_session(command, run, env) as (child, events):
+            read_export_event(child, events, b"Export policy ", expected={"version": 1, "limit": 3})
+            wait_for_watch_progress(child, events, "Watch round ",
+                                    "observedRevision=1, confirmedCursor=1, pendingSync=false")
+            cache = isolated_jar.parent / CACHE_FILE
+            old_tag = cached_etag(cache, (1, "3"))
+            check_export_batch(child, events, "Control before failure", control, batch=batch)
+            start = len(proxy.reads)
+            try:
+                fail_next.set()
+                send_export_batch(child, batch)
+                assert response_held.wait(12), f"Evaluation did not reach the held 503. Log: {child.log}"
+                send_export_batch(child, {**batch, "userId": queued_user})
+                print("First attempt recorded as 503; response held and the next batch queued.", flush=True)
+
+                updated = write_config(port, value="5", expectedVersion=1)
+                assert config_value(updated.expect()) == (2, "5"), updated
+                disabled_flag = post_scoped(port, FEATURES, **flag, enabled=False, expectedVersion=1).expect()
+                assert (disabled_flag["version"], disabled_flag["enabled"]) == (2, False), disabled_flag
+                wait_for_watch_progress(child, events, "Watch round ",
+                                        "observedRevision=2, confirmedCursor=2, pendingSync=false, source=http-200")
+                assert cached_etag(cache, (2, "5")) != old_tag
+                check_state(port, "Configuration confirmed before retry", updated,
+                            revision=2, versions=[(2, "5"), (1, "3")])
+                retry = {"version": 1, "ids": batch["ids"][:3], "deduplication": decision_for(USER, False)}
+                queued = {"version": 2, "ids": batch["ids"][:5], "deduplication": decision_for(queued_user, False)}
+                before_release = [read for read in proxy.reads[start:] if read[0] in (CONFIGS, evaluate_path)]
+                assert before_release == [evaluation(USER, 503), (CONFIGS, scope, old_tag, 200)], before_release
+                assert sum(line.startswith("Export result ") for line in
+                           child.log.read_text(encoding="utf-8").splitlines()) == 1, child.log
+                release_response.set()
+
+                for stage, expected in (("Retried batch", retry), ("Queued batch", queued)):
+                    result = read_export_event(child, events, b"Export result ")
+                    assert result == expected, (stage, result, child.log)
+                    print(f"{stage}: v{result['version']}, ids={result['ids']}, deduplication disabled.", flush=True)
+            finally:
+                release_response.set()
+        evaluations = [read for read in proxy.reads if read[0] == evaluate_path]
+        assert evaluations == [evaluation(USER, 200), evaluation(USER, 503), evaluation(USER, 200),
+                               evaluation(queued_user, 200)], evaluations
+
+    prefix = "Export result "
+    results = [json.loads(line.removeprefix(prefix)) for line in child.log.read_text(encoding="utf-8").splitlines()
+               if line.startswith(prefix)]
+    assert results == [control, retry, queued], (results, child.log)
+    flags = request(port, "GET", FEATURES + "?" + urlencode(SCOPE)).expect()
+    expected_flag = {**SCOPE, **flag, "enabled": False, "version": 2}
+    assert [{field: row[field] for field in expected_flag} for row in flags] == [expected_flag], flags
+    history = request(port, "GET", FEATURES + "/history?" + urlencode({**SCOPE, "name": EXPORT_FLAG})).expect()
+    assert [(row["version"], row["enabled"]) for row in history] == [(2, False), (1, True)], history
+    wait_until(lambda: pending_waiters(port) == 0, 8, "export retry switch to release its Watch waiter")
+    print("PASS: evaluation HTTP 200, 503, 200, 200; three ordered export results; exit 0.", flush=True)
+
+
 @contextmanager
 def serve_local_h2(java, run, *server_options):
     excluded = ("SPRING_", "SERVER_", "SECURITY_", "LOGGING_", "MANAGEMENT_", "RATE_LIMIT_", "CONFIG_WATCH_",
@@ -989,7 +1088,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", choices=("smoke", "config-change", "cache-recovery",
                                                 "export", "export-mixed", "export-recovery", "export-startup", "export-startup-304",
-                                                "export-limit-repair", "export-limit-switch", "export-closed-output",
+                                                "export-limit-repair", "export-limit-switch", "export-retry-switch",
+                                                "export-closed-output",
                                                 "export-rollout"),
                         default="smoke",
                         help="exercise standalone reads, cache recovery, watched changes, or exports")
@@ -1026,6 +1126,8 @@ def main():
             play_export_limit_repair(port, cli, run, env)
         elif args.scenario == "export-limit-switch":
             play_export_limit_switch(port, java, isolated_jar, run, env)
+        elif args.scenario == "export-retry-switch":
+            play_export_retry_switch(port, java, isolated_jar, run, env)
         elif args.scenario == "export-mixed":
             with read_proxy(port) as proxy:
                 play_export_mixed(port, client_command(java, isolated_jar, proxy.server_port), run, env, proxy)
