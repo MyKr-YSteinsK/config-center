@@ -1,5 +1,6 @@
 """Verify same-name deduplication flags are independent across export environments."""
 
+import argparse
 from contextlib import ExitStack
 import json
 from pathlib import Path
@@ -27,6 +28,8 @@ FLAG = {"name": EXPORT_FLAG, "allowlist": [PILOT], "rolloutPercentage": 0}
 CONFIG = (1, 5)
 BEFORE = {name: [(1, False, "Initial flag")] for name in SCOPES}
 AFTER = {**BEFORE, "dev": [(2, True, "Enable dev pilot"), *BEFORE["dev"]]}
+NUMBER = "two-environments-flag-save"
+NUMBERED = {**AFTER, "qa": [(2, False, "Keep QA disabled"), *BEFORE["qa"]]}
 
 
 def read_state(port, expected, *, since):
@@ -60,9 +63,60 @@ def live_exports(clients, stage, state):
             check_export_batch(child, events, f"{stage} {name}/{batch['userId']}", expected, batch=batch)
 
 
+def numbered_exports(port, run, env, source, commands):
+    def save(name):
+        _, enabled, reason = NUMBERED[name][0]
+        key = KEY if name == "dev" else QA_KEY
+        return post_scoped(port, FEATURES, scope=SCOPES[name], api_key=key, number=NUMBER,
+                           **FLAG, enabled=enabled, expectedVersion=1, reason=reason)
+
+    receipts = {}
+    for name in SCOPES:
+        response = save(name)
+        data = response.expect()
+        version, enabled, _ = NUMBERED[name][0]
+        assert response.trace and response.replayed == "false", response
+        assert {field: data[field] for field in ("app", "env", "name", "version", "enabled")} == {
+            **SCOPES[name], "name": EXPORT_FLAG, "version": version, "enabled": enabled,
+        }, data
+        receipts[name] = {"trace": response.trace, "replayed": response.replayed, "data": data}
+        print(f"{name} first save: HTTP {response.status}, replayed={response.replayed}, v{version}, "
+              f"enabled={enabled}, trace={response.trace}", flush=True)
+
+    saved = read_state(port, NUMBERED, since=1)
+    expected_rows = {name: row["exports"] for name, row in saved.items()}
+    first_files = file_exports("first-save", run, source, commands, env, expected_rows)
+    replays = {}
+    for name in reversed(SCOPES):
+        response = save(name)
+        data = response.expect()
+        assert response.replayed == "true" and response.trace and response.trace != receipts[name]["trace"], response
+        assert data == receipts[name]["data"], (name, data, receipts[name])
+        replays[name] = {"trace": response.trace, "replayed": response.replayed, "data": data}
+        print(f"{name} retry: HTTP {response.status}, replayed={response.replayed}, "
+              f"trace={response.trace}; original v2 receipt returned.", flush=True)
+
+    assert len({row["trace"] for row in (*receipts.values(), *replays.values())}) == 4
+    after = read_state(port, NUMBERED, since=1)
+    assert after == saved, (saved, after)
+    retried_files = file_exports("retry", run, source, commands, env, expected_rows)
+    for name in SCOPES:
+        assert read_rows(first_files[name]) == read_rows(retried_files[name]), name
+        assert (run / f"{name}-first-save.jsonl").read_bytes() == first_files[name]
+    (run / "numbered-state.json").write_text(json.dumps(
+        {"number": NUMBER, "first": receipts, "retry": replays, "afterFirstWrite": saved, "afterRetry": after},
+        ensure_ascii=False, indent=2), encoding="utf-8")
+    wait_until(lambda: pending_waiters(port) == 0, 8, "numbered export Watch slots to be released")
+    print("PASS: two independent writes under the same number, two exact replays, no extra history, "
+          "and identical parsed exports before and after replay.", flush=True)
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--numbered", action="store_true", help="check same-number receipts across environments")
+    args = parser.parse_args()
     if not __debug__:
-        raise SystemExit("Run without Python optimization to keep the acceptance checks enabled.")
+        parser.error("Run without Python optimization to keep the acceptance checks enabled.")
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="export-environment-flags-", dir=target))
@@ -85,6 +139,9 @@ def main():
             home.mkdir()
             commands[name] = [*client_command(java, jar, port, scope=scope, home=home),
                               f"--demo.export.deduplicateFlag={EXPORT_FLAG}"]
+        if args.numbered:
+            numbered_exports(port, run, env, source, commands)
+            return
         before = read_state(port, BEFORE, since=0)
         before_files = file_exports("before", run, source, commands, env,
                                     {name: row["exports"] for name, row in before.items()})

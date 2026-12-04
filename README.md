@@ -483,6 +483,8 @@ The first success returns `Idempotency-Replayed: false`. While the database reta
 
 After restoring an older backup, a successful write made after the backup can be missing along with its receipt. The same request can save again if its version condition still matches, or receive HTTP 409 if it conflicts with the restored state. Check the original request and the recovered history before resuming retries. [MySQL recovery rehearsal](docs/project/RUNBOOK.md#mysql-较早备份恢复)
 
+The same request number can be used for separate flag saves in two environments. The export walkthrough checks each original receipt, the two flag histories and the resulting files after retrying both saves. [Same-number flag walkthrough](docs/project/RUNBOOK.md#两个环境用同一编号保存开关)
+
 The four write handlers share a web adapter for authorization, request numbers and response envelopes. Each service uses one persistence path for saves and rollbacks. The packaged rehearsal compares both builds against identical data and replays the baseline's four receipts on the same V5 database. [Write architecture](docs/project-map.md#numbered-writes) · [Compatibility rehearsal](docs/project/RUNBOOK.md#config-plan08-写入调用链对照)
 
 ### Follow a save in the history page
