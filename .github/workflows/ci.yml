@@ -49,6 +49,9 @@ jobs:
       - name: Verify the export limit recovers from invalid values and rollback
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-limit-repair
 
+      - name: Verify the export limit remains consistent across a batch
+        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-limit-switch
+
       - name: Verify exports during a configuration read outage and recovery
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-recovery
 

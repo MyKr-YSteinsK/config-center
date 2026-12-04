@@ -297,9 +297,13 @@ def export_session(command, run, env, *, key=CONFIG_KEY, exit_code=0):
         assert child.wait(15) == exit_code, f"Unexpected consumer exit status. Log: {child.log}"
 
 
-def submit_export_batch(child, events, batch):
+def send_export_batch(child, batch):
     child.process.stdin.write((json.dumps(batch) + "\n").encode("utf-8"))
     child.process.stdin.flush()
+
+
+def submit_export_batch(child, events, batch):
+    send_export_batch(child, batch)
     return read_export_event(child, events, b"Export result ")
 
 
@@ -513,8 +517,8 @@ class FixtureReadProxy(CliProxy):
 
 
 @contextmanager
-def read_proxy(port, blocked_path=None, *, prefix=""):
-    with ThreadingHTTPServer(("127.0.0.1", 0), FixtureReadProxy) as proxy:
+def read_proxy(port, blocked_path=None, *, prefix="", handler=FixtureReadProxy):
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as proxy:
         # Finish any in-flight two-second Watch while the isolated backend is still alive.
         proxy.daemon_threads = False
         proxy.upstream = port
@@ -866,6 +870,104 @@ def play_export_rollout(port, command, run, env, proxy):
     print("PASS: one Java consumer applied the current rollout per batch, including rollback and fallback.", flush=True)
 
 
+def play_export_limit_switch(port, java, isolated_jar, run, env):
+    evaluate_path = FEATURES + "/evaluate"
+    response_held, release_response = threading.Event(), threading.Event()
+
+    class HoldEvaluationReply(FixtureReadProxy):
+        def response_headers(self, path, status, headers):
+            if path == evaluate_path and status == 200 and not release_response.is_set():
+                # The upstream already finished; withhold its response from the exporter.
+                response_held.set()
+                if not release_response.wait(30):
+                    raise TimeoutError("Timed out holding the export feature evaluation response")
+            return super().response_headers(path, status, headers)
+
+    created = write_config(port, value="3")
+    assert config_value(created.expect()) == (1, "3"), created
+    history = [(1, "3")]
+    check_state(port, "Initial export limit", created, revision=1, versions=history)
+    flag = post_scoped(port, FEATURES, name=EXPORT_FLAG, enabled=True, rolloutPercentage=0,
+                       allowlist=[USER]).expect()
+    assert flag["version"] == 1, flag
+    query = {**SCOPE, "name": EXPORT_FLAG, "userId": USER}
+    decision = request(port, "GET", evaluate_path + "?" + urlencode(query)).expect()
+    assert (decision["name"], decision["userId"], decision["enabled"], decision["bucket"]) == (
+        EXPORT_FLAG, USER, True, -1), decision
+    deduplication = {key: decision[key] for key in ("enabled", "bucket", "decision")}
+    evaluation = (evaluate_path, {key: [value] for key, value in query.items()}, None, 200)
+    scope = {key: [value] for key, value in SCOPE.items()}
+    ids = EXPORT_IDS[:6]
+    batch = {"userId": USER, "ids": [ids[0], *ids, ids[2]]}
+    cache = isolated_jar.parent / CACHE_FILE
+    updates = (
+        (2, "5", CONFIGS, {"value": "5", "expectedVersion": 1}),
+        (3, "3", CONFIGS + "/rollback",
+         {"targetVersion": 1, "expectedVersion": 2, "reason": "Restore the original batch limit"}),
+    )
+    expected_results = []
+
+    with read_proxy(port, handler=HoldEvaluationReply) as proxy:
+        command = client_command(java, isolated_jar, proxy.server_port)
+        command += [f"--demo.export.deduplicateFlag={EXPORT_FLAG}", "--demo.http.readTimeoutMs=45000"]
+        with export_session(command, run, env) as (child, events):
+            read_export_event(child, events, b"Export policy ", expected={"version": 1, "limit": 3})
+            wait_for_watch_progress(child, events, "Watch round ",
+                                    "observedRevision=1, confirmedCursor=1, pendingSync=false")
+            previous_tag = cached_etag(cache, history[0])
+            try:
+                for version, limit, path, intent in updates:
+                    previous_version, previous_limit = history[0]
+                    start = len(proxy.reads)
+                    response_held.clear()
+                    release_response.clear()
+                    send_export_batch(child, batch)
+                    assert response_held.wait(12), f"First batch did not reach evaluation. Log: {child.log}"
+                    send_export_batch(child, batch)
+                    print(f"v{previous_version}: first evaluation held after upstream 200; second batch queued.",
+                          flush=True)
+
+                    updated = write_config(port, path, **intent)
+                    assert config_value(updated.expect()) == (version, limit), updated
+                    history.insert(0, (version, limit))
+                    cursor = f"observedRevision={version}, confirmedCursor={version}, pendingSync=false, source=http-200"
+                    wait_for_watch_progress(child, events, "Watch round ", cursor)
+                    reads = [read for read in proxy.reads[start:] if read[0] in (CONFIGS, evaluate_path)]
+                    assert reads == [evaluation, (CONFIGS, scope, previous_tag, 200)], reads
+                    new_tag = cached_etag(cache, (version, limit))
+                    assert new_tag != previous_tag, new_tag
+                    previous_tag = new_tag
+                    published = child.log.read_text(encoding="utf-8").splitlines()
+                    assert sum(line.startswith("Export result ") for line in published) == len(expected_results), child.log
+                    _, history_rows, _ = check_state(port, "Confirmed while the evaluation was held", updated,
+                                                     revision=version, versions=history)
+                    if path.endswith("/rollback"):
+                        assert history_rows[0]["action"] == "ROLLBACK", history_rows[0]
+                        assert history_rows[0]["reason"] == "rollback-to=1, " + intent["reason"], history_rows[0]
+                    release_response.set()
+
+                    for stage, used_version, used_limit in (("in progress", previous_version, previous_limit),
+                                                           ("queued", version, limit)):
+                        expected = {"version": used_version, "ids": ids[:int(used_limit)],
+                                    "deduplication": deduplication}
+                        result = read_export_event(child, events, b"Export result ")
+                        assert result == expected, (stage, result, child.log)
+                        expected_results.append(expected)
+                        print(f"{stage}: version={used_version}, ids={result['ids']}", flush=True)
+            finally:
+                release_response.set()
+        evaluations = [read for read in proxy.reads if read[0] == evaluate_path]
+        assert evaluations == [evaluation] * 4, evaluations
+
+    prefix = "Export result "
+    results = [json.loads(line.removeprefix(prefix)) for line in child.log.read_text(encoding="utf-8").splitlines()
+               if line.startswith(prefix)]
+    assert results == expected_results, (results, child.log)
+    assert request(port, "GET", evaluate_path + "?" + urlencode(query)).expect() == decision
+    wait_until(lambda: pending_waiters(port) == 0, 8, "export limit switch to release its Watch waiter")
+    print("PASS: one exporter applied v1, v2, v2, v3 in order with four evaluations and exited 0.", flush=True)
+
+
 @contextmanager
 def serve_local_h2(java, run, *server_options):
     excluded = ("SPRING_", "SERVER_", "SECURITY_", "LOGGING_", "MANAGEMENT_", "RATE_LIMIT_", "CONFIG_WATCH_",
@@ -887,7 +989,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", choices=("smoke", "config-change", "cache-recovery",
                                                 "export", "export-mixed", "export-recovery", "export-startup", "export-startup-304",
-                                                "export-limit-repair", "export-closed-output", "export-rollout"),
+                                                "export-limit-repair", "export-limit-switch", "export-closed-output",
+                                                "export-rollout"),
                         default="smoke",
                         help="exercise standalone reads, cache recovery, watched changes, or exports")
     args = parser.parse_args()
@@ -921,6 +1024,8 @@ def main():
             play_export_closed_output(port, cli, run, env)
         elif args.scenario == "export-limit-repair":
             play_export_limit_repair(port, cli, run, env)
+        elif args.scenario == "export-limit-switch":
+            play_export_limit_switch(port, java, isolated_jar, run, env)
         elif args.scenario == "export-mixed":
             with read_proxy(port) as proxy:
                 play_export_mixed(port, client_command(java, isolated_jar, proxy.server_port), run, env, proxy)

@@ -439,6 +439,8 @@ In this mode, send each batch as a single JSON line with `userId` and `ids`.
 
 The CLI fetches the flag decision for each valid batch. An enabled decision keeps each ID's first occurrence before applying the configured limit. A disabled decision keeps duplicates. If evaluation fails, the result keeps duplicates and reports the error in `deduplication`. In `Export result`, `version` identifies the configuration used for that batch, and `deduplication` includes the flag decision and bucket or the evaluation error. Start with just `--demo.export.key` to use array input and export duplicates. [Acceptance results](docs/project/CURRENT_STATE.md#config-plan29--2026-12-02)
 
+Each batch uses the export limit in effect when it starts processing. An update or rollback while that batch waits for its flag decision takes effect for the next batch once the client has confirmed the new limit, including when the next line is already queued. [In-flight batch verification](docs/project/CURRENT_STATE.md#config-plan76--2026-12-04)
+
 ## Concurrent writes and lost responses
 
 If two writes start from the same version, the losing write returns HTTP 409. Read the current row and history before choosing whether to submit a new write. `expectedVersion` checks an existing row. Creating a missing row and updating without a version condition remain supported. Configuration writes commit the current row, history and namespace revision together, and Watch signals after commit.
