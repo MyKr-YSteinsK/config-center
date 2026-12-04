@@ -544,6 +544,14 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 带 `--mysql` 可在同一场景直接对照 MySQL 的回执与旗标历史。此模式要求 PATH 中有 `mysqld`、`mysql` 和 `mysqladmin`，每次新建只监听本机的测试实例并在退出时关闭。 [Plan91 实测](CURRENT_STATE.md#config-plan91--2026-12-04)
 
+### 保存开关时连接断开
+
+构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/export_flag_write_disconnect.py`。本机代理在两轮均直接关闭调用方连接。第一轮不转发请求，第二轮等待服务端保存成功并收到回复，再断开调用方。
+
+每轮先直接查询服务并生成开发和测试环境的 JSONL 文件，然后用原编号和原请求体重试。未送达的请求在重试时首次保存，返回 `Idempotency-Replayed: false`。已保存的请求重试返回原回执，标记为 `true`。对照每轮重试前后的文件、当前开关与完整历史，就能看出设置在哪一步生效。
+
+同一命令带 `--mysql` 可运行隔离 MySQL 版本。它用独立 SQL 核对每个阶段的当前行、历史和成功回执，数据库启动条件沿用上节。 [Plan92 实测](CURRENT_STATE.md#config-plan92--2026-12-05)
+
 ### 配置读取与去重同时故障
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-flag-first`。将场景换为 `export-config-first` 可交换恢复顺序。两组各自启动隔离 H2 和一个 Java 导出进程。代理只让配置列表和去重判断返回 503，Watch 通知仍会送达。夹具核对故障期的旧缓存和确认游标、只恢复一项时的输出，以及两项都恢复后自动用上最新设置。最后再改一次上限，确认同一进程继续收到更新。 [Plan79 实测](CURRENT_STATE.md#config-plan79--2026-12-04)

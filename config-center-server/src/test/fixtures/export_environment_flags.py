@@ -1,7 +1,7 @@
 """Verify same-name deduplication flags are independent across export environments."""
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import json
 from pathlib import Path
 import shutil
@@ -9,14 +9,15 @@ import tempfile
 from urllib.parse import urlencode
 
 from export_environments import QA_KEY, SCOPES, file_exports, read_rows, read_scope
-from identity_upgrade import wait_until
+from identity_upgrade import Jars, private_mysql, wait_until
 from jar_process import resolve_java
 from standalone_cli import (
     CACHE_FILE, CLIENT_JAR, CONFIG_KEY, EXPORT_FLAG, FEATURES, KEY, cached_etag, check_export_batch,
     client_command, config_value, export_session, pending_waiters, post_scoped, read_export_event,
     serve_local_h2, wait_for_watch_progress,
 )
-from write_outcome import CONFIGS, ROOT, request
+from write_outcome import CONFIGS, JAR, ROOT, request
+from write_receipt_restore import instance_identity, launch, write_json
 
 
 PILOT = "pilot+export"
@@ -64,10 +65,34 @@ def live_exports(clients, stage, state):
             check_export_batch(child, events, f"{stage} {name}/{batch['userId']}", expected, batch=batch)
 
 
-def serve_flags_h2(java, run):
-    qa = SCOPES["qa"]
-    return serve_local_h2(java, run, f"--security.api-keys[1].key={QA_KEY}",
-                          f"--security.api-keys[1].app={qa['app']}", f"--security.api-keys[1].env={qa['env']}")
+@contextmanager
+def serve_flags(run, *, mysql=False):
+    if not mysql:
+        qa = SCOPES["qa"]
+        java = resolve_java()
+        with serve_local_h2(java, run, f"--security.api-keys[1].key={QA_KEY}",
+                            f"--security.api-keys[1].app={qa['app']}",
+                            f"--security.api-keys[1].env={qa['env']}") as (port, env):
+            yield port, env, java, {"dev": KEY, "qa": QA_KEY}, None
+        return
+
+    instance = run / "mysql"
+    scopes = {name: (scope["app"], scope["env"]) for name, scope in SCOPES.items()}
+    jars = Jars(JAR, run, scopes=scopes.values())
+    keys = {name: jars.keys[scope] for name, scope in scopes.items()}
+    with private_mysql(instance) as (sql, env, _):
+        identity = instance_identity(sql, env, instance)
+        with launch(jars, JAR, env, identity, "server") as port:
+            yield port, env, jars.java, keys, sql
+    write_json(run / "mysql-identity.json", identity)
+
+
+def prepare_export_files(run):
+    jar = run / CLIENT_JAR.name
+    shutil.copyfile(CLIENT_JAR, jar)
+    source = run / "input.jsonl"
+    source.write_text("".join(json.dumps(batch, ensure_ascii=False) + "\n" for batch in BATCHES), encoding="utf-8")
+    return jar, source
 
 
 def prepare_exports(port, run, java, jar, keys):
@@ -82,6 +107,37 @@ def prepare_exports(port, run, java, jar, keys):
         commands[name] = [*client_command(java, jar, port, scope=scope, home=home),
                           f"--demo.export.deduplicateFlag={EXPORT_FLAG}"]
     return commands
+
+
+def check_saved_flag(before, state, receipt):
+    current = state["dev"]["flag"]
+    # The receipt preserves its original timestamp even when the database rounds the current row.
+    assert {name: value for name, value in receipt.items() if name != "updatedAt"} == {
+        name: value for name, value in current.items() if name != "updatedAt"}, (receipt, current)
+    history = state["dev"]["history"]
+    assert history[1:] == before["dev"]["history"], history
+    assert history[0]["action"] == "UPSERT", history[0]
+    for name in ("app", "env", "name", "version", "enabled", "rolloutPercentage", "allowlist"):
+        assert history[0][name] == current[name], history[0]
+    assert state["qa"] == before["qa"] and state["dev"]["config"] == before["dev"]["config"], state
+
+
+def check_sql(path, sql, receipts, state):
+    rows = sql.select("SELECT app, env, CONVERT(request_key USING utf8mb4), operation, result_json "
+                      "FROM write_receipt ORDER BY request_key")
+    stored = {number: json.loads(snapshot) for _, _, number, _, snapshot in rows}
+    assert len(rows) == len(receipts) and stored == receipts, rows
+    assert [(app, env, operation) for app, env, _, operation, _ in rows] == [
+        (SCOPES["dev"]["app"], SCOPES["dev"]["env"], "FEATURE_UPSERT")] * len(rows), rows
+    current = sql.select("SELECT env, version, enabled + 0, rollout_percentage FROM feature_flag ORDER BY env")
+    flags = [scope["flag"] for scope in state.values()]
+    assert current == [[row["env"], str(row["version"]), str(int(row["enabled"])), str(row["rolloutPercentage"])]
+                       for row in flags], current
+    history = sql.select("SELECT env, version, enabled + 0, rollout_percentage, reason "
+                         "FROM feature_flag_history ORDER BY env, version DESC")
+    assert history == [[name, str(row["version"]), str(int(row["enabled"])), str(row["rolloutPercentage"]),
+                        row["reason"]] for name in SCOPES for row in state[name]["history"]], history
+    write_json(path, {"receipts": stored, "current": current, "history": history})
 
 
 def numbered_exports(port, run, env, source, commands):
@@ -207,13 +263,9 @@ def main():
     target.mkdir(exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="export-environment-flags-", dir=target))
     print(f"Logs: {run}", flush=True)
-    jar = run / CLIENT_JAR.name
-    shutil.copyfile(CLIENT_JAR, jar)
-    source = run / "input.jsonl"
-    source.write_text("".join(json.dumps(batch, ensure_ascii=False) + "\n" for batch in BATCHES), encoding="utf-8")
-    java = resolve_java()
-    with serve_flags_h2(java, run) as (port, env):
-        commands = prepare_exports(port, run, java, jar, {"dev": KEY, "qa": QA_KEY})
+    jar, source = prepare_export_files(run)
+    with serve_flags(run) as (port, env, java, keys, _):
+        commands = prepare_exports(port, run, java, jar, keys)
         if args.numbered:
             numbered_exports(port, run, env, source, commands)
             return

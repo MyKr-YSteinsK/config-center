@@ -3,20 +3,19 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
-import json
 from pathlib import Path
-import shutil
 import tempfile
 from threading import Barrier
 import time
 
-from export_environment_flags import BATCHES, BEFORE, FLAG, prepare_exports, read_state, serve_flags_h2
-from export_environments import QA_KEY, SCOPES, file_exports
-from identity_upgrade import Jars, private_mysql, wait_until
-from jar_process import resolve_java
-from standalone_cli import CLIENT_JAR, FEATURES, KEY, pending_waiters, post_scoped
+from export_environment_flags import (
+    BEFORE, FLAG, check_saved_flag, check_sql, prepare_export_files, prepare_exports, read_state, serve_flags,
+)
+from export_environments import file_exports
+from identity_upgrade import wait_until
+from standalone_cli import CLIENT_JAR, FEATURES, pending_waiters, post_scoped
 from write_outcome import JAR, ROOT
-from write_receipt_restore import instance_identity, launch, write_json
+from write_receipt_restore import write_json
 
 
 NUMBER_CONFLICT = "请求编号已用于不同的写入"
@@ -77,10 +76,7 @@ def race(port, run, number, intents, key):
 
 
 def exercise(port, run, env, java, keys):
-    jar = run / CLIENT_JAR.name
-    shutil.copyfile(CLIENT_JAR, jar)
-    source = run / "input.jsonl"
-    source.write_text("".join(json.dumps(batch, ensure_ascii=False) + "\n" for batch in BATCHES), encoding="utf-8")
+    jar, source = prepare_export_files(run)
     commands = prepare_exports(port, run, java, jar, keys)
     previous = read_state(port, BEFORE, since=1)
     expected = BEFORE.copy()
@@ -94,39 +90,13 @@ def exercise(port, run, env, java, keys):
         version = expected["dev"][0][0] + 1
         expected["dev"] = [(version, intent["enabled"], intent["reason"]), *expected["dev"]]
         state = read_state(port, expected, since=1, dev_rollout=intent["rolloutPercentage"])
-        current = state["dev"]["flag"]
-        assert {name: value for name, value in saved.items() if name != "updatedAt"} == {
-            name: value for name, value in current.items() if name != "updatedAt"}, (saved, current)
-        history = state["dev"]["history"]
-        assert history[1:] == previous["dev"]["history"], history
-        assert (history[0]["action"], history[0]["rolloutPercentage"], history[0]["allowlist"]) == (
-            "UPSERT", intent["rolloutPercentage"], intent["allowlist"]), history[0]
-        assert state["qa"] == previous["qa"] and state["dev"]["config"] == previous["dev"]["config"], state
+        check_saved_flag(previous, state, saved)
         file_exports(number, run, source, commands, env, {name: row["exports"] for name, row in state.items()})
         write_json(run / f"{number}-state.json", state)
         receipts[number] = saved
         previous = state
     wait_until(lambda: pending_waiters(port) == 0, 8, "file export Watch slots to be released")
     return receipts, previous
-
-
-def check_sql(run, sql, receipts, state):
-    rows = sql.select("SELECT app, env, CONVERT(request_key USING utf8mb4), operation, result_json "
-                      "FROM write_receipt ORDER BY request_key")
-    stored = {number: json.loads(snapshot) for _, _, number, _, snapshot in rows}
-    assert len(rows) == len(receipts) and stored == receipts, rows
-    assert [(app, env, operation) for app, env, _, operation, _ in rows] == [
-        (SCOPES["dev"]["app"], SCOPES["dev"]["env"], "FEATURE_UPSERT")] * len(rows), rows
-    current = sql.select("SELECT env, version, enabled + 0, rollout_percentage FROM feature_flag ORDER BY env")
-    flags = [scope["flag"] for scope in state.values()]
-    assert current == [[row["env"], str(row["version"]), str(int(row["enabled"])), str(row["rolloutPercentage"])]
-                       for row in flags], current
-    history = sql.select("SELECT env, version, enabled + 0, rollout_percentage, reason "
-                         "FROM feature_flag_history ORDER BY env, version DESC")
-    assert history == [[name, str(row["version"]), str(int(row["enabled"])), str(row["rolloutPercentage"]),
-                        row["reason"]] for name in SCOPES for row in state[name]["history"]], history
-    write_json(run / "mysql-readback.json", {"receipts": stored, "current": current, "history": history})
-    print("MySQL readback: two committed receipts and one new history row per round.", flush=True)
 
 
 def main():
@@ -139,21 +109,11 @@ def main():
     target.mkdir(exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="export-flag-receipt-race-", dir=target))
     print(f"Logs: {run}", flush=True)
-    if args.mysql:
-        instance = run / "mysql"
-        scopes = {name: (scope["app"], scope["env"]) for name, scope in SCOPES.items()}
-        jars = Jars(JAR, run, scopes=scopes.values())
-        keys = {name: jars.keys[scope] for name, scope in scopes.items()}
-        with private_mysql(instance) as (sql, env, _):
-            identity = instance_identity(sql, env, instance)
-            with launch(jars, JAR, env, identity, "server") as port:
-                receipts, state = exercise(port, run, env, jars.java, keys)
-                check_sql(run, sql, receipts, state)
-        write_json(run / "mysql-identity.json", identity)
-    else:
-        java = resolve_java()
-        with serve_flags_h2(java, run) as (port, env):
-            exercise(port, run, env, java, {"dev": KEY, "qa": QA_KEY})
+    with serve_flags(run, mysql=args.mysql) as (port, env, java, keys, sql):
+        receipts, state = exercise(port, run, env, java, keys)
+        if sql is not None:
+            check_sql(run / "mysql-readback.json", sql, receipts, state)
+            print("MySQL readback: two committed receipts and one new history row per round.", flush=True)
     print("PASS: each round committed exactly one flag update and only the winning setting affected exports.",
           flush=True)
 
