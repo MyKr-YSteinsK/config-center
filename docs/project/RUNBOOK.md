@@ -510,6 +510,12 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-jsonl`。复验包括空输入、正常多批、坏行、结果数量不符和目标路径阻断后重跑。Windows 使用独立进程持有旧文件，Linux 使用目标路径是目录的对照。 [Plan82 计数实测](CURRENT_STATE.md#config-plan82--2026-12-04) · [Plan83 替换实测](CURRENT_STATE.md#config-plan83--2026-12-04)
 
+### 并行导出文件
+
+需要同时保留两次导出时，为每次运行指定不同的结果和日志路径。共用结果路径时，每次成功替换交付一份完整文件，最终读取到最后一次成功发布的结果。
+
+构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/export_parallel.py`。每组两个 Java 进程都先完成导出，夹具暂缓辅助脚本的文件替换。三组分别核对独立路径、共用路径先交付 2 批和共用路径先交付 3 批。每次替换后按字节对照实际文件，并核对各自的诊断和等待位回收。 [Plan84 实测](CURRENT_STATE.md#config-plan84--2026-12-04)
+
 ### 配置读取与去重同时故障
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-flag-first`。将场景换为 `export-config-first` 可交换恢复顺序。两组各自启动隔离 H2 和一个 Java 导出进程。代理只让配置列表和去重判断返回 503，Watch 通知仍会送达。夹具核对故障期的旧缓存和确认游标、只恢复一项时的输出，以及两项都恢复后自动用上最新设置。最后再改一次上限，确认同一进程继续收到更新。 [Plan79 实测](CURRENT_STATE.md#config-plan79--2026-12-04)

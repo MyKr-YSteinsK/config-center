@@ -417,6 +417,8 @@ Read `results.jsonl` after exit code 0. The helper checks for one result per inp
 
 If replacement fails, the terminal and the diagnostics file name the results path. On Windows, close any program holding that file open, then retry the same export. The previous results remain available during the failed attempt. [File replacement verification](docs/project/CURRENT_STATE.md#config-plan83--2026-12-04)
 
+Give parallel exports separate result and log files when you need to keep both runs. With a shared result path, each successful replacement publishes one complete file, and the last successful replacement determines the final contents. [Parallel export verification](docs/project/CURRENT_STATE.md#config-plan84--2026-12-04)
+
 To see two exports from the same input, start with an empty H2 database, save a limit of 3, then raise it to 5. The walkthrough compares the two result files and their configuration history. [File export walkthrough in Chinese](docs/project/DEMO.md#从空库导出两份结果文件)
 
 ### Export during a configuration read outage
