@@ -493,6 +493,8 @@ When two clients send flag saves with the same number together, the concurrent w
 
 If the connection closes during a flag save, retry with the same number and body. The disconnect walkthrough compares an undelivered request with a save whose reply was lost, using real export files on each side of the retry. [Flag saves after a disconnect](docs/project/RUNBOOK.md#保存开关时连接断开)
 
+The MySQL restart walkthrough recovers the original flag receipt in a new service process, saves a newer setting under a new number, and checks which version the export uses. [Flag receipts after a server restart](docs/project/RUNBOOK.md#重启服务后重试开关保存)
+
 The four write handlers share a web adapter for authorization, request numbers and response envelopes. Each service uses one persistence path for saves and rollbacks. The packaged rehearsal compares both builds against identical data and replays the baseline's four receipts on the same V5 database. [Write architecture](docs/project-map.md#numbered-writes) · [Compatibility rehearsal](docs/project/RUNBOOK.md#config-plan08-写入调用链对照)
 
 ### Follow a save in the history page

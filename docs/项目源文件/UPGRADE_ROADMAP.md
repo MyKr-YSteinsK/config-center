@@ -44,6 +44,7 @@
 | 拒绝用旧编号保存新开关设置 | Plan90 实包核对 409、原回执、开关历史和导出文件。只换新编号即成功保存新版本。 [实测记录](../project/CURRENT_STATE.md#config-plan90--2026-12-04) |
 | 同一编号收到两份同时提交的开关设置 | Plan91 对照相同和不同内容的并发请求。隔离 H2 和 MySQL 各验证一轮一笔保存，导出文件符合成功保存的设置。 [实测记录](../project/CURRENT_STATE.md#config-plan91--2026-12-04) |
 | 保存去重开关时客户端断开 | Plan92 用同一实包对照请求未送达和成功回信丢失。重试前后的文件、历史和 SQL 说明了当时生效的是哪一份开关设置。 [实测记录](../project/CURRENT_STATE.md#config-plan92--2026-12-05) |
+| 开关写入断线后重启服务 | Plan93 保留隔离 MySQL，重启服务后取回原回执。用新编号保存新设置后，旧结果依然可取，导出跟随当前开关。 [实测记录](../project/CURRENT_STATE.md#config-plan93--2026-12-05) |
 | 恢复、启动与读回 | Plan13 已验证 V5 跨独立 MySQL 恢复及旧编号重放。Plan14 已验证空卷与保卷重建。Plan15 已验证启用 CRLF 转换的 Windows 检出直接构建和 HTTP 健康。 [Plan13](../project/CURRENT_STATE.md#config-plan13--2026-12-01) · [Plan14](../project/CURRENT_STATE.md#config-plan14--2026-12-01) · [Plan15](../project/CURRENT_STATE.md#config-plan15--2026-12-01) |
 | 客户端缓存落盘 | Plan16 验证独占临时文件和替换失败清理。Plan47 的实包在保存失败时联网读到 v2，服务不可读时重启仍用已保存的 v1。重新保存后可在重启时读回 v2，也验证了损坏文件的忽略和在线修复。多实例共用路径时，最后一次成功替换决定磁盘快照。 [Plan16](../project/CURRENT_STATE.md#config-plan16--2026-12-01) · [Plan47](../project/CURRENT_STATE.md#config-plan47--2026-12-03) |
 | CLI 观察变更 | Plan25/26 用同一 CLI 进程确认配置值 `10 → 20 → 10`，并独立读回旧编号重放后的当前值、历史和 revision。该场景已进入 CI。 [实包步骤](../../README.md#rehearse-a-configuration-change) · [Plan26 双作业 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/46828356542) |
@@ -113,7 +114,7 @@
 
 | 使用需求 | 最小投入与进入条件 |
 | --- | --- |
-| 开关写入断线后重启服务 | 用独立 MySQL 保留已保存的开关和回执，重启服务再用原编号查询。随后用新编号改一次设置，对照旧回执、新历史和当前导出文件。 |
+| 从较早的 MySQL 备份恢复去重设置 | 在两套隔离库对照备份中保留的开关和回执，以及备份后才保存的设置。用原编号分别重试，核对何时取回旧回执、何时在恢复库补写，以及导出按哪个版本执行。 |
 | 多处 Java 代码开始重复接入 | 出现第二处独立用法时，先比较相同的读值、失败处理和更新逻辑，再决定是否提取内部组件。公开 SDK 的接口、依赖与版本承诺另审。 |
 | 人工写入频繁或出现新的容量瓶颈 | 有重复操作成本时评估带版本保存的管理 CLI。浏览器写入前单独决定身份和密钥边界。有可复现负载时再测具体等待，沿用固定数据和独立结果核对。 |
 

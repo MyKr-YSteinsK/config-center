@@ -38,8 +38,8 @@ def read_rows(contents):
     return [json.loads(line) for line in contents.splitlines()]
 
 
-def read_scope(port, name, *, versions, since):
-    scope = SCOPES[name]
+def read_scope(port, name, *, versions, since, scopes=SCOPES):
+    scope = scopes[name]
     query = urlencode(scope)
     current = request(port, "GET", f"{CONFIGS}/{CONFIG_KEY}?{query}").expect()
     listing = request(port, "GET", f"{CONFIGS}?{query}").expect()

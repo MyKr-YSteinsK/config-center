@@ -246,6 +246,10 @@ jobs:
         timeout-minutes: 5
         run: python3 -X utf8 -B config-center-server/src/test/fixtures/mysql_watch_restart.py --ci-mysql
 
+      - name: Verify flag receipts and exports after a server restart
+        timeout-minutes: 5
+        run: python3 -X utf8 -B config-center-server/src/test/fixtures/export_flag_receipt_restart.py --ci-mysql
+
       - name: Verify Watch recovery through long and short interruptions and retry writes after restore
         timeout-minutes: 5
         env:
@@ -274,6 +278,9 @@ jobs:
             config-center-server/target/mysql-restore-service.log
             target/mysql-watch-restart-*/*.log
             target/mysql-watch-restart-*/*.json
+            target/export-flag-receipt-restart-*/*.log
+            target/export-flag-receipt-restart-*/*.json
+            target/export-flag-receipt-restart-*/*.jsonl
             target/mysql-watch-restore-*/*.log
             target/mysql-watch-restore-*/*.json
             target/mysql-watch-restore-*/equal-revision/*.log

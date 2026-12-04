@@ -33,9 +33,9 @@ NUMBER = "two-environments-flag-save"
 NUMBERED = {**AFTER, "qa": [(2, False, "Keep QA disabled"), *BEFORE["qa"]]}
 
 
-def read_state(port, expected, *, since, dev_rollout=0):
+def read_state(port, expected, *, since, dev_rollout=0, scopes=SCOPES):
     state = {}
-    for name, scope in SCOPES.items():
+    for name, scope in scopes.items():
         query = urlencode(scope)
         current, = request(port, "GET", FEATURES + "?" + query).expect()
         history = request(port, "GET", FEATURES + "/history?" + urlencode({**scope, "name": EXPORT_FLAG})).expect()
@@ -55,7 +55,7 @@ def read_state(port, expected, *, since, dev_rollout=0):
             rows.append({"version": 1, "ids": DEDUPLICATED if allowed else IDS[:5],
                          "deduplication": {key: decision[key] for key in ("enabled", "bucket", "decision")}})
         state[name] = {"flag": current, "history": history, "exports": rows,
-                       "config": read_scope(port, name, versions=[CONFIG], since=since)}
+                       "config": read_scope(port, name, versions=[CONFIG], since=since, scopes=scopes)}
     return state
 
 
@@ -95,15 +95,20 @@ def prepare_export_files(run):
     return jar, source
 
 
-def prepare_exports(port, run, java, jar, keys):
-    commands = {}
-    for name, scope in SCOPES.items():
+def prepare_exports(port, run, java, jar, keys, *, scopes=SCOPES):
+    for name, scope in scopes.items():
         key = keys[name]
         limit = post_scoped(port, CONFIGS, scope=scope, api_key=key, key=CONFIG_KEY, value="5").expect()
         assert config_value(limit) == (1, "5"), limit
         post_scoped(port, FEATURES, scope=scope, api_key=key, **FLAG, enabled=False, reason="Initial flag").expect()
+    return export_commands(port, run, java, jar, scopes=scopes)
+
+
+def export_commands(port, run, java, jar, *, scopes=SCOPES):
+    commands = {}
+    for name, scope in scopes.items():
         home = run / f"file-{name}"
-        home.mkdir()
+        home.mkdir(exist_ok=True)
         commands[name] = [*client_command(java, jar, port, scope=scope, home=home),
                           f"--demo.export.deduplicateFlag={EXPORT_FLAG}"]
     return commands
@@ -122,22 +127,26 @@ def check_saved_flag(before, state, receipt):
     assert state["qa"] == before["qa"] and state["dev"]["config"] == before["dev"]["config"], state
 
 
-def check_sql(path, sql, receipts, state):
+def check_sql(path, sql, receipts, state, *, app=None):
+    match = f" WHERE app = X'{app.encode('utf-8').hex()}'" if app is not None else ""
     rows = sql.select("SELECT app, env, CONVERT(request_key USING utf8mb4), operation, result_json "
-                      "FROM write_receipt ORDER BY request_key")
+                      f"FROM write_receipt{match} ORDER BY request_key")
     stored = {number: json.loads(snapshot) for _, _, number, _, snapshot in rows}
     assert len(rows) == len(receipts) and stored == receipts, rows
-    assert [(app, env, operation) for app, env, _, operation, _ in rows] == [
-        (SCOPES["dev"]["app"], SCOPES["dev"]["env"], "FEATURE_UPSERT")] * len(rows), rows
-    current = sql.select("SELECT env, version, enabled + 0, rollout_percentage FROM feature_flag ORDER BY env")
+    assert [(row_app, env, operation) for row_app, env, _, operation, _ in rows] == [
+        (state["dev"]["flag"]["app"], state["dev"]["flag"]["env"], "FEATURE_UPSERT")] * len(rows), rows
+    current = sql.select("SELECT env, version, enabled + 0, rollout_percentage "
+                         f"FROM feature_flag{match} ORDER BY env")
     flags = [scope["flag"] for scope in state.values()]
     assert current == [[row["env"], str(row["version"]), str(int(row["enabled"])), str(row["rolloutPercentage"])]
                        for row in flags], current
     history = sql.select("SELECT env, version, enabled + 0, rollout_percentage, reason "
-                         "FROM feature_flag_history ORDER BY env, version DESC")
+                         f"FROM feature_flag_history{match} ORDER BY env, version DESC")
     assert history == [[name, str(row["version"]), str(int(row["enabled"])), str(row["rolloutPercentage"]),
-                        row["reason"]] for name in SCOPES for row in state[name]["history"]], history
-    write_json(path, {"receipts": stored, "current": current, "history": history})
+                        row["reason"]] for name in state for row in state[name]["history"]], history
+    snapshot = {"receipts": stored, "current": current, "history": history}
+    write_json(path, snapshot)
+    return snapshot
 
 
 def numbered_exports(port, run, env, source, commands):
