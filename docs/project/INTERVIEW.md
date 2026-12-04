@@ -26,3 +26,21 @@ python -X utf8 -B config-center-server/src/test/fixtures/interview_demo.py
 如果面试官想看浏览器里的版本差异，可接手动演示。想了解服务重启后怎样保留配置，可接隔离 MySQL 的重启实测。 [历史页上手](DEMO.md) · [MySQL 重启](DEMO.md#重启服务后继续导出)
 
 想展示导出文件怎样交给下游程序时，可从空库用同一输入导出两份文件，现场对照 3 条和 5 条结果，再用配置历史说明两个版本的来源。 [文件交付演示](DEMO.md#从空库导出两份结果文件)
+
+## 演示回滚后的旧回执与当前导出
+
+这段可单独演示。按上方准备好两个 JAR，在仓库根目录运行。夹具会启动新的本机 H2 空库，演示完成后关闭服务和导出进程。
+
+```powershell
+python -X utf8 -B config-center-server/src/test/fixtures/export_environment_flags.py --numbered
+```
+
+先等终端出现两条 `PASS`，再按下表讲解。结果目录打印在开头的 `Logs` 一行。
+
+| 屏幕上看什么 | 可以怎么讲 |
+| --- | --- |
+| `dev first save` 和 `qa first save` 都是 HTTP 200 且 `replayed=false` | 两个环境可以各用同一个编号保存一次。第 2 版在开发环境开启试点去重，在测试环境保持关闭。 |
+| `dev rollback` 后的 `dev retry` 显示取回原 v2 回执 | 回滚恢复第 1 版的关闭设置，并记为第 3 版。原编号的重试返回当时的开启回执，当前开关继续按第 3 版运行。 |
+| 并排打开 `dev-first-save.jsonl` 和 `dev-after-rollback-retry.jsonl` | 第一行都是试点用户的同一批数据。开关开启时去重后导出 4 条，回滚后保留重复项并导出 5 条。测试环境的对应文件始终为 5 条。 |
+
+需要指出原始证据时，打开 `numbered-state.json`。其中 `retryAfterRollback.data` 是开启的 v2 回执，`afterRollbackRetry.dev.flag` 是当前关闭的 v3，旁边的 `history` 只有三条。文件行里的 `version` 对应导出上限，这次两边的上限都是第 1 版。 [实测记录](CURRENT_STATE.md#config-plan89--2026-12-04)
