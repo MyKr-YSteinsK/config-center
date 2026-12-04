@@ -495,6 +495,8 @@ If the connection closes during a flag save, retry with the same number and body
 
 The MySQL restart walkthrough recovers the original flag receipt in a new service process, saves a newer setting under a new number, and checks which version the export uses. [Flag receipts after a server restart](docs/project/RUNBOOK.md#重启服务后重试开关保存)
 
+The flag restore walkthrough uses two private MySQL instances to compare retrying a receipt preserved by the backup with retrying a write made after that backup. Both databases are checked against the actual export files. [Flag receipts after restoring a backup](docs/project/RUNBOOK.md#恢复较早备份后重试开关保存)
+
 The four write handlers share a web adapter for authorization, request numbers and response envelopes. Each service uses one persistence path for saves and rollbacks. The packaged rehearsal compares both builds against identical data and replays the baseline's four receipts on the same V5 database. [Write architecture](docs/project-map.md#numbered-writes) · [Compatibility rehearsal](docs/project/RUNBOOK.md#config-plan08-写入调用链对照)
 
 ### Follow a save in the history page

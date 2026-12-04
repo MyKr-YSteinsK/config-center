@@ -560,6 +560,14 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 日志目录由程序启动时打印。`restart.json` 保存两次 JVM 的进程身份和同一数据库的迁移记录，`replies.json` 保存重启后的三次写入响应。三次导出各生成开发和测试环境的文件，停机期间另存 SQL 快照。 [Plan93 实测](CURRENT_STATE.md#config-plan93--2026-12-05)
 
+### 恢复较早备份后重试开关保存
+
+构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/export_flag_receipt_restore.py`。需要 PATH 中有 `mysqld`、`mysql`、`mysqladmin` 和 `mysqldump`。脚本启动两套独立本机 MySQL，确认端口和服务器 UUID 不同，在恢复目标没有任何表时导入备份。
+
+源库先保存开启全量去重的第 2 版并备份，再保存关闭去重的第 3 版。恢复目标先用备份中的原编号取回第 2 版回执，再用备份后那笔保存的原编号和请求体补写第 3 版。后者只有在前置版本仍匹配时才能保存。再重试两个编号可对照各自的成功回执。
+
+日志目录中有 `flag-v2.sql`、备份摘要、各阶段 SQL 和实际导出文件。用备份点的文件对照恢复库第一次重试，再用源库第 3 版的文件对照恢复库补写结果。源库保留到对照结束。 [Plan94 实测](CURRENT_STATE.md#config-plan94--2026-12-05)
+
 ### 配置读取与去重同时故障
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-flag-first`。将场景换为 `export-config-first` 可交换恢复顺序。两组各自启动隔离 H2 和一个 Java 导出进程。代理只让配置列表和去重判断返回 503，Watch 通知仍会送达。夹具核对故障期的旧缓存和确认游标、只恢复一项时的输出，以及两项都恢复后自动用上最新设置。最后再改一次上限，确认同一进程继续收到更新。 [Plan79 实测](CURRENT_STATE.md#config-plan79--2026-12-04)
