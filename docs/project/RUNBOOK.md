@@ -698,6 +698,16 @@ python -X utf8 -B config-center-server/src/test/fixtures/rollback_batch_benchmar
 
 先看 `commit-while-waiting.json` 确认 HTTP 返回 200、独立 SQL 读到第 3 版且核对连接仍在等待。再比较 `before.json`、`overlap.json` 和 `fresh.json`。交错运行的报告与写入前一致，重新运行才读到新回执、历史和订阅进度。 [并发实测](CURRENT_STATE.md#config-plan105--2026-12-05)
 
+#### 从空库演示备份恢复与并发核对
+
+构建服务端 JAR，确认 PATH 中有 JDK 17、Python 3.11+、`mysql`、`mysqld`、`mysqldump` 和 `mysqladmin`。从仓库根运行。夹具自建两个隔离 MySQL，用合成数据完成备份和恢复后，在恢复库运行同一套并发核对。
+
+```powershell
+python -X utf8 -B config-center-server/src/test/fixtures/rollback_batch_snapshot.py --restore-demo
+```
+
+出现 `PASS` 后，按面试页的顺序打开 `Evidence:` 目录中的报告。`rows-before.json` 和 `rows-after.json` 保留恢复库的六张表，`identity.json` 记录两套实例和所用 JAR，终端会验证测试端口已关闭。 [演示讲稿](INTERVIEW.md#演示从旧备份恢复时怎样核对回滚)
+
 ### 配置读取与去重同时故障
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-flag-first`。将场景换为 `export-config-first` 可交换恢复顺序。两组各自启动隔离 H2 和一个 Java 导出进程。代理只让配置列表和去重判断返回 503，Watch 通知仍会送达。夹具核对故障期的旧缓存和确认游标、只恢复一项时的输出，以及两项都恢复后自动用上最新设置。最后再改一次上限，确认同一进程继续收到更新。 [Plan79 实测](CURRENT_STATE.md#config-plan79--2026-12-04)
