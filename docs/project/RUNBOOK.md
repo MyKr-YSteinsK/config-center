@@ -690,6 +690,14 @@ python -X utf8 -B config-center-server/src/test/fixtures/rollback_batch_benchmar
 
 夹具新建独立 MySQL，从合成备份恢复并报告 10、100、1,000 条的三次计时和查询数。每一组比较两份 JAR 的完整报告，另核对六张表的内容。`measurements.json` 与各组的输入和报告位于 `docs/delete/Config-Plan104/` 的本次目录。 [实测数据](CURRENT_STATE.md#config-plan104--2026-12-05)
 
+在同一命令后加 `--distinct-objects`，可比较同一应用环境中的不同配置键，以及各自属于不同应用的配置。两组都用不同编号，每个配置都有可读的当前第 2 版和目标第 1 版。结果位于 `docs/delete/Config-Plan105/` 下本次生成的目录。交换两个 JAR 的参数位置可复测运行顺序的影响，各包的 SHA-256 记录在 `measurements.json` 中。 [全不同对象实测](CURRENT_STATE.md#config-plan105--2026-12-05)
+
+#### 在批量核对期间提交一次回滚
+
+用同一套 JDK、Python 和 MySQL 命令，从仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/rollback_batch_snapshot.py`。夹具启动独立空库和服务端 JAR，用合成请求写入两个应用环境。测试连接锁住开关历史表，并从数据库进程列表确认批量核对停在第二条。随后服务端通过 HTTP 提交另一个应用环境的带编号回滚。 [MySQL 表锁](https://dev.mysql.com/doc/refman/8.0/en/lock-tables.html)
+
+先看 `commit-while-waiting.json` 确认 HTTP 返回 200、独立 SQL 读到第 3 版且核对连接仍在等待。再比较 `before.json`、`overlap.json` 和 `fresh.json`。交错运行的报告与写入前一致，重新运行才读到新回执、历史和订阅进度。 [并发实测](CURRENT_STATE.md#config-plan105--2026-12-05)
+
 ### 配置读取与去重同时故障
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-flag-first`。将场景换为 `export-config-first` 可交换恢复顺序。两组各自启动隔离 H2 和一个 Java 导出进程。代理只让配置列表和去重判断返回 503，Watch 通知仍会送达。夹具核对故障期的旧缓存和确认游标、只恢复一项时的输出，以及两项都恢复后自动用上最新设置。最后再改一次上限，确认同一进程继续收到更新。 [Plan79 实测](CURRENT_STATE.md#config-plan79--2026-12-04)

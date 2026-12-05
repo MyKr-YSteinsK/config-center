@@ -22,6 +22,11 @@ STATEMENT = "SHOW GLOBAL STATUS LIKE 'Com_select'"
 EXPECTED = ["MATCHING_RECEIPT", "MATCHING_RECEIPT", "DIFFERENT_REQUEST", "NO_RECEIPT",
             "DIFFERENT_REQUEST", "NO_RECEIPT", "DIFFERENT_REQUEST", "DIFFERENT_REQUEST",
             "DIFFERENT_REQUEST", "NO_RECEIPT"]
+DIGITS = " UNION ALL ".join(f"SELECT {value} AS d" for value in range(10))
+POSITIONS = f"""
+    SELECT h.d * 100 + t.d * 10 + u.d AS pos
+    FROM ({DIGITS}) AS h CROSS JOIN ({DIGITS}) AS t CROSS JOIN ({DIGITS}) AS u
+"""
 
 
 def fixture(checkpoint):
@@ -49,17 +54,13 @@ def seed_distinct_receipts(sql, lookups):
     # Keep the status mix identical when only the receipt numbers become distinct.
     original_config = lookups[0]["number"].encode("ascii").hex()
     original_flag = lookups[1]["number"].encode("ascii").hex()
-    digits = " UNION ALL ".join(f"SELECT {value} AS d" for value in range(10))
     sql.select(f"""
         INSERT INTO write_receipt
             (app, env, request_key, operation, intent_version, intent_digest, snapshot_version, result_json, created_at)
         SELECT receipt.app, receipt.env, CONCAT('benchmark-distinct-', LPAD(numbers.pos, 4, '0')),
                receipt.operation, receipt.intent_version, receipt.intent_digest, receipt.snapshot_version,
                receipt.result_json, receipt.created_at
-        FROM (
-            SELECT h.d * 100 + t.d * 10 + u.d AS pos
-            FROM ({digits}) AS h CROSS JOIN ({digits}) AS t CROSS JOIN ({digits}) AS u
-        ) AS numbers
+        FROM ({POSITIONS}) AS numbers
         JOIN write_receipt AS receipt ON receipt.request_key = CASE
             WHEN MOD(numbers.pos, 10) IN (0, 4, 6) THEN X'{original_config}'
             WHEN MOD(numbers.pos, 10) IN (1, 2, 7, 8) THEN X'{original_flag}'
@@ -68,6 +69,66 @@ def seed_distinct_receipts(sql, lookups):
         """)
     (rows,), = sql.select("SELECT COUNT(*) FROM write_receipt WHERE request_key LIKE 'benchmark-distinct-%'")
     assert int(rows) == 700, rows
+
+
+def seed_distinct_objects(sql):
+    sql.select(f"""
+        INSERT INTO config_item (app, env, config_key, config_value, version, lock_version, updated_at)
+        SELECT 'benchmark-many-keys', 'dev', CONCAT('limit-', LPAD(numbers.pos, 4, '0')),
+               '20', 2, 1, CURRENT_TIMESTAMP(6)
+        FROM ({POSITIONS}) AS numbers
+        UNION ALL
+        SELECT CONCAT('benchmark-scope-', LPAD(numbers.pos, 4, '0')), 'dev', 'batch.limit',
+               '20', 2, 1, CURRENT_TIMESTAMP(6)
+        FROM ({POSITIONS}) AS numbers
+        """)
+    scope_filter = "app = 'benchmark-many-keys' OR app LIKE 'benchmark-scope-%'"
+    sql.select(f"""
+        INSERT INTO config_item_history (owner_id, app, env, config_key, config_value, version, action, created_at)
+        SELECT item.id, item.app, item.env, item.config_key, IF(versions.version = 1, '10', item.config_value),
+               versions.version, IF(versions.version = 1, 'CREATE', 'UPDATE'), item.updated_at
+        FROM config_item AS item CROSS JOIN (SELECT 1 AS version UNION ALL SELECT 2) AS versions
+        WHERE {scope_filter}
+        """)
+    sql.select(f"""
+        INSERT INTO config_namespace_revision (app, env, revision, lock_version)
+        SELECT app, env, COUNT(*) * 2, COUNT(*) * 2 - 1
+        FROM config_item WHERE {scope_filter} GROUP BY app, env
+        """)
+
+
+def receipt_cases(lookups):
+    for layout in ("repeated", "distinct-numbers"):
+        for size in SIZES:
+            requests = [lookups[index % len(lookups)] for index in range(size)]
+            if layout == "distinct-numbers":
+                requests = [{**entry, "number": f"benchmark-distinct-{index:04}"} for index, entry in enumerate(requests)]
+            yield layout, requests, EXPECTED * (size // len(EXPECTED))
+
+
+def object_cases():
+    same_scope = [{"number": f"pending-{index:04}", "request": {
+        "app": "benchmark-many-keys", "env": "dev", "key": f"limit-{index:04}", "targetVersion": 1}}
+        for index in range(max(SIZES))]
+    separate_scopes = [{"number": f"pending-{index:04}", "request": {
+        "app": f"benchmark-scope-{index:04}", "env": "dev", "key": "batch.limit", "targetVersion": 1}}
+        for index in range(max(SIZES))]
+    for layout, requests in (("distinct-keys", same_scope), ("distinct-scopes", separate_scopes)):
+        for size in SIZES:
+            yield layout, requests[:size], ["NO_RECEIPT"] * size
+
+
+def check_object_reports(run, cases, uuid):
+    for layout, requests, _ in cases:
+        path = run / f"{layout}-{len(requests)}-report.json"
+        reports = json.loads(path.read_bytes())["reports"]
+        revision = 2000 if layout == "distinct-keys" else 2
+        assert reports == [
+            {"database": "config_center_it", "serverUuid": uuid, **entry["request"], "number": entry["number"],
+             "status": "NO_RECEIPT", "receipt": None, "current": {"version": 2}, "target": {"version": 1},
+             "namespaceRevision": revision, "currentMatchesTarget": False}
+            for entry in requests
+        ], path
 
 
 def select_count(sql):
@@ -94,50 +155,46 @@ def measure(java, jar, directory, env, port, path, sql, observer_cost, expected_
     return completed.stdout, {"seconds": elapsed, "selects": selects}
 
 
-def compare(run, sql, env, reader, port, lookups, jars):
+def compare(run, sql, reader, port, cases, jars):
     java = resolve_java()
     credentials = {**reader, "CONFIG_CENTER_READONLY_USER": reader["CONFIG_CENTER_DB_USERNAME"],
-                   "CONFIG_CENTER_READONLY_PASSWORD": reader["CONFIG_CENTER_DB_PASSWORD"],
-                   "JAVA_TOOL_OPTIONS": env["JAVA_TOOL_OPTIONS"]}
+                   "CONFIG_CENTER_READONLY_PASSWORD": reader["CONFIG_CENTER_DB_PASSWORD"]}
     idle = [select_count(sql) for _ in range(4)]
     offsets = {later - earlier for earlier, later in zip(idle, idle[1:])}
     assert len(offsets) == 1, idle
     observer_cost = offsets.pop()
     print(f"Counter observer overhead: {observer_cost} SELECT(s) per observation.", flush=True)
     warmup = run / "warmup-input.json"
-    write_json(warmup, lookups * 10)
+    _, warmup_requests, warmup_statuses = cases[1]
+    write_json(warmup, warmup_requests)
     for jar in jars.values():
-        measure(java, jar, run, credentials, port, warmup, sql, observer_cost, EXPECTED * 10)
+        measure(java, jar, run, credentials, port, warmup, sql, observer_cost, warmup_statuses)
     results = []
-    for layout in ("repeated", "distinct-numbers"):
-        for size in SIZES:
-            requests = [lookups[index % len(lookups)] for index in range(size)]
-            if layout == "distinct-numbers":
-                requests = [{**entry, "number": f"benchmark-distinct-{index:04}"} for index, entry in enumerate(requests)]
-            expected = EXPECTED * (size // len(EXPECTED))
-            path = run / f"{layout}-{size}-input.json"
-            write_json(path, requests)
-            samples = {label: [] for label in jars}
-            baseline = None
-            for attempt in range(REPEATS):
-                order = list(jars)
-                if attempt % 2:
-                    order.reverse()
-                for label in order:
-                    body, metrics = measure(java, jars[label], run, credentials, port, path, sql, observer_cost, expected)
-                    if baseline is None:
-                        baseline = body
-                        (run / f"{layout}-{size}-report.json").write_bytes(body)
-                    assert body == baseline, (layout, size, label, "report changed")
-                    samples[label].append(metrics)
-            for label, readings in samples.items():
-                counts = {sample["selects"] for sample in readings}
-                assert len(counts) == 1, readings
-                row = {"layout": layout, "size": size, "jar": label, "selects": counts.pop(),
-                       "medianSeconds": median(sample["seconds"] for sample in readings), "samples": readings}
-                results.append(row)
-                print(f"{layout:16} {size:4} {label:9} SELECTs={row['selects']:4} median={row['medianSeconds']:.3f}s",
-                      flush=True)
+    for layout, requests, expected in cases:
+        size = len(requests)
+        path = run / f"{layout}-{size}-input.json"
+        write_json(path, requests)
+        samples = {label: [] for label in jars}
+        baseline = None
+        for attempt in range(REPEATS):
+            order = list(jars)
+            if attempt % 2:
+                order.reverse()
+            for label in order:
+                body, metrics = measure(java, jars[label], run, credentials, port, path, sql, observer_cost, expected)
+                if baseline is None:
+                    baseline = body
+                    (run / f"{layout}-{size}-report.json").write_bytes(body)
+                assert body == baseline, (layout, size, label, "report changed")
+                samples[label].append(metrics)
+        for label, readings in samples.items():
+            counts = {sample["selects"] for sample in readings}
+            assert len(counts) == 1, readings
+            row = {"layout": layout, "size": size, "jar": label, "selects": counts.pop(),
+                   "medianSeconds": median(sample["seconds"] for sample in readings), "samples": readings}
+            results.append(row)
+            print(f"{layout:16} {size:4} {label:9} SELECTs={row['selects']:4} median={row['medianSeconds']:.3f}s",
+                  flush=True)
     return {"observerSelects": observer_cost, "measurements": results}
 
 
@@ -146,6 +203,7 @@ def main():
     parser.add_argument("--checkpoint", type=Path, required=True, help="output directory from config_rollback_restore.py")
     parser.add_argument("--before", type=Path, required=True, help="packaged baseline server JAR")
     parser.add_argument("--after", type=Path, help="packaged candidate server JAR")
+    parser.add_argument("--distinct-objects", action="store_true", help="measure distinct keys and distinct scopes")
     args = parser.parse_args()
     if not __debug__:
         parser.error("Run with Python assertions enabled.")
@@ -153,7 +211,8 @@ def main():
     if args.after is not None:
         jars["candidate"] = args.after.resolve(strict=True)
     dump, lookups = fixture(args.checkpoint)
-    parent = ROOT / "docs/delete/Config-Plan104"
+    plan = "Config-Plan105" if args.distinct_objects else "Config-Plan104"
+    parent = ROOT / "docs/delete" / plan
     parent.mkdir(parents=True, exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="batch-benchmark-", dir=parent))
     print(f"Evidence: {run}", flush=True)
@@ -164,11 +223,18 @@ def main():
         restore(sql, dump)
         sql.select("REVOKE INSERT, UPDATE ON config_center_it.* FROM 'it_limited'@'127.0.0.1'")
         try:
-            seed_distinct_receipts(sql, lookups)
+            if args.distinct_objects:
+                seed_distinct_objects(sql)
+                cases = list(object_cases())
+            else:
+                seed_distinct_receipts(sql, lookups)
+                cases = list(receipt_cases(lookups))
         except subprocess.CalledProcessError as error:
-            raise RuntimeError(f"Could not seed benchmark receipts: {error.stderr.strip()}") from None
+            raise RuntimeError(f"Could not seed benchmark data: {error.stderr.strip()}") from None
         before = stored_rows(sql)
-        metrics = compare(run, sql, environment, reader, identity["port"], lookups, jars)
+        metrics = compare(run, sql, reader, identity["port"], cases, jars)
+        if args.distinct_objects:
+            check_object_reports(run, cases, identity["server_uuid"])
         assert stored_rows(sql) == before
     with socket.socket() as connection:
         connection.settimeout(0.4)
