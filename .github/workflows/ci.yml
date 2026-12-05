@@ -360,7 +360,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [matching-version, version-conflict]
+        mode: [matching-version, version-conflict, numbered-rollback]
     env:
       CONFIG_CENTER_DB_URL: jdbc:mysql://127.0.0.1:3306/config_center_it?serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true
       CONFIG_CENTER_DB_USERNAME: config_center_it
@@ -420,9 +420,12 @@ jobs:
           CONFIG_CENTER_RESTORE_PASSWORD: mysql-flag-target-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           args=(--ci-mysql)
-          if [[ "$RESTORE_MODE" == version-conflict ]]; then
-            args+=(--version-conflict)
-          fi
+          case "$RESTORE_MODE" in
+            matching-version) ;;
+            version-conflict) args+=(--version-conflict) ;;
+            numbered-rollback) args+=(--numbered-rollback) ;;
+            *) echo "Unknown restore mode: $RESTORE_MODE" >&2; exit 2 ;;
+          esac
           python3 -X utf8 -B config-center-server/src/test/fixtures/export_flag_receipt_restore.py "${args[@]}"
 
       - name: Capture flag restore MySQL service logs

@@ -68,3 +68,9 @@ python -X utf8 -B config-center-server/src/test/fixtures/export_flag_receipt_res
 | 按恢复库的第 3 版重新确认关闭，用新编号提交 | `target-confirmed-write` 为 HTTP 200、`replayed=false`。保存为第 4 版，历史为 4、3、2、1。旧编号仍能取回备份里的第 2 版回执。 | 第二轮的 `dev-target-final.jsonl` 各 5 条。 |
 
 展示拒绝原因时，打开第二轮的 `target-stale-write-reply.json`，再并排打开 `target-local-sql.json` 和 `target-conflict-sql.json`，核对当前值、历史和回执。导出文件行里的 `version` 是导出上限的版本。开关版本看对应状态文件的 `dev.flag.version`。 [本机实测](CURRENT_STATE.md#config-plan96--2026-12-05)
+
+## 演示恢复后重试原开关回滚
+
+恢复时先看到关闭去重的第 3 版。接着保存只对试点用户去重的第 4 版，再重发原来那笔回滚。打开 `source-rollback-reply.json` 和 `target-rollback-replay-reply.json`。两份结果里的业务数据都是第 3 版，后一次响应标记为重放。
+
+打开 `target-after-retry-state.json`，此时当前开关仍是第 4 版，历史只有第 4、3、2、1 版。并排展示 `dev-target-before-retry.jsonl` 和 `dev-target-after-retry.jsonl`。两份文件里，试点用户都去重成 4 条，普通用户都保留 5 条。修改原回滚的目标时，`target-different-rollback-reply.json` 记录了编号冲突。 [本机演示入口](RUNBOOK.md#恢复备份后重试原开关回滚)

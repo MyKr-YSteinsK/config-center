@@ -114,14 +114,14 @@ def export_commands(port, run, java, jar, *, scopes=SCOPES):
     return commands
 
 
-def check_saved_flag(before, state, receipt):
+def check_saved_flag(before, state, receipt, *, action="UPSERT"):
     current = state["dev"]["flag"]
     # The receipt preserves its original timestamp even when the database rounds the current row.
     assert {name: value for name, value in receipt.items() if name != "updatedAt"} == {
         name: value for name, value in current.items() if name != "updatedAt"}, (receipt, current)
     history = state["dev"]["history"]
     assert history[1:] == before["dev"]["history"], history
-    assert history[0]["action"] == "UPSERT", history[0]
+    assert history[0]["action"] == action, history[0]
     for name in ("app", "env", "name", "version", "enabled", "rolloutPercentage", "allowlist"):
         assert history[0][name] == current[name], history[0]
     assert state["qa"] == before["qa"] and state["dev"]["config"] == before["dev"]["config"], state
