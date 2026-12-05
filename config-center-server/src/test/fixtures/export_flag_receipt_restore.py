@@ -39,9 +39,8 @@ ROLLBACK_NUMBER = "flag-rollback-before-backup"
 AFTER_RESTORE_NUMBER = "flag-save-after-rollback-restore"
 ROLLBACK_PATH = FEATURES + "/rollback"
 ROLLBACK = {"name": FLAG["name"], "targetVersion": 1, "reason": "Restore the initial export setting"}
-AFTER_RESTORE = {**LOCAL, "expectedVersion": 3, "reason": "Deduplicate only for the pilot after restore"}
+AFTER_RESTORE = {**LOCAL, "reason": "Deduplicate only for the pilot after restore"}
 ROLLED_BACK = {**BEFORE, "dev": [(3, False, f"rollback-to=1, {ROLLBACK['reason']}"), *BACKED_UP["dev"]]}
-AFTER_RESTORE_HISTORY = {**BEFORE, "dev": [(4, True, AFTER_RESTORE["reason"]), *ROLLED_BACK["dev"]]}
 
 
 def ci_identity(sql, env):
@@ -235,7 +234,24 @@ def rollback_sql(run, stage, sql, receipts, state):
     return snapshot
 
 
-def exercise_numbered_rollback(run, source, source_env, target, target_env, *, ci_mysql=False):
+def source_rollback(port, save, active, number, receipts):
+    rolled_back = save(port, "source-rollback", number, ROLLBACK, "false", endpoint=ROLLBACK_PATH)
+    state = read_state(port, ROLLED_BACK, since=1)
+    check_saved_flag(active, state, rolled_back, action="ROLLBACK")
+    return rolled_back, state, {**receipts, number: ("FEATURE_ROLLBACK", rolled_back)}
+
+
+def check_rollback_append(before, after):
+    for table in ("feature_flag_history", "write_receipt"):
+        assert after[table][:-1] == before[table], table
+    qa_before = [row for row in before["feature_flag"] if row["env"] == "qa"]
+    assert [row for row in after["feature_flag"] if row["env"] == "qa"] == qa_before
+    for table in before.keys() - {"feature_flag", "feature_flag_history", "write_receipt"}:
+        assert after[table] == before[table], table
+
+
+def exercise_numbered_rollback(run, source, source_env, target, target_env, *, backup_before_rollback=False,
+                               ci_mysql=False):
     original, restored = check_database_pair(run, source, source_env, target, target_env, ci_mysql=ci_mysql)
     source_env = watch_environment(source_env, run)
     target_env = watch_environment(target_env, run)
@@ -243,7 +259,10 @@ def exercise_numbered_rollback(run, source, source_env, target, target_env, *, c
     send = partial(send_flag, run, keys["dev"])
     save = partial(save_flag, send)
     export = partial(export_stage, run, batches)
-    dump = run / "flag-rollback-v3.sql"
+    checkpoint_history = BACKED_UP if backup_before_rollback else ROLLED_BACK
+    checkpoint_version = checkpoint_history["dev"][0][0]
+    rollback_number = "flag-rollback-after-backup" if backup_before_rollback else ROLLBACK_NUMBER
+    dump = run / f"flag-rollback-v{checkpoint_version}.sql"
 
     with launch(jars, JAR, source_env, original, "source-server") as source_port:
         commands = prepare_exports(source_port, run, jars.java, jar, keys)
@@ -253,11 +272,11 @@ def exercise_numbered_rollback(run, source, source_env, target, target_env, *, c
         check_saved_flag(initial, active, enabled)
         export("source-enabled", active, commands, source_env)
 
-        rolled_back = save(source_port, "source-rollback", ROLLBACK_NUMBER, ROLLBACK, "false", endpoint=ROLLBACK_PATH)
-        checkpoint = read_state(source_port, ROLLED_BACK, since=1)
-        check_saved_flag(active, checkpoint, rolled_back, action="ROLLBACK")
-        receipts = {BACKUP_NUMBER: ("FEATURE_UPSERT", enabled), ROLLBACK_NUMBER: ("FEATURE_ROLLBACK", rolled_back)}
-        checkpoint_sql = rollback_sql(run, "backup-point", source, receipts, checkpoint)
+        checkpoint, checkpoint_receipts = active, {BACKUP_NUMBER: ("FEATURE_UPSERT", enabled)}
+        if not backup_before_rollback:
+            rolled_back, checkpoint, checkpoint_receipts = source_rollback(
+                source_port, save, active, rollback_number, checkpoint_receipts)
+        checkpoint_sql = rollback_sql(run, "backup-point", source, checkpoint_receipts, checkpoint)
         migrations = versions(source)
         assert [version for version, _, _ in migrations[:5]] == ["1", "2", "3", "4", "5"]
         assert all(success == "1" for _, _, success in migrations)
@@ -265,54 +284,86 @@ def exercise_numbered_rollback(run, source, source_env, target, target_env, *, c
         backup_sha = hashlib.sha256(dump.read_bytes()).hexdigest()
         checkpoint_files = export("backup-point", checkpoint, commands, source_env)
 
+        source_state, source_receipts, source_sql = checkpoint, checkpoint_receipts, checkpoint_sql
+        if backup_before_rollback:
+            rolled_back, source_state, source_receipts = source_rollback(
+                source_port, save, active, rollback_number, checkpoint_receipts)
+            source_sql = rollback_sql(run, "source-rolled-back", source, source_receipts, source_state)
+            export("source-rolled-back", source_state, commands, source_env)
+
         assert target.select("SHOW TABLES") == [], "The private restore target must be empty"
         assert hashlib.sha256(dump.read_bytes()).hexdigest() == backup_sha
         restore(target, dump)
         assert versions(target) == migrations
-        assert rollback_sql(run, "target-import", target, receipts, checkpoint) == checkpoint_sql
+        assert rollback_sql(run, "target-import", target, checkpoint_receipts, checkpoint) == checkpoint_sql
 
         with launch(jars, JAR, target_env, restored, "target-server") as target_port:
-            imported = read_state(target_port, ROLLED_BACK, since=1)
+            imported = read_state(target_port, checkpoint_history, since=1,
+                                  dev_rollout=checkpoint["dev"]["flag"]["rolloutPercentage"])
             assert imported == checkpoint
             commands = export_commands(target_port, run, jars.java, jar)
             restored_files = export("target-restored", imported, commands, target_env)
             for name in SCOPES:
                 assert read_rows(restored_files[name]) == read_rows(checkpoint_files[name]), name
 
-            written = save(target_port, "target-new-save", AFTER_RESTORE_NUMBER, AFTER_RESTORE, "false")
-            current = read_state(target_port, AFTER_RESTORE_HISTORY, since=1)
+            intent = {**AFTER_RESTORE, "expectedVersion": checkpoint_version}
+            written = save(target_port, "target-new-save", AFTER_RESTORE_NUMBER, intent, "false")
+            local_version = checkpoint_version + 1
+            live_history = {**BEFORE, "dev": [(local_version, True, intent["reason"]), *checkpoint_history["dev"]]}
+            current = read_state(target_port, live_history, since=1)
             check_saved_flag(imported, current, written)
-            target_receipts = {**receipts, AFTER_RESTORE_NUMBER: ("FEATURE_UPSERT", written)}
-            before_sql = rollback_sql(run, "target-before-retry", target, target_receipts, current)
+            target_receipts = {**checkpoint_receipts, AFTER_RESTORE_NUMBER: ("FEATURE_UPSERT", written)}
+            live_sql = rollback_sql(run, "target-before-retry", target, target_receipts, current)
             before_files = export("target-before-retry", current, commands, target_env)
+            live_files = before_files
+            expected_receipt = rolled_back
 
-            repeated = save(target_port, "target-rollback-replay", ROLLBACK_NUMBER, ROLLBACK, "true",
+            if backup_before_rollback:
+                applied = save(target_port, "target-rollback-first-write", rollback_number, ROLLBACK, "false",
+                               endpoint=ROLLBACK_PATH)
+                assert {**applied, "version": rolled_back["version"], "updatedAt": rolled_back["updatedAt"]} == rolled_back
+                rollback_entry = (local_version + 1, False, ROLLED_BACK["dev"][0][2])
+                live_history = {**BEFORE, "dev": [rollback_entry, *live_history["dev"]]}
+                after_first = read_state(target_port, live_history, since=1)
+                check_saved_flag(current, after_first, applied, action="ROLLBACK")
+                target_receipts[rollback_number] = ("FEATURE_ROLLBACK", applied)
+                after_first_sql = rollback_sql(run, "target-rollback-applied", target, target_receipts, after_first)
+                check_rollback_append(live_sql, after_first_sql)
+                live_files = export("target-rollback-applied", after_first, commands, target_env)
+                current, live_sql, expected_receipt = after_first, after_first_sql, applied
+
+            repeated = save(target_port, "target-rollback-replay", rollback_number, ROLLBACK, "true",
                             endpoint=ROLLBACK_PATH)
-            assert repeated == rolled_back
-            assert rollback_sql(run, "target-after-replay", target, target_receipts, current) == before_sql
+            assert repeated == expected_receipt
+            assert rollback_sql(run, "target-after-replay", target, target_receipts, current) == live_sql
 
             stage = "target-different-rollback"
-            rejected = send(target_port, stage, ROLLBACK_NUMBER, {**ROLLBACK, "targetVersion": 2}, endpoint=ROLLBACK_PATH)
+            rejected = send(target_port, stage, rollback_number, {**ROLLBACK, "targetVersion": 2}, endpoint=ROLLBACK_PATH)
             assert rejected.expect(409, 4091) is None and rejected.replayed is None and rejected.trace == stage, rejected
             print(f"{stage}: HTTP 409/4091, rollback target changed.", flush=True)
-            after_retry = read_state(target_port, AFTER_RESTORE_HISTORY, since=1)
+            after_retry = read_state(target_port, live_history, since=1)
             assert after_retry == current
-            assert rollback_sql(run, "target-after-retry", target, target_receipts, after_retry) == before_sql
+            assert rollback_sql(run, "target-after-retry", target, target_receipts, after_retry) == live_sql
             after_files = export("target-after-retry", after_retry, commands, target_env)
             for name in SCOPES:
-                assert read_rows(after_files[name]) == read_rows(before_files[name]), name
+                assert read_rows(after_files[name]) == read_rows(live_files[name]), name
                 assert (run / f"{name}-target-before-retry.jsonl").read_bytes() == before_files[name], name
             wait_until(lambda: pending_waiters(target_port) == 0, 8, "restore target Watch slots to be released")
 
-        assert read_state(source_port, ROLLED_BACK, since=1) == checkpoint
-        assert rollback_sql(run, "source-final", source, receipts, checkpoint) == checkpoint_sql
+        assert read_state(source_port, ROLLED_BACK, since=1) == source_state
+        assert rollback_sql(run, "source-final", source, source_receipts, source_state) == source_sql
         assert versions(source) == versions(target) == migrations
         wait_until(lambda: pending_waiters(source_port) == 0, 8, "source Watch slots to be released")
 
     write_json(run / "backup.json", {"source": original, "target": restored, "sha256": backup_sha,
-                                    "bytes": dump.stat().st_size, "flyway": migrations, "checkpointVersion": 3})
-    print("PASS: the original v3 rollback receipt survived restore, and v4 SQL and exported records stayed unchanged.",
-          flush=True)
+                                    "bytes": dump.stat().st_size, "flyway": migrations,
+                                    "checkpointVersion": checkpoint_version})
+    if backup_before_rollback:
+        print("PASS: without the original receipt, the rollback applied once as v4 on the restore target.",
+              flush=True)
+    else:
+        print("PASS: the original v3 rollback receipt survived restore, and v4 SQL and exported records stayed unchanged.",
+              flush=True)
 
 
 def main():
@@ -323,6 +374,8 @@ def main():
                           help="add a restore-side edit before retrying the later write")
     scenario.add_argument("--numbered-rollback", action="store_true",
                           help="replay a rollback from backup after a new save on the restore target")
+    scenario.add_argument("--rollback-missing-receipt", action="store_true",
+                          help="restore a backup taken before rollback and retry its number after a new save")
     args = parser.parse_args()
     if args.ci_mysql and (os.environ.get("GITHUB_ACTIONS") != "true"
                           or os.environ.get("CONFIG_CENTER_DB_USERNAME") != "config_center_it"):
@@ -342,8 +395,10 @@ def main():
         with jar.open("rb") as file:
             print(f"{label} JAR SHA-256: {hashlib.file_digest(file, 'sha256').hexdigest()}", flush=True)
 
-    exercise_mode = exercise_numbered_rollback if args.numbered_rollback else partial(
-        exercise, version_conflict=args.version_conflict)
+    if args.numbered_rollback or args.rollback_missing_receipt:
+        exercise_mode = partial(exercise_numbered_rollback, backup_before_rollback=args.rollback_missing_receipt)
+    else:
+        exercise_mode = partial(exercise, version_conflict=args.version_conflict)
     if args.ci_mysql:
         source_env = os.environ
         target_port = int(source_env["CONFIG_CENTER_RESTORE_PORT"])

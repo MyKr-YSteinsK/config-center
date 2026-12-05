@@ -360,7 +360,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [matching-version, version-conflict, numbered-rollback]
+        mode: [matching-version, version-conflict, numbered-rollback, rollback-missing-receipt]
     env:
       CONFIG_CENTER_DB_URL: jdbc:mysql://127.0.0.1:3306/config_center_it?serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true
       CONFIG_CENTER_DB_USERNAME: config_center_it
@@ -424,6 +424,7 @@ jobs:
             matching-version) ;;
             version-conflict) args+=(--version-conflict) ;;
             numbered-rollback) args+=(--numbered-rollback) ;;
+            rollback-missing-receipt) args+=(--rollback-missing-receipt) ;;
             *) echo "Unknown restore mode: $RESTORE_MODE" >&2; exit 2 ;;
           esac
           python3 -X utf8 -B config-center-server/src/test/fixtures/export_flag_receipt_restore.py "${args[@]}"

@@ -23,11 +23,11 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 | 只验证服务端 | `.\mvnw.cmd -q -B -pl config-center-server test` |
 | 只验证客户端 | `.\mvnw.cmd -q -B -pl config-center-client test` |
 | 验证持久层 | 启动独立 `config_center_it` 后运行 `.\mvnw.cmd -q -B -Pmysql-it verify`，结果在服务端 `target/failsafe-reports/` |
-| 验证候选提交的远端环境 | [Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) 以 SHA 核对同一次运行的七项作业 |
+| 验证候选提交的远端环境 | [Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) 以 SHA 核对同一次运行的八项作业 |
 
 ### 查看 GitHub CI
 
-`build-test` 运行两模块 Maven 验证和 Watch 500 恢复专项，交付本次构建的两个 JAR，以及 Surefire 和 JaCoCo 报告。构建成功后，`cli-recovery`、`export-and-history` 和三项开关备份恢复检查下载同次运行的 JAR，并行执行。`mysql-integration` 从工作流开始就独立运行。
+`build-test` 运行两模块 Maven 验证和 Watch 500 恢复专项，交付本次构建的两个 JAR，以及 Surefire 和 JaCoCo 报告。构建成功后，`cli-recovery`、`export-and-history` 和四项开关备份恢复检查下载同次运行的 JAR，并行执行。`mysql-integration` 从工作流开始就独立运行。
 
 | 作业 | 主要验收 | 失败时查看的产物 |
 | --- | --- | --- |
@@ -38,8 +38,9 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 | `mysql-flag-restore (matching-version)` | 版本仍匹配时，源库备份后的原编号可在恢复库补写一次 | `mysql-flag-restore-matching-version-reports` |
 | `mysql-flag-restore (version-conflict)` | 恢复后已有更新时，旧请求因版本冲突而拒绝，读回并换新编号后才能保存 | `mysql-flag-restore-version-conflict-reports` |
 | `mysql-flag-restore (numbered-rollback)` | 恢复库保存新版本后，原回滚编号取回旧回执，重用编号改变回滚目标时拒绝 | `mysql-flag-restore-numbered-rollback-reports` |
+| `mysql-flag-restore (rollback-missing-receipt)` | 恢复库缺少原回滚回执时，原请求执行一次新回滚，之后可重放这次结果 | `mysql-flag-restore-rollback-missing-receipt-reports` |
 
-三项开关恢复检查各自启动两套空的 MySQL 8.4 服务。夹具用各自的非 root 测试账户核对端口、数据库身份和空库状态，再运行备份、导入、SQL 和实际导出对照。失败产物包含数据库与 JVM 日志、回执和导出文件。 [本机恢复步骤](#恢复较早备份后重试开关保存)
+四项开关恢复检查各自启动两套空的 MySQL 8.4 服务。夹具用各自的非 root 测试账户核对端口、数据库身份和空库状态，再运行备份、导入、SQL 和实际导出对照。失败产物包含数据库与 JVM 日志、回执和导出文件。 [本机恢复步骤](#恢复较早备份后重试开关保存)
 
 可在 Actions 用提交 SHA 打开对应的工作流运行，再查看每项作业和失败的步骤。下载失败时先核对该次运行的 `packaged-jars` 产物和构建状态。 [工作流](../../.github/workflows/ci.yml) · [GitHub 产物共享说明](https://docs.github.com/en/actions/tutorials/store-and-share-data)
 
@@ -601,6 +602,18 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 第 2 版对所有用户去重。源库用新编号回滚到第 1 版，形成关闭去重的第 3 版，再做备份。恢复库先读回第 3 版，再用另一个编号保存只对试点用户去重的第 4 版。用原编号和原回滚目标重试，返回原第 3 版回执。把回滚目标改成第 2 版并沿用编号，应收到 `409/4091`。
 
 对照 `target-before-retry-sql.json`、`target-after-replay-sql.json` 和 `target-after-retry-sql.json`。三个快照核对业务表和回执表。开发环境的两批仍分别导出 4 条和 5 条，测试环境两批仍各 5 条。 [面试对照](INTERVIEW.md#演示恢复后重试原开关回滚)
+
+### 恢复回滚前的备份
+
+沿用前一节的 JAR 和 MySQL 命令，将脚本的参数换成 `--rollback-missing-receipt`。这次在第 2 版做备份，然后源库才用编号回滚到第 1 版，形成第 3 版。恢复库导入第 2 版后，保存只对试点用户去重的设置，形成自己的第 3 版。两边同为第 3 版时，生效的设置不同。
+
+此时重发源库原回滚请求，首次返回第 4 版和 `Idempotency-Replayed: false`。开发环境从分别导出 4 条和 5 条变为各 5 条，第 3 版试点设置仍在历史里。再重发一次返回第 4 版和 `Idempotency-Replayed: true`。对照目录里的 `backup-point-sql.json`、`target-before-retry-sql.json` 和 `target-rollback-applied-sql.json`，查看备份里缺少的回执、恢复后的另存版本和新生成的回滚。 [实测记录](CURRENT_STATE.md#config-plan100--2026-12-05)
+
+### 恢复后如何核对待重试的回滚
+
+1. 对照备份点和原请求保存的信息。在恢复库按精确的 `app`、`env` 和编号只读核对成功回执，同时查看当前开关与目标版本历史。
+2. 回执确实属于原请求时，可用原编号、完整原请求和有效授权取回已保存的结果。用当前查询确认正在生效的设置。
+3. 回执缺失或无法确认归属时，先暂停这笔回滚的自动重试。核对恢复后的新设置和目标历史，确认仍需要回滚再用新编号提交。随后复核当前值、历史和使用方结果。 [编号与回执合同](WRITE_RECEIPTS.md#调用合同)
 
 ### 配置读取与去重同时故障
 
