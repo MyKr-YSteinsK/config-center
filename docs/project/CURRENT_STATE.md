@@ -1,5 +1,15 @@
 # 当前状态
 
+## Config-Plan98 · 2026-12-05
+
+审查基线 `1c665b579d94b7fe35472724645df5792884531c`。在 CI 中用同批 JAR 运行开关备份恢复的两种场景。每项各用两套独立 MySQL 8.4 测试服务。夹具核对源库、恢复库的端口和 UUID 不同且均为空，导入前再次检查目标库。对照 YAML 确认原四项作业与触发条件一致。 [作业与失败日志](RUNBOOK.md#查看-github-ci)
+
+本机 JDK 17 的常规回归通过，服务端 118 项，客户端 139 项。四套独立原生 MySQL 8.0.46 完成两轮实包。版本匹配时原编号补写第 3 版，重复发送只取回回执。版本冲突时返回 `409/4091`，前后 SQL 一致，读回后换新编号才保存第 4 版。两轮的第 2 版回执均可取回，四个数据库与四个 JVM 端口均已关闭。
+
+模拟 SQL 读回验证共用服务器 UUID 或任一库已有表时会在启动 JAR 前拒绝。用实际命令确认 CI 专用模式在普通本机环境直接退出。本机转录和 CI 原始计时保存在 Git 忽略目录 `docs/delete/Config-Plan98/`，本机实包输出由转录中的路径定位。
+
+以工作流创建至结束为总等待，以各作业耗时相加为运行时间。Plan97 的两次成功运行分别等待 6 分 38 秒和 7 分 07 秒，作业耗时之和分别为 15 分 34 秒和 17 分 27 秒。 [基线一](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47498765175) · [基线二](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47499522731)
+
 ## Config-Plan97 · 2026-12-05
 
 审查基线 `d8aa014b2ab85acf45377bb15b1722895f0753c9`。以工作流创建至成功结束的时间计，改动前三次同工作流运行分别为 10 分 03 秒、10 分 56 秒、11 分 06 秒。原构建作业的中位耗时为 10 分 52 秒，MySQL 作业为 5 分 19 秒。H2 侧最慢的三个步骤是 Maven 构建与测试（54 秒）、开关回执和回滚（48 秒）、保存断线对照（41 秒）。打包后的实包及浏览器检查分别按约 261 秒和 286 秒分成两组，估算采用各步骤的中位数。 [基线运行一](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47386598394) · [基线运行二](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47390004613) · [基线运行三](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47496951561)

@@ -49,6 +49,7 @@
 | 恢复库已有更新时重试备份后的开关保存 | Plan95 验证恢复库已经保存试点设置时，旧请求遇到版本冲突。读回当前版本并换新编号后，保存与导出正常生效。 [实测记录](../project/CURRENT_STATE.md#config-plan95--2026-12-05) |
 | 在面试中对照两种备份恢复结果 | Plan96 将版本匹配时的补写、版本冲突及确认新保存串成同一份讲解，逐步指出可展示的回执、历史和导出文件。 [现场讲解](../project/INTERVIEW.md#演示恢复备份后的两种重试结果) |
 | CI 实包检查并行 | Plan97 让两组检查复用同一次构建的 JAR，保留原测试命令和日志路径。 [耗时与覆盖](../project/CURRENT_STATE.md#config-plan97--2026-12-05) |
+| CI 核对开关的两种备份恢复结果 | Plan98 用两对独立 MySQL 在同一次构建后并行核对补写与版本冲突，并跟踪工作流耗时。 [验收记录](../project/CURRENT_STATE.md#config-plan98--2026-12-05) |
 | 恢复、启动与读回 | Plan13 已验证 V5 跨独立 MySQL 恢复及旧编号重放。Plan14 已验证空卷与保卷重建。Plan15 已验证启用 CRLF 转换的 Windows 检出直接构建和 HTTP 健康。 [Plan13](../project/CURRENT_STATE.md#config-plan13--2026-12-01) · [Plan14](../project/CURRENT_STATE.md#config-plan14--2026-12-01) · [Plan15](../project/CURRENT_STATE.md#config-plan15--2026-12-01) |
 | 客户端缓存落盘 | Plan16 验证独占临时文件和替换失败清理。Plan47 的实包在保存失败时联网读到 v2，服务不可读时重启仍用已保存的 v1。重新保存后可在重启时读回 v2，也验证了损坏文件的忽略和在线修复。多实例共用路径时，最后一次成功替换决定磁盘快照。 [Plan16](../project/CURRENT_STATE.md#config-plan16--2026-12-01) · [Plan47](../project/CURRENT_STATE.md#config-plan47--2026-12-03) |
 | CLI 观察变更 | Plan25/26 用同一 CLI 进程确认配置值 `10 → 20 → 10`，并独立读回旧编号重放后的当前值、历史和 revision。该场景已进入 CI。 [实包步骤](../../README.md#rehearse-a-configuration-change) · [Plan26 双作业 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/46828356542) |

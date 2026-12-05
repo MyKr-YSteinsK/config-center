@@ -4,9 +4,11 @@ import argparse
 from dataclasses import asdict
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
+from urllib.parse import urlsplit
 
 from export_environment_flags import (
     BEFORE, FLAG, check_saved_flag, check_sql, export_commands, prepare_export_files, prepare_exports, read_state,
@@ -16,7 +18,7 @@ from export_flag_write_disconnect import expect_save
 from identity_upgrade import Jars, backup, private_mysql, restore, versions, wait_until
 from mysql_watch_restart import watch_environment
 from standalone_cli import CLIENT_JAR, FEATURES, pending_waiters
-from write_outcome import JAR, ROOT, TRACE, request
+from write_outcome import JAR, ROOT, TRACE, MysqlReadback, request
 from write_receipt_restore import instance_identity, launch, write_json
 
 
@@ -33,11 +35,28 @@ LOCAL_HISTORY = {**BEFORE, "dev": [(3, True, LOCAL["reason"]), *BACKED_UP["dev"]
 CONFIRMED_HISTORY = {**BEFORE, "dev": [(4, False, DISABLE["reason"]), *LOCAL_HISTORY["dev"]]}
 
 
-def exercise(run, source, source_env, target, target_env, *, version_conflict=False):
-    original = instance_identity(source, source_env, run / "source-db")
-    restored = instance_identity(target, target_env, run / "target-db")
-    assert original["port"] != restored["port"] and original["server_uuid"] != restored["server_uuid"]
+def ci_identity(sql, env):
+    (uuid, catalog, account, version), = sql.select(
+        "SELECT @@server_uuid, DATABASE(), CURRENT_USER(), VERSION()")
+    assert account.split("@", 1)[0] == env["CONFIG_CENTER_DB_USERNAME"], (
+        "Independent SQL did not reach the dedicated CI database account")
+    endpoint = urlsplit(env["CONFIG_CENTER_DB_URL"].removeprefix("jdbc:"))
+    return {"server_uuid": uuid, "port": endpoint.port, "catalog": catalog, "account": account, "version": version}
+
+
+def exercise(run, source, source_env, target, target_env, *, version_conflict=False, ci_mysql=False):
+    if ci_mysql:
+        original = ci_identity(source, source_env)
+        restored = ci_identity(target, target_env)
+    else:
+        original = instance_identity(source, source_env, run / "source-db")
+        restored = instance_identity(target, target_env, run / "target-db")
+    assert original["port"] != restored["port"], "Source and restore target share the same loopback port"
+    assert original["server_uuid"] != restored["server_uuid"], "Source and restore target share the same MySQL server UUID"
+    assert source.select("SHOW TABLES") == [], "The test source must start empty"
+    assert target.select("SHOW TABLES") == [], "The test restore target must start empty"
     print(f"Independent MySQL instances on 127.0.0.1:{original['port']} and 127.0.0.1:{restored['port']}.", flush=True)
+    print("Both test databases started empty.", flush=True)
 
     source_env = watch_environment(source_env, run)
     target_env = watch_environment(target_env, run)
@@ -177,12 +196,17 @@ def exercise(run, source, source_env, target, target_env, *, version_conflict=Fa
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ci-mysql", action="store_true", help="use the two dedicated MySQL services in GitHub Actions")
     parser.add_argument("--version-conflict", action="store_true",
                         help="add a restore-side edit before retrying the later write")
     args = parser.parse_args()
+    if args.ci_mysql and (os.environ.get("GITHUB_ACTIONS") != "true"
+                          or os.environ.get("CONFIG_CENTER_DB_USERNAME") != "config_center_it"):
+        parser.error("Use --ci-mysql only in the workflow with its dedicated source and restore services.")
     if not __debug__ or not JAR.is_file() or not CLIENT_JAR.is_file():
         parser.error("Enable Python assertions and build both JARs with Maven first.")
-    for executable in ("mysql", "mysqldump", "mysqld", "mysqladmin"):
+    executables = ("mysql", "mysqldump") if args.ci_mysql else ("mysql", "mysqldump", "mysqld", "mysqladmin")
+    for executable in executables:
         if shutil.which(executable) is None:
             parser.error(f"Put {executable} on PATH.")
 
@@ -190,9 +214,24 @@ def main():
     target.mkdir(exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="export-flag-receipt-restore-", dir=target))
     print(f"Logs: {run}", flush=True)
-    with private_mysql(run / "source-db") as (source, source_env, _), \
-            private_mysql(run / "target-db") as (restored, target_env, _):
-        exercise(run, source, source_env, restored, target_env, version_conflict=args.version_conflict)
+    for label, jar in (("Server", JAR), ("Client", CLIENT_JAR)):
+        with jar.open("rb") as file:
+            print(f"{label} JAR SHA-256: {hashlib.file_digest(file, 'sha256').hexdigest()}", flush=True)
+
+    if args.ci_mysql:
+        source_env = os.environ
+        target_port = int(source_env["CONFIG_CENTER_RESTORE_PORT"])
+        source_url = urlsplit(source_env["CONFIG_CENTER_DB_URL"].removeprefix("jdbc:"))
+        target_env = {**source_env,
+                      "CONFIG_CENTER_DB_URL": f"jdbc:mysql://127.0.0.1:{target_port}/config_center_it?{source_url.query}",
+                      "CONFIG_CENTER_DB_USERNAME": "config_center_restore_it",
+                      "CONFIG_CENTER_DB_PASSWORD": source_env["CONFIG_CENTER_RESTORE_PASSWORD"]}
+        exercise(run, MysqlReadback(source_env), source_env, MysqlReadback(target_env), target_env,
+                 version_conflict=args.version_conflict, ci_mysql=True)
+    else:
+        with private_mysql(run / "source-db") as (source, source_env, _), \
+                private_mysql(run / "target-db") as (restored, target_env, _):
+            exercise(run, source, source_env, restored, target_env, version_conflict=args.version_conflict)
 
 
 if __name__ == "__main__":

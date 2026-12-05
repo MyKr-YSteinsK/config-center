@@ -353,3 +353,94 @@ jobs:
             target/mysql-watch-restore-*/equal-revision/*.json
             target/mysql-watch-restore-*/short-retry/*.log
             target/mysql-watch-restore-*/short-retry/*.json
+
+  mysql-flag-restore:
+    needs: build-test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [matching-version, version-conflict]
+    env:
+      CONFIG_CENTER_DB_URL: jdbc:mysql://127.0.0.1:3306/config_center_it?serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true
+      CONFIG_CENTER_DB_USERNAME: config_center_it
+      CONFIG_CENTER_DB_PASSWORD: mysql-flag-source-${{ github.run_id }}-${{ github.run_attempt }}
+      CONFIG_CENTER_API_KEY: mysql-flag-api-${{ github.run_id }}-${{ github.run_attempt }}
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: config_center_it
+          MYSQL_USER: config_center_it
+          MYSQL_PASSWORD: mysql-flag-source-${{ github.run_id }}-${{ github.run_attempt }}
+          MYSQL_ROOT_PASSWORD: mysql-flag-source-root-${{ github.run_id }}-${{ github.run_attempt }}
+        ports:
+          - '127.0.0.1:3306:3306'
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+      mysql_restore:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: config_center_it
+          MYSQL_USER: config_center_restore_it
+          MYSQL_PASSWORD: mysql-flag-target-${{ github.run_id }}-${{ github.run_attempt }}
+          MYSQL_ROOT_PASSWORD: mysql-flag-target-root-${{ github.run_id }}-${{ github.run_attempt }}
+        ports:
+          - '127.0.0.1:3307:3306'
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Download the packaged server and client JARs
+        uses: actions/download-artifact@v8
+        with:
+          name: packaged-jars
+
+      - name: Verify flag receipts and exports after restoring a backup
+        timeout-minutes: 5
+        env:
+          RESTORE_MODE: ${{ matrix.mode }}
+          CONFIG_CENTER_RESTORE_PORT: ${{ job.services.mysql_restore.ports['3306'] }}
+          CONFIG_CENTER_RESTORE_PASSWORD: mysql-flag-target-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          args=(--ci-mysql)
+          if [[ "$RESTORE_MODE" == version-conflict ]]; then
+            args+=(--version-conflict)
+          fi
+          python3 -X utf8 -B config-center-server/src/test/fixtures/export_flag_receipt_restore.py "${args[@]}"
+
+      - name: Capture flag restore MySQL service logs
+        if: failure()
+        run: |
+          mkdir -p target
+          docker logs "${{ job.services.mysql.id }}" > target/mysql-flag-source.log 2>&1
+          docker logs "${{ job.services.mysql_restore.id }}" > target/mysql-flag-target.log 2>&1
+
+      - name: Upload flag restore reports
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: mysql-flag-restore-${{ matrix.mode }}-reports
+          if-no-files-found: ignore
+          path: |
+            target/mysql-flag-source.log
+            target/mysql-flag-target.log
+            target/export-flag-receipt-restore-*/*.log
+            target/export-flag-receipt-restore-*/*.json
+            target/export-flag-receipt-restore-*/*.jsonl
