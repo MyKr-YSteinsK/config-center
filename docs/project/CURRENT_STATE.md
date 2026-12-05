@@ -10,6 +10,10 @@
 
 以工作流创建至结束为总等待，以各作业耗时相加为运行时间。Plan97 的两次成功运行分别等待 6 分 38 秒和 7 分 07 秒，作业耗时之和分别为 15 分 34 秒和 17 分 27 秒。 [基线一](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47498765175) · [基线二](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47499522731)
 
+CI 实跑六项均一次通过。两项恢复检查日志中的服务端和客户端 JAR 指纹分别一致，四个测试库均为 MySQL 8.4.13。版本匹配和冲突作业分别耗时 103 秒和 126 秒，实际恢复步骤重叠 59 秒。两项均取回第 2 版回执，之后分别确认补写第 3 版、拒绝旧请求与换新编号保存第 4 版。 [版本匹配](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47512442013/job/145650983876) · [版本冲突](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47512442013/job/145650983861)
+
+此次总等待 6 分 44 秒，处于两次基线之间，最后结束的仍是历史页与导出作业。六项运行时间合计 20 分 05 秒，其中新增两项共用 3 分 49 秒。 [整轮 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47512442013)
+
 ## Config-Plan97 · 2026-12-05
 
 审查基线 `d8aa014b2ab85acf45377bb15b1722895f0753c9`。以工作流创建至成功结束的时间计，改动前三次同工作流运行分别为 10 分 03 秒、10 分 56 秒、11 分 06 秒。原构建作业的中位耗时为 10 分 52 秒，MySQL 作业为 5 分 19 秒。H2 侧最慢的三个步骤是 Maven 构建与测试（54 秒）、开关回执和回滚（48 秒）、保存断线对照（41 秒）。打包后的实包及浏览器检查分别按约 261 秒和 286 秒分成两组，估算采用各步骤的中位数。 [基线运行一](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47386598394) · [基线运行二](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47390004613) · [基线运行三](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47496951561)
