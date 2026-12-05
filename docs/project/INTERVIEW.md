@@ -46,3 +46,25 @@ python -X utf8 -B config-center-server/src/test/fixtures/export_environment_flag
 需要指出原始证据时，打开 `numbered-state.json`。其中 `retryAfterRollback.data` 是开启的 v2 回执，`afterRollbackRetry.dev.flag` 是当前关闭的 v3，旁边的 `history` 只有三条。文件行里的 `version` 对应导出上限，这次两边的上限都是第 1 版。 [实测记录](CURRENT_STATE.md#config-plan89--2026-12-04)
 
 继续演示时，可以对照 `dev-conflict.jsonl` 和 `dev-fresh-number.jsonl`。复用旧编号提交全量去重被拒绝，两批各留 5 条。只换新编号后保存 v4，两批各去重为 4 条。 `changedIntent` 保留了拒绝响应、原回执和新版本。 [实测记录](CURRENT_STATE.md#config-plan90--2026-12-04)
+
+## 演示恢复备份后的两种重试结果
+
+源库在第 2 版为所有用户开启去重时做备份，随后保存第 3 版关闭去重。两次演示都从这类备份恢复，重发同一个关闭请求。这个请求要求当前开关仍是第 2 版。
+
+沿用上方构建的两个 JAR，确认 PATH 中能找到 `mysqld`、`mysql`、`mysqldump` 和 `mysqladmin`。从仓库根目录执行。每条命令各启动一对空的本机 MySQL 测试库，用合成数据创建备份并恢复，结束后关闭测试进程。现场可以提前跑完，在各自的 `Logs:` 目录里打开结果。
+
+```powershell
+python -X utf8 -B config-center-server/src/test/fixtures/export_flag_receipt_restore.py
+python -X utf8 -B config-center-server/src/test/fixtures/export_flag_receipt_restore.py --version-conflict
+```
+
+表中的两个数字分别是试点用户和普通用户的导出条数。展示第 2 版恢复点和两条路径的结果时，选对应运行目录中的文件。
+
+| 现场步骤 | 回执与保存历史 | 打开开发环境的导出文件 |
+| --- | --- | --- |
+| 两次恢复后，先重试备份里的编号 | `target-backup-replay` 为 HTTP 200、`replayed=true`。取回第 2 版回执，历史仍为 2、1。 | `dev-target-replay.jsonl` 各 4 条。 |
+| 恢复库仍在第 2 版，重试备份后提交的关闭请求 | `target-later-first-write` 为 HTTP 200、`replayed=false`。补写第 3 版，历史为 3、2、1。第二次重试取回恢复库保存的回执。 | 第一轮的 `dev-target-final.jsonl` 各 5 条。 |
+| 恢复库先保存自己的第 3 版，再重试同一个关闭请求 | `target-stale-write` 为 HTTP 409，当前为 3，请求要求 2。历史仍为 3、2、1，旧请求没有产生回执。 | 对照 `dev-target-local.jsonl` 和 `dev-target-conflict.jsonl`，两份都为 4 条和 5 条。 |
+| 按恢复库的第 3 版重新确认关闭，用新编号提交 | `target-confirmed-write` 为 HTTP 200、`replayed=false`。保存为第 4 版，历史为 4、3、2、1。旧编号仍能取回备份里的第 2 版回执。 | 第二轮的 `dev-target-final.jsonl` 各 5 条。 |
+
+展示拒绝原因时，打开第二轮的 `target-stale-write-reply.json`，再并排打开 `target-local-sql.json` 和 `target-conflict-sql.json`，核对当前值、历史和回执。导出文件行里的 `version` 是导出上限的版本。开关版本看对应状态文件的 `dev.flag.version`。 [本机实测](CURRENT_STATE.md#config-plan96--2026-12-05)
