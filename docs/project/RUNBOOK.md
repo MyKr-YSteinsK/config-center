@@ -664,6 +664,8 @@ java "-Dloader.main=com.example.configcenter.receipt.RollbackRecoveryCheck" `
 
 整份清单先完成格式校验，再从同一个只读数据库快照查询。`reports` 按输入顺序逐条给出与单条命令相同的结果，包括重复编号。`total`、`matched` 和 `needsReview` 分别统计总数、回执匹配数和需人工确认数。全部匹配时退出码为 0，至少一条需要确认时仍会输出完整报告，退出码为 2。输入校验或数据库读取失败时退出码为 1，报告只在全部查询成功后输出。可解析清单中的无效条目会给出序号，从 1 开始。 [批量实测](CURRENT_STATE.md#config-plan103--2026-12-05)
 
+同一次核对会复用相同应用、环境和编号查到的回执，并用每一条原请求单独确认归属。相同对象与目标版本共用当前和历史摘要，配置订阅进度按应用和环境只读取一次。每次运行都从当时的数据库快照开始。 [查询对照](CURRENT_STATE.md#config-plan104--2026-12-05)
+
 ### 恢复后核对配置回滚与订阅
 
 构建服务端和客户端 JAR 后，从仓库根目录运行。沿用开关备份演练的四个 MySQL 命令，每次各启动一对独立空库。
@@ -676,6 +678,17 @@ python -X utf8 -B config-center-server/src/test/fixtures/config_rollback_restore
 第一轮的备份含原回滚回执。恢复库另存第 4 版配置后，重试原编号会取回第 3 版结果，客户端仍使用恢复库现值，订阅进度保持 5。第二轮在原回滚前备份，恢复库另存第 3 版后首次重试会执行回滚。客户端收到新版本，将进度从 4 确认到 5。随后原编号取回同一回执，进度仍为 5。
 
 打开 `target-check-before.json` 区分回执状态和当前订阅进度，再用 `client.log` 对照已确认进度与配置内容。每轮的 `backup.json` 记录该轮备份点和两套数据库的身份。 [两轮实测](CURRENT_STATE.md#config-plan102--2026-12-05)
+
+#### 比较批量核对的查询次数
+
+让 `$checkpointDir` 指向上面第一轮生成的合成备份目录，其中保留 `config-rollback-v3.sql`、`backup.json` 和 `target-batch-mixed-input.json`。把 `$baselineJar` 和 `$candidateJar` 分别设为旧版和新版普通服务端 JAR 的路径。旧版也可从 Plan103 的 `packaged-jars` 下载。 [Plan103 构建](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47529073723)
+
+```powershell
+python -X utf8 -B config-center-server/src/test/fixtures/rollback_batch_benchmark.py `
+  --checkpoint $checkpointDir --before $baselineJar --after $candidateJar
+```
+
+夹具新建独立 MySQL，从合成备份恢复并报告 10、100、1,000 条的三次计时和查询数。每一组比较两份 JAR 的完整报告，另核对六张表的内容。`measurements.json` 与各组的输入和报告位于 `docs/delete/Config-Plan104/` 的本次目录。 [实测数据](CURRENT_STATE.md#config-plan104--2026-12-05)
 
 ### 配置读取与去重同时故障
 

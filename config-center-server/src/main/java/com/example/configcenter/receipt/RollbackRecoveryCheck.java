@@ -24,10 +24,14 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Properties;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
@@ -200,14 +204,14 @@ public final class RollbackRecoveryCheck {
                     WHERE DATABASE() = ? AND @@session.transaction_read_only = 1
                       AND @@session.transaction_isolation = 'REPEATABLE-READ'
                     """, String.class, options.database());
-            var store = new WriteReceiptStore(dataSource);
+            var snapshot = new Snapshot(jdbc, new WriteReceiptStore(dataSource), options.lookups());
             var reports = new ArrayList<Report>(options.lookups().size());
             for (Lookup lookup : options.lookups()) {
                 var intent = lookup.request().intent();
-                var stored = store.find(intent, lookup.number().getBytes(StandardCharsets.US_ASCII)).orElse(null);
+                var stored = snapshot.receipt(lookup);
                 Report report = intent.operation() == WriteIntent.Operation.CONFIG_ROLLBACK
-                        ? configReport(options.database(), uuid, jdbc, lookup, stored)
-                        : flagReport(options.database(), uuid, jdbc, lookup, stored);
+                        ? configReport(options.database(), uuid, snapshot, lookup, stored)
+                        : flagReport(options.database(), uuid, snapshot, lookup, stored);
                 reports.add(report);
             }
             connection.rollback();
@@ -215,22 +219,14 @@ public final class RollbackRecoveryCheck {
         }
     }
 
-    private static FlagReport flagReport(String database, String uuid, JdbcTemplate jdbc, Lookup lookup,
+    private static FlagReport flagReport(String database, String uuid, Snapshot snapshot, Lookup lookup,
                                          WriteReceiptStore.Stored stored) {
         var request = lookup.request();
         var intent = request.intent();
         var finding = inspectFlagReceipt(stored, intent);
-        var current = singleResult(jdbc.query("""
-                SELECT id, version, enabled, rollout_percentage, JSON_LENGTH(allowlist_json)
-                FROM feature_flag WHERE app=? AND env=? AND name=?
-                """, (row, index) -> new CurrentFlag(row.getLong(1), summarizeFlag(row, 2)),
-                intent.app(), intent.env(), intent.objectName()));
-        FlagSummary target = current == null ? null : singleResult(jdbc.query("""
-                SELECT version, enabled, rollout_percentage, JSON_LENGTH(allowlist_json)
-                FROM feature_flag_history WHERE owner_id=? AND version=?
-                """, (row, index) -> summarizeFlag(row, 1), current.id(), request.targetVersion()));
+        var state = snapshot.flag(new ObjectTarget(intent, request.targetVersion()));
         return new FlagReport(database, uuid, intent.app(), intent.env(), intent.objectName(), lookup.number(),
-                request.targetVersion(), finding.status(), finding.receipt(), current == null ? null : current.flag(), target);
+                request.targetVersion(), finding.status(), finding.receipt(), state.current(), state.target());
     }
 
     static ReceiptFinding<FlagSummary> inspectFlagReceipt(WriteReceiptStore.Stored stored, WriteIntent intent) {
@@ -239,29 +235,16 @@ public final class RollbackRecoveryCheck {
                         flag.getAllowlist() == null ? null : flag.getAllowlist().size()));
     }
 
-    private static ConfigReport configReport(String database, String uuid, JdbcTemplate jdbc, Lookup lookup,
+    private static ConfigReport configReport(String database, String uuid, Snapshot snapshot, Lookup lookup,
                                              WriteReceiptStore.Stored stored) {
         var request = lookup.request();
         var intent = request.intent();
         var finding = inspectReceipt(stored, intent, ConfigItemDto.class, item -> new ConfigSummary(item.getVersion()));
-        var current = singleResult(jdbc.query("""
-                SELECT id, version, config_value, description
-                FROM config_item WHERE app=? AND env=? AND config_key=?
-                """, (row, index) -> new CurrentConfig(row.getLong(1), readConfig(row, 2)),
-                intent.app(), intent.env(), intent.objectName()));
-        // History belongs to the current row, including entries that keep an older spelling.
-        var target = current == null ? null : singleResult(jdbc.query("""
-                SELECT version, config_value, description
-                FROM config_item_history WHERE owner_id=? AND version=?
-                """, (row, index) -> readConfig(row, 1), current.id(), request.targetVersion()));
-        Long revision = singleResult(jdbc.query("""
-                SELECT revision FROM config_namespace_revision WHERE app=? AND env=?
-                """, (row, index) -> row.getLong(1), intent.app(), intent.env()));
-        Boolean matches = target == null ? null : current.config().sameSettings(target);
+        var state = snapshot.config(new ObjectTarget(intent, request.targetVersion()));
+        long revision = snapshot.revision(new Scope(intent.app(), intent.env()));
         return new ConfigReport(database, uuid, intent.app(), intent.env(), intent.objectName(),
                 lookup.number(), request.targetVersion(), finding.status(), finding.receipt(),
-                current == null ? null : new ConfigSummary(current.config().version()),
-                target == null ? null : new ConfigSummary(target.version()), revision == null ? 0L : revision, matches);
+                state.current(), state.target(), revision, state.currentMatchesTarget());
     }
 
     static <T, S> ReceiptFinding<S> inspectReceipt(WriteReceiptStore.Stored stored, WriteIntent intent, Class<T> type,
@@ -288,6 +271,106 @@ public final class RollbackRecoveryCheck {
         return new ConfigContent(row.getLong(versionColumn), row.getString(versionColumn + 1),
                 row.getString(versionColumn + 2));
     }
+
+    // Every entry here was read using the same read-only transaction.
+    private static final class Snapshot {
+        private final JdbcTemplate jdbc;
+        private final WriteReceiptStore store;
+        private final Set<ReceiptKey> repeatedReceipts = new HashSet<>();
+        private final Map<ReceiptKey, Optional<WriteReceiptStore.Stored>> receipts = new HashMap<>();
+        private final Map<ObjectTarget, ConfigState> configs = new HashMap<>();
+        private final Map<ObjectTarget, FlagState> flags = new HashMap<>();
+        private final Map<Scope, Long> revisions = new HashMap<>();
+
+        private Snapshot(JdbcTemplate jdbc, WriteReceiptStore store, List<Lookup> lookups) {
+            this.jdbc = jdbc;
+            this.store = store;
+            var seen = new HashSet<ReceiptKey>();
+            for (Lookup lookup : lookups) {
+                var key = new ReceiptKey(lookup);
+                if (!seen.add(key)) {
+                    repeatedReceipts.add(key);
+                }
+            }
+        }
+
+        WriteReceiptStore.Stored receipt(Lookup lookup) {
+            var key = new ReceiptKey(lookup);
+            // Retain raw payloads only when another lookup can use the same scoped number.
+            if (repeatedReceipts.contains(key)) {
+                return receipts.computeIfAbsent(key, ignored -> readReceipt(lookup)).orElse(null);
+            }
+            return readReceipt(lookup).orElse(null);
+        }
+
+        private Optional<WriteReceiptStore.Stored> readReceipt(Lookup lookup) {
+            return store.find(lookup.request().intent(), lookup.number().getBytes(StandardCharsets.US_ASCII));
+        }
+
+        ConfigState config(ObjectTarget key) {
+            return configs.computeIfAbsent(key, this::readConfigState);
+        }
+
+        private ConfigState readConfigState(ObjectTarget key) {
+            var current = singleResult(jdbc.query("""
+                    SELECT id, version, config_value, description
+                    FROM config_item WHERE app=? AND env=? AND config_key=?
+                    """, (row, index) -> new CurrentConfig(row.getLong(1), readConfig(row, 2)),
+                    key.app(), key.env(), key.name()));
+            // History belongs to the current row, including entries that keep an older spelling.
+            var target = current == null ? null : singleResult(jdbc.query("""
+                    SELECT version, config_value, description
+                    FROM config_item_history WHERE owner_id=? AND version=?
+                    """, (row, index) -> readConfig(row, 1), current.id(), key.version()));
+            return new ConfigState(current == null ? null : new ConfigSummary(current.config().version()),
+                    target == null ? null : new ConfigSummary(target.version()),
+                    target == null ? null : current.config().sameSettings(target));
+        }
+
+        FlagState flag(ObjectTarget key) {
+            return flags.computeIfAbsent(key, this::readFlagState);
+        }
+
+        private FlagState readFlagState(ObjectTarget key) {
+            var current = singleResult(jdbc.query("""
+                    SELECT id, version, enabled, rollout_percentage, JSON_LENGTH(allowlist_json)
+                    FROM feature_flag WHERE app=? AND env=? AND name=?
+                    """, (row, index) -> new CurrentFlag(row.getLong(1), summarizeFlag(row, 2)),
+                    key.app(), key.env(), key.name()));
+            FlagSummary target = current == null ? null : singleResult(jdbc.query("""
+                    SELECT version, enabled, rollout_percentage, JSON_LENGTH(allowlist_json)
+                    FROM feature_flag_history WHERE owner_id=? AND version=?
+                    """, (row, index) -> summarizeFlag(row, 1), current.id(), key.version()));
+            return new FlagState(current == null ? null : current.flag(), target);
+        }
+
+        long revision(Scope scope) {
+            return revisions.computeIfAbsent(scope, key -> {
+                Long revision = singleResult(jdbc.query("""
+                        SELECT revision FROM config_namespace_revision WHERE app=? AND env=?
+                        """, (row, index) -> row.getLong(1), key.app(), key.env()));
+                return revision == null ? 0L : revision;
+            });
+        }
+    }
+
+    private record Scope(String app, String env) {}
+
+    private record ReceiptKey(String app, String env, String number) {
+        ReceiptKey(Lookup lookup) {
+            this(lookup.request().intent().app(), lookup.request().intent().env(), lookup.number());
+        }
+    }
+
+    private record ObjectTarget(String app, String env, String name, long version) {
+        ObjectTarget(WriteIntent intent, long version) {
+            this(intent.app(), intent.env(), intent.objectName(), version);
+        }
+    }
+
+    private record ConfigState(ConfigSummary current, ConfigSummary target, Boolean currentMatchesTarget) {}
+
+    private record FlagState(FlagSummary current, FlagSummary target) {}
 
     enum Status {
         MATCHING_RECEIPT, NO_RECEIPT, DIFFERENT_REQUEST, INVALID_RECEIPT
