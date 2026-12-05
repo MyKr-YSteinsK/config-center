@@ -76,3 +76,5 @@ python -X utf8 -B config-center-server/src/test/fixtures/export_flag_receipt_res
 打开 `target-after-retry-state.json`，此时当前开关仍是第 4 版，历史只有第 4、3、2、1 版。并排展示 `dev-target-before-retry.jsonl` 和 `dev-target-after-retry.jsonl`。两份文件里，试点用户都去重成 4 条，普通用户都保留 5 条。修改原回滚的目标时，`target-different-rollback-reply.json` 记录了编号冲突。 [本机演示入口](RUNBOOK.md#恢复备份后重试原开关回滚)
 
 再用回滚前的第 2 版备份做对照。打开这一轮的 `target-rollback-first-write-reply.json`，同一个原回滚请求现在产生第 4 版。并排展示 `dev-target-before-retry.jsonl` 和 `dev-target-rollback-applied.jsonl`，两批从 4 条和 5 条变为各 5 条。紧接着第二次重试，才取回这笔第 4 版的结果。讲解时用两份 `backup-point-sql.json` 指出哪份备份保存了原回滚回执。 [较早备份演示](RUNBOOK.md#恢复回滚前的备份)
+
+重发请求之前，先并排展示两轮的 `target-check-before.json`。读出旧结果版本、当前版本和目标历史，再解释为什么缺少回执的一轮需要先确认。 [只读核对命令](RUNBOOK.md#只读核对命令)

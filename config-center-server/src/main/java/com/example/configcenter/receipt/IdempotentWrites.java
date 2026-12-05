@@ -47,6 +47,13 @@ public class IdempotentWrites {
     }
 
     private <T> Result<T> replay(WriteReceiptStore.Stored receipt, WriteIntent intent, Class<T> type) {
+        if (!matchesReceipt(receipt, intent)) {
+            throw new BizException(ErrorCode.CONFLICT, "请求编号已用于不同的写入");
+        }
+        return new Result<>(codec.decode(receipt.snapshot(), intent, type), true);
+    }
+
+    static boolean matchesReceipt(WriteReceiptStore.Stored receipt, WriteIntent intent) {
         if (receipt.intentVersion() != WriteIntent.VERSION || receipt.snapshotVersion() != WriteReceiptCodec.VERSION
                 || receipt.snapshot() == null || receipt.digest() == null || !DIGEST.matcher(receipt.digest()).matches()) {
             throw new IllegalStateException("Invalid or unsupported write receipt");
@@ -57,10 +64,7 @@ public class IdempotentWrites {
         } catch (IllegalArgumentException | NullPointerException failure) {
             throw new IllegalStateException("Invalid write receipt operation");
         }
-        if (intent.operation() != operation || !intent.digest().equals(receipt.digest())) {
-            throw new BizException(ErrorCode.CONFLICT, "请求编号已用于不同的写入");
-        }
-        return new Result<>(codec.decode(receipt.snapshot(), intent, type), true);
+        return intent.operation() == operation && intent.digest().equals(receipt.digest());
     }
 
     public record Result<T>(T data, boolean replayed) {}

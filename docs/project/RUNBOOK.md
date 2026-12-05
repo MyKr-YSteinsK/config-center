@@ -611,9 +611,31 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 ### 恢复后如何核对待重试的回滚
 
-1. 对照备份点和原请求保存的信息。在恢复库按精确的 `app`、`env` 和编号只读核对成功回执，同时查看当前开关与目标版本历史。
+1. 对照备份点和原请求保存的信息。用下方工具在恢复库按精确的 `app`、`env` 和编号核对原回执、当前开关与目标版本历史。
 2. 回执确实属于原请求时，可用原编号、完整原请求和有效授权取回已保存的结果。用当前查询确认正在生效的设置。
 3. 回执缺失或无法确认归属时，先暂停这笔回滚的自动重试。核对恢复后的新设置和目标历史，确认仍需要回滚再用新编号提交。随后复核当前值、历史和使用方结果。 [编号与回执合同](WRITE_RECEIPTS.md#调用合同)
+
+#### 只读核对命令
+
+用 JDK 17 构建服务端 JAR。从仓库根目录执行下列命令，把端口、库名、编号和文件路径换成实际恢复库和原请求。JSON 文件使用当时的开关回滚请求体，`targetVersion` 为整数。保留 `app`、`env`、`name` 及当时提交的 `operator` 和 `reason`。在当前终端的私有环境中提供 `CONFIG_CENTER_READONLY_USER` 和 `CONFIG_CENTER_READONLY_PASSWORD`。为该非 root 账户授予恢复库中 `write_receipt`、`feature_flag` 和 `feature_flag_history` 的 SELECT 权限。
+
+```powershell
+java "-Dloader.main=com.example.configcenter.receipt.RollbackRecoveryCheck" `
+  -cp config-center-server/target/config-center-server-1.0.0.jar `
+  org.springframework.boot.loader.launch.PropertiesLauncher 3307 config_center_it rollback-42 .\original-rollback.json
+```
+
+工具访问 loopback 上指定的 MySQL，核实只读事务后读取同一份快照。JSON 报告中的 `receipt` 是匹配的旧结果摘要，`current` 是正在生效的记录，`target` 是当前开关归属的目标历史，缺少的记录显示为 `null`。设置摘要包含版本、开关状态、灰度比例和白名单人数。通过 `database` 与 `serverUuid` 核对读取的是哪套库。
+
+| 退出码 | 报告状态 | 如何处理 |
+| --- | --- | --- |
+| 0 | `MATCHING_RECEIPT` | 回执与原请求意图一致。用仍有效的授权可以取回这笔结果。 |
+| 2 | `NO_RECEIPT` | 该编号没有成功记录，先人工核对当前和目标历史。 |
+| 2 | `DIFFERENT_REQUEST` | 该编号已对应其它请求，检查原请求和编号。 |
+| 2 | `INVALID_RECEIPT` | 回执不完整、损坏或版本不受支持，核查备份与恢复结果。 |
+| 1 | 命令失败 | 检查入参、数据库连接、表结构和读权限。 |
+
+状态是读取当时的证据。切库、恢复或再次写入后以新一次核对为准。 [实测记录](CURRENT_STATE.md#config-plan101--2026-12-05)
 
 ### 配置读取与去重同时故障
 

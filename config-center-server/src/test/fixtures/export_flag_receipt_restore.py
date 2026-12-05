@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 from urllib.parse import urlsplit
 
@@ -264,6 +265,37 @@ def exercise_numbered_rollback(run, source, source_env, target, target_env, *, b
     rollback_number = "flag-rollback-after-backup" if backup_before_rollback else ROLLBACK_NUMBER
     dump = run / f"flag-rollback-v{checkpoint_version}.sql"
 
+    def check_recovery_tool(stage, request, status, state, receipt):
+        path = run / f"{stage}-request.json"
+        write_json(path, {**SCOPES["dev"], **request})
+        command = [str(jars.java), "-Dloader.main=com.example.configcenter.receipt.RollbackRecoveryCheck",
+                   "-cp", str(JAR), "org.springframework.boot.loader.launch.PropertiesLauncher",
+                   str(restored["port"]), "config_center_it", rollback_number, str(path)]
+        env = {**target_env, "CONFIG_CENTER_READONLY_USER": target_env["CONFIG_CENTER_DB_USERNAME"],
+               "CONFIG_CENTER_READONLY_PASSWORD": target_env["CONFIG_CENTER_DB_PASSWORD"]}
+        checked = subprocess.run(command, cwd=run, env=env, capture_output=True, encoding="utf-8", timeout=30)
+        (run / f"{stage}.log").write_text(checked.stderr, encoding="utf-8")
+        assert checked.returncode == (0 if status == "MATCHING_RECEIPT" else 2), (stage, checked.returncode)
+        found = json.loads(checked.stdout)
+        write_json(run / f"{stage}.json", found)
+        dev = state["dev"]
+        target_version = request["targetVersion"]
+        history, = (entry for entry in dev["history"] if entry["version"] == target_version)
+
+        def summary(flag):
+            if flag is None:
+                return None
+            allowlist = flag["allowlist"]
+            return {"version": flag["version"], "enabled": flag["enabled"],
+                    "rolloutPercentage": flag["rolloutPercentage"],
+                    "allowlistCount": None if allowlist is None else len(allowlist)}
+
+        assert found == {"database": "config_center_it", "serverUuid": restored["server_uuid"],
+                         **SCOPES["dev"], "name": ROLLBACK["name"], "number": rollback_number,
+                         "targetVersion": target_version, "status": status, "receipt": summary(receipt),
+                         "current": summary(dev["flag"]), "target": summary(history)}, found
+        print(f"{stage}: {status}, current v{found['current']['version']}, target v{target_version}.", flush=True)
+
     with launch(jars, JAR, source_env, original, "source-server") as source_port:
         commands = prepare_exports(source_port, run, jars.java, jar, keys)
         initial = read_state(source_port, BEFORE, since=1)
@@ -319,6 +351,14 @@ def exercise_numbered_rollback(run, source, source_env, target, target_env, *, b
             expected_receipt = rolled_back
 
             if backup_before_rollback:
+                check_recovery_tool("target-check-before", ROLLBACK, "NO_RECEIPT", current, None)
+            else:
+                check_recovery_tool("target-check-before", ROLLBACK, "MATCHING_RECEIPT", current, rolled_back)
+            check_recovery_tool("target-check-other-intent", {**ROLLBACK, "reason": "Different rollback reason"},
+                                "NO_RECEIPT" if backup_before_rollback else "DIFFERENT_REQUEST", current, None)
+            assert rollback_sql(run, "target-after-check", target, target_receipts, current) == live_sql
+
+            if backup_before_rollback:
                 applied = save(target_port, "target-rollback-first-write", rollback_number, ROLLBACK, "false",
                                endpoint=ROLLBACK_PATH)
                 assert {**applied, "version": rolled_back["version"], "updatedAt": rolled_back["updatedAt"]} == rolled_back
@@ -330,6 +370,7 @@ def exercise_numbered_rollback(run, source, source_env, target, target_env, *, b
                 after_first_sql = rollback_sql(run, "target-rollback-applied", target, target_receipts, after_first)
                 check_rollback_append(live_sql, after_first_sql)
                 live_files = export("target-rollback-applied", after_first, commands, target_env)
+                check_recovery_tool("target-check-after", ROLLBACK, "MATCHING_RECEIPT", after_first, applied)
                 current, live_sql, expected_receipt = after_first, after_first_sql, applied
 
             repeated = save(target_port, "target-rollback-replay", rollback_number, ROLLBACK, "true",
