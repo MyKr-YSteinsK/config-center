@@ -1,5 +1,6 @@
 package com.example.configcenter.receipt;
 
+import com.example.configcenter.dto.response.ConfigItemDto;
 import org.junit.jupiter.api.Test;
 
 import static com.example.configcenter.receipt.RollbackRecoveryCheck.Status.*;
@@ -17,33 +18,33 @@ class RollbackRecoveryCheckTest {
 
     @Test
     void matchingReceiptUsesTheWholeOriginalIntentAndRedactsTheAllowlist() throws Exception {
-        var intent = WriteIntent.of(RollbackRecoveryCheck.parseRequest(REQUEST));
+        var intent = RollbackRecoveryCheck.parseRequest(REQUEST).intent();
         var stored = receipt(intent, SNAPSHOT);
-        var finding = RollbackRecoveryCheck.inspectReceipt(stored, intent);
+        var finding = RollbackRecoveryCheck.inspectFlagReceipt(stored, intent);
         assertThat(finding.status()).isEqualTo(MATCHING_RECEIPT);
         assertThat(finding.receipt()).isEqualTo(new RollbackRecoveryCheck.FlagSummary(3, false, 0, 1));
 
-        var explicitNull = WriteIntent.of(RollbackRecoveryCheck.parseRequest(
-                REQUEST.replace("\"targetVersion\":1", "\"targetVersion\":1,\"operator\":null")));
-        assertThat(RollbackRecoveryCheck.inspectReceipt(stored, explicitNull).status()).isEqualTo(MATCHING_RECEIPT);
-        var changedReason = WriteIntent.of(RollbackRecoveryCheck.parseRequest(REQUEST.replace("保全原设置", "改用另一份设置")));
-        assertThat(RollbackRecoveryCheck.inspectReceipt(stored, changedReason).status()).isEqualTo(DIFFERENT_REQUEST);
+        var explicitNull = RollbackRecoveryCheck.parseRequest(
+                REQUEST.replace("\"targetVersion\":1", "\"targetVersion\":1,\"operator\":null")).intent();
+        assertThat(RollbackRecoveryCheck.inspectFlagReceipt(stored, explicitNull).status()).isEqualTo(MATCHING_RECEIPT);
+        var changedReason = RollbackRecoveryCheck.parseRequest(REQUEST.replace("保全原设置", "改用另一份设置")).intent();
+        assertThat(RollbackRecoveryCheck.inspectFlagReceipt(stored, changedReason).status()).isEqualTo(DIFFERENT_REQUEST);
         var upsert = new WriteReceiptStore.Stored("FEATURE_UPSERT", WriteIntent.VERSION, intent.digest(),
                 WriteReceiptCodec.VERSION, SNAPSHOT);
-        assertThat(RollbackRecoveryCheck.inspectReceipt(upsert, intent).status()).isEqualTo(DIFFERENT_REQUEST);
-        assertThat(RollbackRecoveryCheck.inspectReceipt(null, intent).status()).isEqualTo(NO_RECEIPT);
+        assertThat(RollbackRecoveryCheck.inspectFlagReceipt(upsert, intent).status()).isEqualTo(DIFFERENT_REQUEST);
+        assertThat(RollbackRecoveryCheck.inspectFlagReceipt(null, intent).status()).isEqualTo(NO_RECEIPT);
     }
 
     @Test
     void malformedOrUnsupportedReceiptsDoNotProduceAMatch() throws Exception {
-        var intent = WriteIntent.of(RollbackRecoveryCheck.parseRequest(REQUEST));
+        var intent = RollbackRecoveryCheck.parseRequest(REQUEST).intent();
         var unknown = new WriteReceiptStore.Stored("FEATURE_ROLLBACK", WriteIntent.VERSION, intent.digest(),
                 (short) (WriteReceiptCodec.VERSION + 1), SNAPSHOT);
-        assertThat(RollbackRecoveryCheck.inspectReceipt(unknown, intent).status()).isEqualTo(INVALID_RECEIPT);
+        assertThat(RollbackRecoveryCheck.inspectFlagReceipt(unknown, intent).status()).isEqualTo(INVALID_RECEIPT);
 
-        assertThat(RollbackRecoveryCheck.inspectReceipt(receipt(intent, "{"), intent).status())
+        assertThat(RollbackRecoveryCheck.inspectFlagReceipt(receipt(intent, "{"), intent).status())
                 .isEqualTo(INVALID_RECEIPT);
-        assertThat(RollbackRecoveryCheck.inspectReceipt(receipt(intent, SNAPSHOT.replace("\"Demo\"", "\"demo\"")), intent)
+        assertThat(RollbackRecoveryCheck.inspectFlagReceipt(receipt(intent, SNAPSHOT.replace("\"Demo\"", "\"demo\"")), intent)
                 .status()).isEqualTo(INVALID_RECEIPT);
     }
 
@@ -58,6 +59,25 @@ class RollbackRecoveryCheckTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> RollbackRecoveryCheck.parseRequest(REQUEST.replace("\"targetVersion\":1", "\"targetVersion\":0")))
                 .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> RollbackRecoveryCheck.parseRequest(
+                REQUEST.replace("\"targetVersion\":1", "\"key\":\"batch.limit\",\"targetVersion\":1")))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void configRollbackRequiresAConfigReceiptAndReportsItsVersion() throws Exception {
+        var request = RollbackRecoveryCheck.parseRequest(REQUEST.replace("\"name\"", "\"key\""));
+        var intent = request.intent();
+        assertThat(intent.operation()).isEqualTo(WriteIntent.Operation.CONFIG_ROLLBACK);
+        assertThat(request.targetVersion()).isEqualTo(1);
+        var stored = receipt(intent, """
+                {"app":"Demo","env":"dev","key":"去重-🚀","value":"private-value","description":"private-description",
+                 "updatedAt":"2026-12-05T00:00:00.123456789Z","version":3}
+                """);
+        assertThat(RollbackRecoveryCheck.inspectReceipt(stored, intent, ConfigItemDto.class, ConfigItemDto::getVersion))
+                .isEqualTo(new RollbackRecoveryCheck.ReceiptFinding<>(MATCHING_RECEIPT, 3L));
+        var flag = RollbackRecoveryCheck.parseRequest(REQUEST).intent();
+        assertThat(RollbackRecoveryCheck.inspectFlagReceipt(stored, flag).status()).isEqualTo(DIFFERENT_REQUEST);
     }
 
     private static WriteReceiptStore.Stored receipt(WriteIntent intent, String snapshot) {

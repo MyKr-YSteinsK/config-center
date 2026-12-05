@@ -78,3 +78,5 @@ python -X utf8 -B config-center-server/src/test/fixtures/export_flag_receipt_res
 再用回滚前的第 2 版备份做对照。打开这一轮的 `target-rollback-first-write-reply.json`，同一个原回滚请求现在产生第 4 版。并排展示 `dev-target-before-retry.jsonl` 和 `dev-target-rollback-applied.jsonl`，两批从 4 条和 5 条变为各 5 条。紧接着第二次重试，才取回这笔第 4 版的结果。讲解时用两份 `backup-point-sql.json` 指出哪份备份保存了原回滚回执。 [较早备份演示](RUNBOOK.md#恢复回滚前的备份)
 
 重发请求之前，先并排展示两轮的 `target-check-before.json`。读出旧结果版本、当前版本和目标历史，再解释为什么缺少回执的一轮需要先确认。 [只读核对命令](RUNBOOK.md#只读核对命令)
+
+配置回滚可补看客户端的订阅进度。有回执的一轮，报告同时显示回执第 3 版、当前第 4 版和命名空间进度 5。缺少回执的一轮，回滚真正落库后，`client.log` 记录客户端从进度 4 确认到 5。并排展示 `target-replay.json` 和当前读回，说明调用方取旧结果与客户端接收变更各有自己的证据。 [配置恢复演示](RUNBOOK.md#恢复后核对配置回滚与订阅)

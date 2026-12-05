@@ -5,12 +5,9 @@ from dataclasses import asdict
 from functools import partial
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
-import subprocess
 import tempfile
-from urllib.parse import urlsplit
 
 from export_environment_flags import (
     BEFORE, FLAG, check_saved_flag, check_sql, export_commands, prepare_export_files, prepare_exports, read_state,
@@ -22,7 +19,7 @@ from mysql_watch_restart import watch_environment
 from standalone_cli import CLIENT_JAR, FEATURES, pending_waiters
 from write_chain_comparison import stored_rows
 from write_outcome import JAR, ROOT, TRACE, MysqlReadback, request
-from write_receipt_restore import instance_identity, launch, write_json
+from write_receipt_restore import check_database_pair, ci_restore_environments, launch, recovery_report, write_json
 
 
 BACKUP_NUMBER = "flag-before-backup"
@@ -42,31 +39,6 @@ ROLLBACK_PATH = FEATURES + "/rollback"
 ROLLBACK = {"name": FLAG["name"], "targetVersion": 1, "reason": "Restore the initial export setting"}
 AFTER_RESTORE = {**LOCAL, "reason": "Deduplicate only for the pilot after restore"}
 ROLLED_BACK = {**BEFORE, "dev": [(3, False, f"rollback-to=1, {ROLLBACK['reason']}"), *BACKED_UP["dev"]]}
-
-
-def ci_identity(sql, env):
-    (uuid, catalog, account, version), = sql.select(
-        "SELECT @@server_uuid, DATABASE(), CURRENT_USER(), VERSION()")
-    assert account.split("@", 1)[0] == env["CONFIG_CENTER_DB_USERNAME"], (
-        "Independent SQL did not reach the dedicated CI database account")
-    endpoint = urlsplit(env["CONFIG_CENTER_DB_URL"].removeprefix("jdbc:"))
-    return {"server_uuid": uuid, "port": endpoint.port, "catalog": catalog, "account": account, "version": version}
-
-
-def check_database_pair(run, source, source_env, target, target_env, *, ci_mysql):
-    if ci_mysql:
-        original = ci_identity(source, source_env)
-        restored = ci_identity(target, target_env)
-    else:
-        original = instance_identity(source, source_env, run / "source-db")
-        restored = instance_identity(target, target_env, run / "target-db")
-    assert original["port"] != restored["port"], "Source and restore target share the same loopback port"
-    assert original["server_uuid"] != restored["server_uuid"], "Source and restore target share the same MySQL server UUID"
-    assert source.select("SHOW TABLES") == [], "The test source must start empty"
-    assert target.select("SHOW TABLES") == [], "The test restore target must start empty"
-    print(f"Independent MySQL instances on 127.0.0.1:{original['port']} and 127.0.0.1:{restored['port']}.", flush=True)
-    print("Both test databases started empty.", flush=True)
-    return original, restored
 
 
 def prepare_jars(run):
@@ -266,18 +238,8 @@ def exercise_numbered_rollback(run, source, source_env, target, target_env, *, b
     dump = run / f"flag-rollback-v{checkpoint_version}.sql"
 
     def check_recovery_tool(stage, request, status, state, receipt):
-        path = run / f"{stage}-request.json"
-        write_json(path, {**SCOPES["dev"], **request})
-        command = [str(jars.java), "-Dloader.main=com.example.configcenter.receipt.RollbackRecoveryCheck",
-                   "-cp", str(JAR), "org.springframework.boot.loader.launch.PropertiesLauncher",
-                   str(restored["port"]), "config_center_it", rollback_number, str(path)]
-        env = {**target_env, "CONFIG_CENTER_READONLY_USER": target_env["CONFIG_CENTER_DB_USERNAME"],
-               "CONFIG_CENTER_READONLY_PASSWORD": target_env["CONFIG_CENTER_DB_PASSWORD"]}
-        checked = subprocess.run(command, cwd=run, env=env, capture_output=True, encoding="utf-8", timeout=30)
-        (run / f"{stage}.log").write_text(checked.stderr, encoding="utf-8")
-        assert checked.returncode == (0 if status == "MATCHING_RECEIPT" else 2), (stage, checked.returncode)
-        found = json.loads(checked.stdout)
-        write_json(run / f"{stage}.json", found)
+        found = recovery_report(run, stage, jars.java, target_env, restored["port"], rollback_number,
+                                {**SCOPES["dev"], **request}, status)
         dev = state["dev"]
         target_version = request["targetVersion"]
         history, = (entry for entry in dev["history"] if entry["version"] == target_version)
@@ -418,9 +380,7 @@ def main():
     scenario.add_argument("--rollback-missing-receipt", action="store_true",
                           help="restore a backup taken before rollback and retry its number after a new save")
     args = parser.parse_args()
-    if args.ci_mysql and (os.environ.get("GITHUB_ACTIONS") != "true"
-                          or os.environ.get("CONFIG_CENTER_DB_USERNAME") != "config_center_it"):
-        parser.error("Use --ci-mysql only in the workflow with its dedicated source and restore services.")
+    ci_envs = ci_restore_environments(parser) if args.ci_mysql else None
     if not __debug__ or not JAR.is_file() or not CLIENT_JAR.is_file():
         parser.error("Enable Python assertions and build both JARs with Maven first.")
     executables = ("mysql", "mysqldump") if args.ci_mysql else ("mysql", "mysqldump", "mysqld", "mysqladmin")
@@ -440,14 +400,8 @@ def main():
         exercise_mode = partial(exercise_numbered_rollback, backup_before_rollback=args.rollback_missing_receipt)
     else:
         exercise_mode = partial(exercise, version_conflict=args.version_conflict)
-    if args.ci_mysql:
-        source_env = os.environ
-        target_port = int(source_env["CONFIG_CENTER_RESTORE_PORT"])
-        source_url = urlsplit(source_env["CONFIG_CENTER_DB_URL"].removeprefix("jdbc:"))
-        target_env = {**source_env,
-                      "CONFIG_CENTER_DB_URL": f"jdbc:mysql://127.0.0.1:{target_port}/config_center_it?{source_url.query}",
-                      "CONFIG_CENTER_DB_USERNAME": "config_center_restore_it",
-                      "CONFIG_CENTER_DB_PASSWORD": source_env["CONFIG_CENTER_RESTORE_PASSWORD"]}
+    if ci_envs is not None:
+        source_env, target_env = ci_envs
         exercise_mode(run, MysqlReadback(source_env), source_env, MysqlReadback(target_env), target_env, ci_mysql=True)
     else:
         with private_mysql(run / "source-db") as (source, source_env, _), \

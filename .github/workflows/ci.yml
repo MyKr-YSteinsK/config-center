@@ -355,12 +355,19 @@ jobs:
             target/mysql-watch-restore-*/short-retry/*.json
 
   mysql-flag-restore:
+    name: ${{ matrix.job }} (${{ matrix.mode }})
     needs: build-test
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        job: [mysql-flag-restore]
         mode: [matching-version, version-conflict, numbered-rollback, rollback-missing-receipt]
+        include:
+          - job: mysql-config-restore
+            mode: numbered-rollback
+          - job: mysql-config-restore
+            mode: rollback-missing-receipt
     env:
       CONFIG_CENTER_DB_URL: jdbc:mysql://127.0.0.1:3306/config_center_it?serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true
       CONFIG_CENTER_DB_USERNAME: config_center_it
@@ -413,6 +420,7 @@ jobs:
           name: packaged-jars
 
       - name: Verify flag receipts and exports after restoring a backup
+        if: matrix.job == 'mysql-flag-restore'
         timeout-minutes: 5
         env:
           RESTORE_MODE: ${{ matrix.mode }}
@@ -429,18 +437,32 @@ jobs:
           esac
           python3 -X utf8 -B config-center-server/src/test/fixtures/export_flag_receipt_restore.py "${args[@]}"
 
-      - name: Capture flag restore MySQL service logs
+      - name: Verify configuration rollback and Watch after restoring a backup
+        if: matrix.job == 'mysql-config-restore'
+        timeout-minutes: 5
+        env:
+          RESTORE_MODE: ${{ matrix.mode }}
+          CONFIG_CENTER_RESTORE_PORT: ${{ job.services.mysql_restore.ports['3306'] }}
+          CONFIG_CENTER_RESTORE_PASSWORD: mysql-flag-target-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          args=(--ci-mysql)
+          if [[ "$RESTORE_MODE" == "rollback-missing-receipt" ]]; then
+            args+=(--missing-receipt)
+          fi
+          python3 -X utf8 -B config-center-server/src/test/fixtures/config_rollback_restore.py "${args[@]}"
+
+      - name: Capture restore MySQL service logs
         if: failure()
         run: |
           mkdir -p target
           docker logs "${{ job.services.mysql.id }}" > target/mysql-flag-source.log 2>&1
           docker logs "${{ job.services.mysql_restore.id }}" > target/mysql-flag-target.log 2>&1
 
-      - name: Upload flag restore reports
+      - name: Upload restore reports
         if: failure()
         uses: actions/upload-artifact@v6
         with:
-          name: mysql-flag-restore-${{ matrix.mode }}-reports
+          name: ${{ matrix.job }}-${{ matrix.mode }}-reports
           if-no-files-found: ignore
           path: |
             target/mysql-flag-source.log
@@ -448,3 +470,5 @@ jobs:
             target/export-flag-receipt-restore-*/*.log
             target/export-flag-receipt-restore-*/*.json
             target/export-flag-receipt-restore-*/*.jsonl
+            target/config-rollback-restore-*/*.log
+            target/config-rollback-restore-*/*.json

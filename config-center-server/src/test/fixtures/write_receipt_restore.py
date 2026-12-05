@@ -4,6 +4,7 @@ from contextlib import closing, contextmanager
 import hashlib
 import http.client
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -42,6 +43,61 @@ def instance_identity(sql, env, directory):
             or account != "it_app@127.0.0.1" or Path(data).resolve() != (directory / "data").resolve()):
         raise RuntimeError("Independent SQL did not reach the fixture-owned database")
     return identity
+
+
+def ci_restore_environments(parser):
+    source = os.environ
+    if source.get("GITHUB_ACTIONS") != "true" or source.get("CONFIG_CENTER_DB_USERNAME") != "config_center_it":
+        parser.error("Use --ci-mysql only in the workflow with its dedicated source and restore services.")
+    port = int(source["CONFIG_CENTER_RESTORE_PORT"])
+    url = urlsplit(source["CONFIG_CENTER_DB_URL"].removeprefix("jdbc:"))
+    target = {**source,
+              "CONFIG_CENTER_DB_URL": f"jdbc:mysql://127.0.0.1:{port}/config_center_it?{url.query}",
+              "CONFIG_CENTER_DB_USERNAME": "config_center_restore_it",
+              "CONFIG_CENTER_DB_PASSWORD": source["CONFIG_CENTER_RESTORE_PASSWORD"]}
+    return source, target
+
+
+def ci_identity(sql, env):
+    (uuid, catalog, account, version), = sql.select(
+        "SELECT @@server_uuid, DATABASE(), CURRENT_USER(), VERSION()")
+    assert account.split("@", 1)[0] == env["CONFIG_CENTER_DB_USERNAME"], (
+        "Independent SQL did not reach the dedicated CI database account")
+    endpoint = urlsplit(env["CONFIG_CENTER_DB_URL"].removeprefix("jdbc:"))
+    return {"server_uuid": uuid, "port": endpoint.port, "catalog": catalog, "account": account, "version": version}
+
+
+def check_database_pair(run, source, source_env, target, target_env, *, ci_mysql):
+    if ci_mysql:
+        original = ci_identity(source, source_env)
+        restored = ci_identity(target, target_env)
+    else:
+        original = instance_identity(source, source_env, run / "source-db")
+        restored = instance_identity(target, target_env, run / "target-db")
+    assert original["port"] != restored["port"], "Source and restore target share the same loopback port"
+    assert original["server_uuid"] != restored["server_uuid"], "Source and restore target share the same MySQL server UUID"
+    assert source.select("SHOW TABLES") == [], "The test source must start empty"
+    assert target.select("SHOW TABLES") == [], "The test restore target must start empty"
+    print(f"Independent MySQL instances on 127.0.0.1:{original['port']} and 127.0.0.1:{restored['port']}.", flush=True)
+    print("Both test databases started empty.", flush=True)
+    return original, restored
+
+
+def recovery_report(run, stage, java, environment, port, number, body, expected_status):
+    path = run / f"{stage}-request.json"
+    write_json(path, body)
+    command = [str(java), "-Dloader.main=com.example.configcenter.receipt.RollbackRecoveryCheck",
+               "-cp", str(JAR), "org.springframework.boot.loader.launch.PropertiesLauncher",
+               str(port), "config_center_it", number, str(path)]
+    env = {**environment, "CONFIG_CENTER_READONLY_USER": environment["CONFIG_CENTER_DB_USERNAME"],
+           "CONFIG_CENTER_READONLY_PASSWORD": environment["CONFIG_CENTER_DB_PASSWORD"]}
+    checked = subprocess.run(command, cwd=run, env=env, capture_output=True, encoding="utf-8", timeout=30)
+    (run / f"{stage}.log").write_text(checked.stderr, encoding="utf-8")
+    assert checked.returncode == (0 if expected_status == "MATCHING_RECEIPT" else 2), (stage, checked.returncode)
+    report = json.loads(checked.stdout)
+    write_json(run / f"{stage}.json", report)
+    assert report["status"] == expected_status, (stage, report)
+    return report
 
 
 @contextmanager

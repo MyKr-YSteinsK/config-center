@@ -23,11 +23,11 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 | 只验证服务端 | `.\mvnw.cmd -q -B -pl config-center-server test` |
 | 只验证客户端 | `.\mvnw.cmd -q -B -pl config-center-client test` |
 | 验证持久层 | 启动独立 `config_center_it` 后运行 `.\mvnw.cmd -q -B -Pmysql-it verify`，结果在服务端 `target/failsafe-reports/` |
-| 验证候选提交的远端环境 | [Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) 以 SHA 核对同一次运行的八项作业 |
+| 验证候选提交的远端环境 | [Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) 以 SHA 核对同一次运行的十项作业 |
 
 ### 查看 GitHub CI
 
-`build-test` 运行两模块 Maven 验证和 Watch 500 恢复专项，交付本次构建的两个 JAR，以及 Surefire 和 JaCoCo 报告。构建成功后，`cli-recovery`、`export-and-history` 和四项开关备份恢复检查下载同次运行的 JAR，并行执行。`mysql-integration` 从工作流开始就独立运行。
+`build-test` 运行两模块 Maven 验证和 Watch 500 恢复专项，交付本次构建的两个 JAR，以及 Surefire 和 JaCoCo 报告。构建成功后，`cli-recovery`、`export-and-history` 与六项备份恢复检查下载同次运行的 JAR，并行执行。`mysql-integration` 从工作流开始就独立运行。
 
 | 作业 | 主要验收 | 失败时查看的产物 |
 | --- | --- | --- |
@@ -39,8 +39,10 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 | `mysql-flag-restore (version-conflict)` | 恢复后已有更新时，旧请求因版本冲突而拒绝，读回并换新编号后才能保存 | `mysql-flag-restore-version-conflict-reports` |
 | `mysql-flag-restore (numbered-rollback)` | 恢复库保存新版本后，原回滚编号取回旧回执，重用编号改变回滚目标时拒绝 | `mysql-flag-restore-numbered-rollback-reports` |
 | `mysql-flag-restore (rollback-missing-receipt)` | 恢复库缺少原回滚回执时，原请求执行一次新回滚，之后可重放这次结果 | `mysql-flag-restore-rollback-missing-receipt-reports` |
+| `mysql-config-restore (numbered-rollback)` | 只读工具核对配置回滚回执，客户端在重放后保持同一订阅进度 | `mysql-config-restore-numbered-rollback-reports` |
+| `mysql-config-restore (rollback-missing-receipt)` | 工具识别缺少回执，客户端在回滚实际执行时读到新版本并确认进度 | `mysql-config-restore-rollback-missing-receipt-reports` |
 
-四项开关恢复检查各自启动两套空的 MySQL 8.4 服务。夹具用各自的非 root 测试账户核对端口、数据库身份和空库状态，再运行备份、导入、SQL 和实际导出对照。失败产物包含数据库与 JVM 日志、回执和导出文件。 [本机恢复步骤](#恢复较早备份后重试开关保存)
+六项恢复检查各自启动两套空的 MySQL 8.4 服务。夹具用各自的非 root 测试账户核对端口、数据库身份和空库状态，再运行备份、导入和 SQL 对照。失败产物包含数据库与 JVM 日志，以及相应的回执、导出或订阅证据。 [开关恢复步骤](#恢复较早备份后重试开关保存) · [配置恢复步骤](#恢复后核对配置回滚与订阅)
 
 可在 Actions 用提交 SHA 打开对应的工作流运行，再查看每项作业和失败的步骤。下载失败时先核对该次运行的 `packaged-jars` 产物和构建状态。 [工作流](../../.github/workflows/ci.yml) · [GitHub 产物共享说明](https://docs.github.com/en/actions/tutorials/store-and-share-data)
 
@@ -611,13 +613,15 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 ### 恢复后如何核对待重试的回滚
 
-1. 对照备份点和原请求保存的信息。用下方工具在恢复库按精确的 `app`、`env` 和编号核对原回执、当前开关与目标版本历史。
+1. 对照备份点和原请求保存的信息。用下方工具在恢复库按精确的 `app`、`env` 和编号核对原回执、当前设置与目标版本历史。
 2. 回执确实属于原请求时，可用原编号、完整原请求和有效授权取回已保存的结果。用当前查询确认正在生效的设置。
 3. 回执缺失或无法确认归属时，先暂停这笔回滚的自动重试。核对恢复后的新设置和目标历史，确认仍需要回滚再用新编号提交。随后复核当前值、历史和使用方结果。 [编号与回执合同](WRITE_RECEIPTS.md#调用合同)
 
 #### 只读核对命令
 
-用 JDK 17 构建服务端 JAR。从仓库根目录执行下列命令，把端口、库名、编号和文件路径换成实际恢复库和原请求。JSON 文件使用当时的开关回滚请求体，`targetVersion` 为整数。保留 `app`、`env`、`name` 及当时提交的 `operator` 和 `reason`。在当前终端的私有环境中提供 `CONFIG_CENTER_READONLY_USER` 和 `CONFIG_CENTER_READONLY_PASSWORD`。为该非 root 账户授予恢复库中 `write_receipt`、`feature_flag` 和 `feature_flag_history` 的 SELECT 权限。
+用 JDK 17 构建服务端 JAR。从仓库根目录执行下列命令，把端口、库名、编号和文件路径换成实际恢复库和原请求。JSON 文件使用原回滚请求体，`targetVersion` 为整数。配置回滚使用 `key`，开关回滚使用 `name`。保留 `app`、`env` 及当时提交的 `operator` 和 `reason`。
+
+在当前终端的私有环境中提供 `CONFIG_CENTER_READONLY_USER` 和 `CONFIG_CENTER_READONLY_PASSWORD`。该非 root 账户需要恢复库的 `write_receipt` 表 SELECT 权限。查配置还需要 `config_item`、`config_item_history` 和 `config_namespace_revision` 表的 SELECT 权限，查开关则需要 `feature_flag` 和 `feature_flag_history` 表的 SELECT 权限。
 
 ```powershell
 java "-Dloader.main=com.example.configcenter.receipt.RollbackRecoveryCheck" `
@@ -625,7 +629,9 @@ java "-Dloader.main=com.example.configcenter.receipt.RollbackRecoveryCheck" `
   org.springframework.boot.loader.launch.PropertiesLauncher 3307 config_center_it rollback-42 .\original-rollback.json
 ```
 
-工具访问 loopback 上指定的 MySQL，核实只读事务后读取同一份快照。JSON 报告中的 `receipt` 是匹配的旧结果摘要，`current` 是正在生效的记录，`target` 是当前开关归属的目标历史，缺少的记录显示为 `null`。设置摘要包含版本、开关状态、灰度比例和白名单人数。通过 `database` 与 `serverUuid` 核对读取的是哪套库。
+工具访问 loopback 上指定的 MySQL，核实只读事务后读取同一份快照。JSON 报告中的 `receipt` 是匹配的旧结果摘要，`current` 是正在生效的记录，`target` 是当前对象归属的目标历史，缺少的记录显示为 `null`。通过 `database` 与 `serverUuid` 核对读取的是哪套库。
+
+开关摘要包含版本、状态、灰度比例和白名单人数。配置摘要显示各自的版本。`currentMatchesTarget` 表示配置值和说明是否都与目标一致，缺少任一记录时为 `null`。`namespaceRevision` 是这个应用环境的订阅进度。
 
 | 退出码 | 报告状态 | 如何处理 |
 | --- | --- | --- |
@@ -635,7 +641,20 @@ java "-Dloader.main=com.example.configcenter.receipt.RollbackRecoveryCheck" `
 | 2 | `INVALID_RECEIPT` | 回执不完整、损坏或版本不受支持，核查备份与恢复结果。 |
 | 1 | 命令失败 | 检查入参、数据库连接、表结构和读权限。 |
 
-状态是读取当时的证据。切库、恢复或再次写入后以新一次核对为准。 [实测记录](CURRENT_STATE.md#config-plan101--2026-12-05)
+状态是读取当时的证据。切库、恢复或再次写入后以新一次核对为准。 [开关实测](CURRENT_STATE.md#config-plan101--2026-12-05) · [配置实测](CURRENT_STATE.md#config-plan102--2026-12-05)
+
+### 恢复后核对配置回滚与订阅
+
+构建服务端和客户端 JAR 后，从仓库根目录运行。沿用开关备份演练的四个 MySQL 命令，每次各启动一对独立空库。
+
+```powershell
+python -X utf8 -B config-center-server/src/test/fixtures/config_rollback_restore.py
+python -X utf8 -B config-center-server/src/test/fixtures/config_rollback_restore.py --missing-receipt
+```
+
+第一轮的备份含原回滚回执。恢复库另存第 4 版配置后，重试原编号会取回第 3 版结果，客户端仍使用恢复库现值，订阅进度保持 5。第二轮在原回滚前备份，恢复库另存第 3 版后首次重试会执行回滚。客户端收到新版本，将进度从 4 确认到 5。随后原编号取回同一回执，进度仍为 5。
+
+打开 `target-check-before.json` 区分回执状态和当前订阅进度，再用 `client.log` 对照已确认进度与配置内容。每轮的 `backup.json` 记录该轮备份点和两套数据库的身份。 [两轮实测](CURRENT_STATE.md#config-plan102--2026-12-05)
 
 ### 配置读取与去重同时故障
 
