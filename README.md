@@ -311,7 +311,7 @@ The fixture starts a loopback H2 server, compares two historical versions after 
 
 The fixture also connects the packaged CLI and the history page to the same server. After two keys in one environment are created and updated, it rolls back one of them and compares the whole list, the two histories, and the final client cache. The batch limit ends at v3 with its original value, and the notice mode retains its v2 value. [Multi-key acceptance](docs/project/CURRENT_STATE.md#config-plan49--2026-12-03)
 
-GitHub Actions runs the fixture in headless Chromium with the server and client JARs built in `build-test`. If the browser step fails, the job uploads the available service and CLI logs and screenshots as `config-history-browser`. [CI workflow](.github/workflows/ci.yml) · [CI acceptance](docs/project/CURRENT_STATE.md#config-plan34--2026-12-02)
+GitHub Actions runs the fixture in headless Chromium in `export-and-history`, using the JARs from the same run's `build-test` job. If the browser step fails, the job uploads the available service and CLI logs and screenshots as `config-history-browser`. [CI workflow](.github/workflows/ci.yml) · [CI timing and coverage](docs/project/CURRENT_STATE.md#config-plan97--2026-12-05)
 
 ## Run the demo client
 
@@ -377,7 +377,7 @@ From the repository root, use JDK 17 and Python 3.11 or newer. On Linux or macOS
 python -B config-center-server/src/test/fixtures/standalone_cli.py --scenario config-change
 ```
 
-The walkthrough starts an isolated loopback H2 server and runs a copy of the client JAR with its own cache. One Watch session confirms revisions `1`, `2` and `3` and reads the values `10`, `20` and `10`. A fixture drops the successful v2 update response. Retrying its number recovers the v2 result. A stale write receives `409`, and the same numbered retry after rollback still returns v2 while v3 is current. The script prints the HTTP results, history, Watch confirmations and both JAR fingerprints. Server and client logs are under `target/standalone-cli-*/`. The `build-test` CI job runs the CLI smoke test and the configuration and export walkthroughs, and uploads fixture logs on failure. [Verified results](docs/project/CURRENT_STATE.md#config-plan65--2026-12-03)
+The walkthrough starts an isolated loopback H2 server and runs a copy of the client JAR with its own cache. One Watch session confirms revisions `1`, `2` and `3` and reads the values `10`, `20` and `10`. A fixture drops the successful v2 update response. Retrying its number recovers the v2 result. A stale write receives `409`, and the same numbered retry after rollback still returns v2 while v3 is current. The script prints the HTTP results, history, Watch confirmations and both JAR fingerprints. Server and client logs are under `target/standalone-cli-*/`. The `cli-recovery` CI job runs the smoke test and configuration walkthrough and uploads fixture logs on failure. [Verified results](docs/project/CURRENT_STATE.md#config-plan65--2026-12-03) · [CI jobs](docs/project/RUNBOOK.md#查看-github-ci)
 
 ### Export records with a live configuration limit
 

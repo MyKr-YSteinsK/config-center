@@ -24,6 +24,65 @@ jobs:
       - name: Build & Test
         run: ./mvnw -q -B clean verify
 
+      - name: Verify exporter recovery and restart after real Watch HTTP 500 replies
+        run: ./mvnw -q -B -pl config-center-server -Dtest=ConfigWatchExport500Scenario test
+
+      - name: Upload the packaged server and client JARs
+        uses: actions/upload-artifact@v6
+        with:
+          name: packaged-jars
+          path: |
+            config-center-server/target/config-center-server-1.0.0.jar
+            config-center-client/target/config-center-client-1.0.0.jar
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Upload Watch 500 fixture logs
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: watch-export-500-logs
+          path: |
+            config-center-server/target/watch-export-500-*/*.log
+          if-no-files-found: ignore
+
+      # 即使构建失败，也尽量把测试报告和覆盖率报告带出来，方便回看。
+      - name: Upload surefire reports
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: surefire-reports
+          path: |
+            **/target/surefire-reports/*
+
+      - name: Upload jacoco reports
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: jacoco-report
+          path: |
+            **/target/site/jacoco/*
+
+  cli-recovery:
+    needs: build-test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Download the packaged server and client JARs
+        uses: actions/download-artifact@v8
+        with:
+          name: packaged-jars
+
       - name: Smoke-test the standalone CLI JAR
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py
 
@@ -49,21 +108,6 @@ jobs:
       - name: Verify independent and shared destinations for parallel exports
         run: python3 -B config-center-server/src/test/fixtures/export_parallel.py
 
-      - name: Verify environment isolation for live and file exports
-        run: python3 -B config-center-server/src/test/fixtures/export_environments.py
-
-      - name: Verify per-environment deduplication in live and file exports
-        run: python3 -B config-center-server/src/test/fixtures/export_environment_flags.py
-
-      - name: Verify flag receipts across environments, after rollback and on number reuse
-        run: python3 -B config-center-server/src/test/fixtures/export_environment_flags.py --numbered
-
-      - name: Verify concurrent flag receipts and the resulting export files
-        run: python3 -B config-center-server/src/test/fixtures/export_flag_receipt_race.py
-
-      - name: Verify flag saves and exports when the caller disconnects
-        run: python3 -B config-center-server/src/test/fixtures/export_flag_write_disconnect.py
-
       - name: Verify the exporter reports a closed result pipe to stderr
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-closed-output
 
@@ -73,18 +117,6 @@ jobs:
       - name: Verify the export limit remains consistent across a batch
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-limit-switch
 
-      - name: Verify limit and flag changes before an export evaluation retry
-        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-retry-switch
-
-      - name: Verify exports while feature requests pause and after they recover
-        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-breaker-recovery
-
-      - name: Verify combined export outage with flag evaluation restored first
-        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-flag-first
-
-      - name: Verify combined export outage with configuration reads restored first
-        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-config-first
-
       - name: Verify exports during a configuration read outage and recovery
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-recovery
 
@@ -93,15 +125,6 @@ jobs:
 
       - name: Verify matching and mismatched 304 replies during export startup
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-startup-304
-
-      - name: Verify exporter recovery and restart after real Watch HTTP 500 replies
-        run: ./mvnw -q -B -pl config-center-server -Dtest=ConfigWatchExport500Scenario test
-
-      - name: Verify feature rollout and rollback on exported records
-        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-rollout
-
-      - name: Run the interview demo against the packaged service and exporter
-        run: python3 -X utf8 -B config-center-server/src/test/fixtures/interview_demo.py
 
       - name: Verify Watch rejection reasons and CLI trace IDs
         run: python3 -B config-center-server/src/test/fixtures/watch_rate_limit.py --check-cli
@@ -117,6 +140,71 @@ jobs:
           path: |
             target/standalone-cli-*/*.log
             target/export-parallel-*/**/*.log
+            target/cli-response-body-*/*/client.log
+            target/cli-response-body-*/*/requests.json
+            target/watch-limit-*/*.log
+            target/watch-capacity-*/*.log
+          if-no-files-found: ignore
+
+  export-and-history:
+    needs: build-test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Download the packaged server and client JARs
+        uses: actions/download-artifact@v8
+        with:
+          name: packaged-jars
+
+      - name: Verify environment isolation for live and file exports
+        run: python3 -B config-center-server/src/test/fixtures/export_environments.py
+
+      - name: Verify per-environment deduplication in live and file exports
+        run: python3 -B config-center-server/src/test/fixtures/export_environment_flags.py
+
+      - name: Verify flag receipts across environments, after rollback and on number reuse
+        run: python3 -B config-center-server/src/test/fixtures/export_environment_flags.py --numbered
+
+      - name: Verify concurrent flag receipts and the resulting export files
+        run: python3 -B config-center-server/src/test/fixtures/export_flag_receipt_race.py
+
+      - name: Verify flag saves and exports when the caller disconnects
+        run: python3 -B config-center-server/src/test/fixtures/export_flag_write_disconnect.py
+
+      - name: Verify limit and flag changes before an export evaluation retry
+        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-retry-switch
+
+      - name: Verify exports while feature requests pause and after they recover
+        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-breaker-recovery
+
+      - name: Verify combined export outage with flag evaluation restored first
+        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-flag-first
+
+      - name: Verify combined export outage with configuration reads restored first
+        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-config-first
+
+      - name: Verify feature rollout and rollback on exported records
+        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-rollout
+
+      - name: Run the interview demo against the packaged service and exporter
+        run: python3 -X utf8 -B config-center-server/src/test/fixtures/interview_demo.py
+
+      - name: Upload export fixture logs
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: export-cli-logs
+          path: |
+            target/standalone-cli-*/*.log
             target/export-environments-*/**/*.log
             target/export-environment-flags-*/**/*.log
             target/export-flag-receipt-race-*/*.log
@@ -126,11 +214,6 @@ jobs:
             target/export-flag-write-disconnect-*/*.json
             target/export-flag-write-disconnect-*/*.jsonl
             target/interview-demo-*/*.log
-            target/cli-response-body-*/*/client.log
-            target/cli-response-body-*/*/requests.json
-            target/watch-limit-*/*.log
-            target/watch-capacity-*/*.log
-            config-center-server/target/watch-export-500-*/*.log
           if-no-files-found: ignore
 
       - name: Verify the configuration history page in Chromium
@@ -163,23 +246,6 @@ jobs:
             target/config-history-*/*.log
             target/config-history-*/*.png
           if-no-files-found: ignore
-
-      # 即使构建失败，也尽量把测试报告和覆盖率报告带出来，方便回看。
-      - name: Upload surefire reports
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: surefire-reports
-          path: |
-            **/target/surefire-reports/*
-
-      - name: Upload jacoco reports
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: jacoco-report
-          path: |
-            **/target/site/jacoco/*
 
   mysql-integration:
     runs-on: ubuntu-latest

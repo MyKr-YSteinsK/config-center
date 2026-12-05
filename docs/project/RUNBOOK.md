@@ -23,7 +23,20 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 | 只验证服务端 | `.\mvnw.cmd -q -B -pl config-center-server test` |
 | 只验证客户端 | `.\mvnw.cmd -q -B -pl config-center-client test` |
 | 验证持久层 | 启动独立 `config_center_it` 后运行 `.\mvnw.cmd -q -B -Pmysql-it verify`，结果在服务端 `target/failsafe-reports/` |
-| 验证候选提交的远端环境 | [Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) 以 SHA 查询 `build-test` 和 `mysql-integration` |
+| 验证候选提交的远端环境 | [Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) 以 SHA 核对同一次运行的四项作业 |
+
+### 查看 GitHub CI
+
+`build-test` 运行两模块 Maven 验证和 Watch 500 恢复专项，交付本次构建的两个 JAR，以及 Surefire 和 JaCoCo 报告。构建成功后，`cli-recovery` 与 `export-and-history` 分别下载同次运行的 JAR 并并行执行。MySQL 作业从工作流开始就独立运行。
+
+| 作业 | 主要验收 | 失败时查看的产物 |
+| --- | --- | --- |
+| `build-test` | 服务端 H2、客户端单测、真实 Watch 500 | `watch-export-500-logs` 及 Maven 测试报告 |
+| `cli-recovery` | CLI 启动、缓存、订阅、配置恢复和文件输出 | `standalone-cli-logs` |
+| `export-and-history` | 环境隔离、开关、回执、面试流程与 Chromium 历史页 | `export-cli-logs`、`config-history-browser` |
+| `mysql-integration` | MySQL 一致性、迁移、重启和恢复 | `mysql-integration-reports` |
+
+可在 Actions 用提交 SHA 打开对应的工作流运行，再查看每项作业和失败的步骤。下载失败时先核对该次运行的 `packaged-jars` 产物和构建状态。 [工作流](../../.github/workflows/ci.yml) · [GitHub 产物共享说明](https://docs.github.com/en/actions/tutorials/store-and-share-data)
 
 若 MySQL CI 在 Maven Wrapper 下载时失败，先看 `Verify MySQL integration` 的第一条错误。即使 Maven 尚未创建 `target/`，失败步骤也会创建目录并将容器的两条输出流保存到 `config-center-server/target/mysql-service.log`，可从 `mysql-integration-reports` 产物取回。容器日志能确认数据库是否就绪，Wrapper 的下载错误仍以 Maven 步骤为准。 [故障现场](https://github.com/MyKr-YSteinsK/config-center/actions/runs/46714830283/job/142883934773) · [修复验收](https://github.com/MyKr-YSteinsK/config-center/issues/22)
 
@@ -52,7 +65,7 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 java -jar config-center-client/target/config-center-client-1.0.0.jar --demo.baseUrl=http://127.0.0.1:8080 --demo.watch.enabled=false
 ```
 
-配合已经构建的两个 JAR，从项目根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py`。夹具启动一个临时 loopback H2 服务，从检出目录外两次运行复制出的 CLI。第一次根地址读取返回 200。夹具向隔离缓存加入一个类型错误的无关条目，第二次读取核对原条目的 304、旗标评估和进程退出。随后通过只接收指定编码路径前缀的 loopback 代理运行一次 CLI，核对配置、Watch、补读和旗标求值。日志和隔离缓存位于 `target/standalone-cli-*/`。GitHub CI 的 `build-test` 也执行这项检查。
+配合已经构建的两个 JAR，从项目根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py`。夹具启动一个临时 loopback H2 服务，从检出目录外两次运行复制出的 CLI。第一次根地址读取返回 200。夹具向隔离缓存加入一个类型错误的无关条目，第二次读取核对原条目的 304、旗标评估和进程退出。随后通过只接收指定编码路径前缀的 loopback 代理运行一次 CLI，核对配置、Watch、补读和旗标求值。日志和隔离缓存位于 `target/standalone-cli-*/`。GitHub CI 的 `cli-recovery` 也执行这项检查。
 
 同一个应用环境里保存多项配置时，Watch 的 revision 记录整组发生了几次配置变更，历史页的版本号按每个键单独递增。README 的浏览器验收会在同一隔离 H2 中同时启用 CLI，通过创建、更新和单键回滚核对整组 revision 1 到 5。日志位于 `target/config-history-*/server.log` 和 `target/config-history-*/client-multi-key.log`。 [浏览器验收入口](../../README.md#browse-configuration-history) · [Plan49 实测](CURRENT_STATE.md#config-plan49--2026-12-03)
 

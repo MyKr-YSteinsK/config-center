@@ -1,5 +1,11 @@
 # 当前状态
 
+## Config-Plan97 · 2026-12-05
+
+审查基线 `d8aa014b2ab85acf45377bb15b1722895f0753c9`。以工作流创建至成功结束的时间计，改动前三次同工作流运行分别为 10 分 03 秒、10 分 56 秒、11 分 06 秒。原构建作业的中位耗时为 10 分 52 秒，MySQL 作业为 5 分 19 秒。H2 侧最慢的三个步骤是 Maven 构建与测试（54 秒）、开关回执和回滚（48 秒）、保存断线对照（41 秒）。打包后的实包及浏览器检查分别按约 261 秒和 286 秒分成两组，估算采用各步骤的中位数。 [基线运行一](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47386598394) · [基线运行二](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47390004613) · [基线运行三](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47496951561)
+
+`build-test` 构建一次并交付两个 JAR，保留 Maven 回归与 Watch 500 专项。两组实包检查 `cli-recovery` 和 `export-and-history` 使用同次运行的包并行执行。解析工作流前后确认原 H2 路径的 30 条命令逐条一致，MySQL 作业配置一致。浏览器失败条件、测试报告和所有原失败日志路径均保留。 [作业与日志入口](RUNBOOK.md#查看-github-ci)
+
 ## Config-Plan96 · 2026-12-05
 
 审查基线 `6cb5cfca901703b795d429181e3af267ac667ae2`。面试手册新增两种备份恢复结果的对照。用 JDK 17 重新构建两个 JAR，执行手册的两条命令，各自启动一对独立的 MySQL 8.0.46 空库，两次均退出 0。 [现场讲解](INTERVIEW.md#演示恢复备份后的两种重试结果)
