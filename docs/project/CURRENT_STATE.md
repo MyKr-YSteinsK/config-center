@@ -6,6 +6,10 @@
 
 `build-test` 构建一次并交付两个 JAR，保留 Maven 回归与 Watch 500 专项。两组实包检查 `cli-recovery` 和 `export-and-history` 使用同次运行的包并行执行。解析工作流前后确认原 H2 路径的 30 条命令逐条一致，MySQL 作业配置一致。浏览器失败条件、测试报告和所有原失败日志路径均保留。 [作业与日志入口](RUNBOOK.md#查看-github-ci)
 
+工作流变更提交 `417b7abc8aa033ba4f9e65264281277a183a43f6` 的实跑为 6 分 38 秒，比基线中位数少 4 分 18 秒（39%）。四项作业实际耗时分别为 `build-test` 106 秒、`cli-recovery` 251 秒、`export-and-history` 286 秒、`mysql-integration` 291 秒。两组实包作业有 251 秒重叠，日志中的两个 JAR 的 SHA-256 各自相同。作业耗时之和为 15 分 34 秒，基线中位数为 16 分 22 秒。 [并行实跑](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47498765175)
+
+四项均一次通过，逐条确认了原 H2 路径的 30 条命令与 MySQL 的 5 条正常验收命令。浏览器历史页、Surefire 和 JaCoCo 均有成功步骤，失败日志的上传条件通过工作流对照核验。本机通过 118 项服务端、139 项客户端和 2 项 Watch 500 专项。原始运行数据与计时对照保存在 Git 忽略目录 `docs/delete/Config-Plan97/`。
+
 ## Config-Plan96 · 2026-12-05
 
 审查基线 `6cb5cfca901703b795d429181e3af267ac667ae2`。面试手册新增两种备份恢复结果的对照。用 JDK 17 重新构建两个 JAR，执行手册的两条命令，各自启动一对独立的 MySQL 8.0.46 空库，两次均退出 0。 [现场讲解](INTERVIEW.md#演示恢复备份后的两种重试结果)
