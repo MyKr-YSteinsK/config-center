@@ -80,6 +80,41 @@ class RollbackRecoveryCheckTest {
         assertThat(RollbackRecoveryCheck.inspectFlagReceipt(stored, flag).status()).isEqualTo(DIFFERENT_REQUEST);
     }
 
+    @Test
+    void batchKeepsMixedRequestTypesAndRepeatedNumbersInInputOrder() throws Exception {
+        var config = REQUEST.replace("\"name\"", "\"key\"").replace("\"dev\"", "\"qa\"");
+        var lookups = RollbackRecoveryCheck.parseBatch("""
+                [
+                  {"number":"rollback-1","request":%s},
+                  {"number":"rollback-1","request":%s},
+                  {"number":"rollback-2","request":%s}
+                ]
+                """.formatted(config, REQUEST, config));
+        assertThat(lookups).containsExactly(
+                new RollbackRecoveryCheck.Lookup("rollback-1", RollbackRecoveryCheck.parseRequest(config)),
+                new RollbackRecoveryCheck.Lookup("rollback-1", RollbackRecoveryCheck.parseRequest(REQUEST)),
+                new RollbackRecoveryCheck.Lookup("rollback-2", RollbackRecoveryCheck.parseRequest(config)));
+    }
+
+    @Test
+    void invalidBatchMemberIdentifiesItsPositionWithoutEchoingPrivateInput() {
+        assertThatThrownBy(() -> RollbackRecoveryCheck.parseBatch("[]"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> RollbackRecoveryCheck.parseBatch("""
+                [
+                  {"number":"valid","request":%s},
+                  {"number":"invalid number","request":%s}
+                ]
+                """.formatted(REQUEST, REQUEST)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Invalid rollback request at batch entry 2.");
+        assertThatThrownBy(() -> RollbackRecoveryCheck.parseBatch("""
+                [{"number":"valid","request":%s,"extra":"private-note"}]
+                """.formatted(REQUEST)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Invalid rollback request at batch entry 1.");
+    }
+
     private static WriteReceiptStore.Stored receipt(WriteIntent intent, String snapshot) {
         return new WriteReceiptStore.Stored(intent.operation().name(), WriteIntent.VERSION, intent.digest(),
                 WriteReceiptCodec.VERSION, snapshot);

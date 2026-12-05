@@ -13,13 +13,16 @@ from standalone_cli import (CACHE_FILE, CLIENT_JAR, FEATURES, USER, config_value
                             wait_for_confirmed_round)
 from write_chain_comparison import stored_rows
 from write_outcome import CONFIGS, JAR, ROOT, MysqlReadback
-from write_receipt_restore import check_database_pair, ci_restore_environments, launch, recovery_report, write_json
+from write_receipt_restore import (check_database_pair, ci_restore_environments, launch, recovery_report,
+                                   run_recovery_check, write_json)
 
 
 SCOPE = {"app": "config-rollback-restore", "env": "dev"}
 FIRST_DESCRIPTION = "synthetic-original-limit"
 LOCAL_DESCRIPTION = "synthetic-after-restore-limit"
 ROLLBACK = {"key": LIMIT, "targetVersion": 1, "operator": "restore-fixture", "reason": "Restore the original limit"}
+FLAG_ROLLBACK = {"name": "smoke-feature", "targetVersion": 1, "reason": "Preserve the fixture flag"}
+FLAG_NUMBER = "restore-fixture-flag-rollback"
 BEFORE_ROLLBACK = [(2, "20"), (1, "10")]
 AFTER_ROLLBACK = [(3, "10"), *BEFORE_ROLLBACK]
 WATCH_TIMEOUT = 20
@@ -69,6 +72,18 @@ def exercise(run, source, source_env, target, target_env, *, missing_receipt, ci
     checkpoint_revision = checkpoint_version + 1  # The other configuration key has one write.
     dump = run / f"config-rollback-v{checkpoint_version}.sql"
 
+    flag_request = {**SCOPE, **FLAG_ROLLBACK}
+    flag_report = {"database": "config_center_it", "serverUuid": target_id["server_uuid"], **SCOPE,
+                   "name": FLAG_ROLLBACK["name"], "number": FLAG_NUMBER, "targetVersion": 1,
+                   "status": "MATCHING_RECEIPT",
+                   "receipt": {"version": 2, "enabled": True, "rolloutPercentage": 0, "allowlistCount": 1}}
+    flag_report["current"] = flag_report["receipt"]
+    flag_report["target"] = {**flag_report["receipt"], "version": 1}
+    lookups = [{"number": number, "request": {**SCOPE, **ROLLBACK}},
+               {"number": FLAG_NUMBER, "request": flag_request},
+               {"number": FLAG_NUMBER, "request": {**flag_request, "reason": "Different request"}},
+               {"number": FLAG_NUMBER, "request": {**flag_request, "env": "qa"}}]
+
     def read_report(stage, status, current_version, revision, receipt_version, matches_target, *, intent=ROLLBACK):
         report = recovery_report(run, stage, jars.java, target_env, target_id["port"], number,
                                  {**SCOPE, **intent}, status)
@@ -78,6 +93,19 @@ def exercise(run, source, source_env, target, target_env, *, missing_receipt, ci
                           "current": {"version": current_version}, "target": {"version": 1},
                           "namespaceRevision": revision, "currentMatchesTarget": matches_target}, report
         print(f"{stage}: {status}, config v{current_version}, target v1, namespace revision {revision}.", flush=True)
+        return report
+
+    def check_batch(stage, requests, reports):
+        path = run / f"{stage}-input.json"
+        write_json(path, requests)
+        matched = sum(report["status"] == "MATCHING_RECEIPT" for report in reports)
+        needs_review = len(reports) - matched
+        args = ["--batch", str(target_id["port"]), "config_center_it", str(path)]
+        report = run_recovery_check(run, stage, jars.java, target_env, args, 2 if needs_review else 0)
+        assert report == {"total": len(reports), "matched": matched,
+                          "needsReview": needs_review, "reports": reports}, report
+        print(f"{stage}: matched={matched}, needsReview={needs_review}, "
+              f"statuses={[item['status'] for item in reports]}.", flush=True)
 
     with launch(jars, JAR, source_env, source_id, "source-server") as source_port:
         save = partial(sender, source_port)
@@ -85,16 +113,19 @@ def exercise(run, source, source_env, target, target_env, *, missing_receipt, ci
         assert config_value(save(CONFIGS, key=MODE, value="normal").expect()) == (1, "normal")
         assert config_value(save(CONFIGS, key=LIMIT, value="20", expectedVersion=1).expect()) == (2, "20")
         save(FEATURES, name="smoke-feature", enabled=True, rolloutPercentage=0, allowlist=[USER]).expect()
+        flag_reply = save(FEATURES + "/rollback", number=FLAG_NUMBER, **FLAG_ROLLBACK)
+        assert flag_reply.expect()["version"] == 2 and flag_reply.replayed == "false", flag_reply
         if not missing_receipt:
             original = rollback(run, save, "source-rollback", number, replayed="false", version=3)
         checkpoint = capture(run, "backup-point", source_port, source, checkpoint_history, checkpoint_revision)
-        assert len(checkpoint["tables"]["write_receipt"]) == int(not missing_receipt)
+        assert len(checkpoint["tables"]["write_receipt"]) == 1 + int(not missing_receipt)
         backup(source, dump)
         backup_sha = hashlib.sha256(dump.read_bytes()).hexdigest()
         if missing_receipt:
             original = rollback(run, save, "source-rollback", number, replayed="false", version=3)
         source_after = capture(run, "source-after-rollback", source_port, source, AFTER_ROLLBACK, 4)
-        assert json.loads(source_after["tables"]["write_receipt"][0]["result_json"]) == original
+        original_receipt, = (row for row in source_after["tables"]["write_receipt"] if row["operation"] == "CONFIG_ROLLBACK")
+        assert json.loads(original_receipt["result_json"]) == original
 
         assert target.select("SHOW TABLES") == []
         assert hashlib.sha256(dump.read_bytes()).hexdigest() == backup_sha
@@ -113,11 +144,15 @@ def exercise(run, source, source_env, target, target_env, *, missing_receipt, ci
             assert config_value(updated) == (current_version, "30"), updated
             current_history = [(current_version, "30"), *checkpoint_history]
             before = capture(run, "target-before-lookup", port, target, current_history, current_revision)
-            read_report("target-check-before", "NO_RECEIPT" if missing_receipt else "MATCHING_RECEIPT",
-                        current_version, current_revision, None if missing_receipt else 3, False)
+            config_report = read_report("target-check-before", "NO_RECEIPT" if missing_receipt else "MATCHING_RECEIPT",
+                                        current_version, current_revision, None if missing_receipt else 3, False)
             if not missing_receipt:
                 read_report("target-check-other-intent", "DIFFERENT_REQUEST", current_version, current_revision,
                             None, False, intent={**ROLLBACK, "reason": "Different request"})
+            different_flag = {**flag_report, "status": "DIFFERENT_REQUEST", "receipt": None}
+            missing_flag = {**flag_report, "env": "qa", "status": "NO_RECEIPT",
+                            "receipt": None, "current": None, "target": None}
+            check_batch("target-batch-mixed", lookups, [config_report, flag_report, different_flag, missing_flag])
             assert capture(run, "target-after-lookup", port, target, current_history, current_revision) == before
 
             rounds = 3 if missing_receipt else 2
@@ -157,8 +192,23 @@ def exercise(run, source, source_env, target, target_env, *, missing_receipt, ci
             assert capture(run, "target-after-replay", port, target, current_history, current_revision) == replay_state
             print(f"CLI stayed at namespace revision {current_revision} after replay, with identical cached rows.", flush=True)
             if missing_receipt:
-                read_report("target-check-after", "MATCHING_RECEIPT", current_version, current_revision,
-                            current_version, True)
+                config_report = read_report("target-check-after", "MATCHING_RECEIPT", current_version, current_revision,
+                                            current_version, True)
+            check_batch("target-batch-matched", lookups[:2], [config_report, flag_report])
+            assert stored_rows(target) == replay_state["tables"]
+            if missing_receipt:
+                # Damage the version of one synthetic receipt, then check that a mixed report still completes.
+                flag_receipt, = (row for row in replay_state["tables"]["write_receipt"]
+                                 if row["operation"] == "FEATURE_ROLLBACK")
+                row_id, version = int(flag_receipt["id"]), int(flag_receipt["snapshot_version"])
+                target.select(f"UPDATE write_receipt SET snapshot_version={version + 1} WHERE id={row_id}")
+                try:
+                    damaged = stored_rows(target)
+                    invalid_flag = {**flag_report, "status": "INVALID_RECEIPT", "receipt": None}
+                    check_batch("target-batch-invalid", lookups[:2], [config_report, invalid_flag])
+                    assert stored_rows(target) == damaged
+                finally:
+                    target.select(f"UPDATE write_receipt SET snapshot_version={version} WHERE id={row_id}")
                 assert stored_rows(target) == replay_state["tables"]
         assert capture(run, "source-final", source_port, source, AFTER_ROLLBACK, 4) == source_after
 

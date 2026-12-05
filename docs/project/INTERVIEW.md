@@ -80,3 +80,5 @@ python -X utf8 -B config-center-server/src/test/fixtures/export_flag_receipt_res
 重发请求之前，先并排展示两轮的 `target-check-before.json`。读出旧结果版本、当前版本和目标历史，再解释为什么缺少回执的一轮需要先确认。 [只读核对命令](RUNBOOK.md#只读核对命令)
 
 配置回滚可补看客户端的订阅进度。有回执的一轮，报告同时显示回执第 3 版、当前第 4 版和命名空间进度 5。缺少回执的一轮，回滚真正落库后，`client.log` 记录客户端从进度 4 确认到 5。并排展示 `target-replay.json` 和当前读回，说明调用方取旧结果与客户端接收变更各有自己的证据。 [配置恢复演示](RUNBOOK.md#恢复后核对配置回滚与订阅)
+
+现场有多条待核对的回滚时，打开同一恢复库的 `target-batch-mixed.json`。配置和开关结果按清单顺序排列。用同编号但修改理由的记录、换环境的记录，说明为什么报告会把它们留给人工确认。 [批量报告入口](RUNBOOK.md#批量只读核对)

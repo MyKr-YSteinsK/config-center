@@ -86,17 +86,22 @@ def check_database_pair(run, source, source_env, target, target_env, *, ci_mysql
 def recovery_report(run, stage, java, environment, port, number, body, expected_status):
     path = run / f"{stage}-request.json"
     write_json(path, body)
+    report = run_recovery_check(run, stage, java, environment, [str(port), "config_center_it", number, str(path)],
+                                0 if expected_status == "MATCHING_RECEIPT" else 2)
+    assert report["status"] == expected_status, (stage, report)
+    return report
+
+
+def run_recovery_check(run, stage, java, environment, arguments, expected_exit):
     command = [str(java), "-Dloader.main=com.example.configcenter.receipt.RollbackRecoveryCheck",
-               "-cp", str(JAR), "org.springframework.boot.loader.launch.PropertiesLauncher",
-               str(port), "config_center_it", number, str(path)]
+               "-cp", str(JAR), "org.springframework.boot.loader.launch.PropertiesLauncher", *arguments]
     env = {**environment, "CONFIG_CENTER_READONLY_USER": environment["CONFIG_CENTER_DB_USERNAME"],
            "CONFIG_CENTER_READONLY_PASSWORD": environment["CONFIG_CENTER_DB_PASSWORD"]}
     checked = subprocess.run(command, cwd=run, env=env, capture_output=True, encoding="utf-8", timeout=30)
     (run / f"{stage}.log").write_text(checked.stderr, encoding="utf-8")
-    assert checked.returncode == (0 if expected_status == "MATCHING_RECEIPT" else 2), (stage, checked.returncode)
+    assert checked.returncode == expected_exit, (stage, checked.returncode)
     report = json.loads(checked.stdout)
     write_json(run / f"{stage}.json", report)
-    assert report["status"] == expected_status, (stage, report)
     return report
 
 

@@ -643,6 +643,27 @@ java "-Dloader.main=com.example.configcenter.receipt.RollbackRecoveryCheck" `
 
 状态是读取当时的证据。切库、恢复或再次写入后以新一次核对为准。 [开关实测](CURRENT_STATE.md#config-plan101--2026-12-05) · [配置实测](CURRENT_STATE.md#config-plan102--2026-12-05)
 
+#### 批量只读核对
+
+同一套恢复库有多笔待核对请求时，把原编号和原请求体成对写入一个 JSON 数组。配置、开关和不同的 `app`、`env` 可放在同一份清单里。原请求中的 `operator` 和 `reason` 也随请求一同保留。
+
+```json
+[
+  {"number":"config-42","request":{"app":"demo","env":"dev","key":"batch.limit","targetVersion":1}},
+  {"number":"flag-51","request":{"app":"demo","env":"dev","name":"export-dedupe","targetVersion":2}}
+]
+```
+
+沿用单条命令的 JAR 和账户。混合清单需要该账户拥有两类对象对应表的 SELECT 权限。
+
+```powershell
+java "-Dloader.main=com.example.configcenter.receipt.RollbackRecoveryCheck" `
+  -cp config-center-server/target/config-center-server-1.0.0.jar `
+  org.springframework.boot.loader.launch.PropertiesLauncher --batch 3307 config_center_it .\pending-rollbacks.json
+```
+
+整份清单先完成格式校验，再从同一个只读数据库快照查询。`reports` 按输入顺序逐条给出与单条命令相同的结果，包括重复编号。`total`、`matched` 和 `needsReview` 分别统计总数、回执匹配数和需人工确认数。全部匹配时退出码为 0，至少一条需要确认时仍会输出完整报告，退出码为 2。输入校验或数据库读取失败时退出码为 1，报告只在全部查询成功后输出。可解析清单中的无效条目会给出序号，从 1 开始。 [批量实测](CURRENT_STATE.md#config-plan103--2026-12-05)
+
 ### 恢复后核对配置回滚与订阅
 
 构建服务端和客户端 JAR 后，从仓库根目录运行。沿用开关备份演练的四个 MySQL 命令，每次各启动一对独立空库。

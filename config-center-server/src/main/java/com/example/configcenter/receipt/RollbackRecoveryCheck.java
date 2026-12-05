@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import jakarta.validation.Validation;
+import jakarta.validation.Validator;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
@@ -22,6 +23,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -31,9 +33,10 @@ import java.util.regex.Pattern;
 
 import static org.springframework.dao.support.DataAccessUtils.singleResult;
 
-/** Local operator command for inspecting an original rollback without submitting it. */
+/** Local operator command for inspecting original rollbacks without submitting them. */
 public final class RollbackRecoveryCheck {
     private static final String USAGE = "Arguments: <MySQL port> <database> <Idempotency-Key> <original rollback JSON file>";
+    private static final String BATCH_USAGE = "Batch arguments: --batch <MySQL port> <database> <JSON file of number/request pairs>";
     private static final String USER = "CONFIG_CENTER_READONLY_USER";
     private static final String PASSWORD = "CONFIG_CENTER_READONLY_PASSWORD";
     private static final Pattern DATABASE = Pattern.compile("[A-Za-z0-9_]{1,64}");
@@ -49,6 +52,7 @@ public final class RollbackRecoveryCheck {
     public static void main(String[] args) {
         if (args.length == 1 && "--help".equals(args[0])) {
             System.out.println(USAGE);
+            System.out.println(BATCH_USAGE);
             System.out.println("Use key for a configuration rollback or name for a feature flag rollback.");
             System.out.println("Use a non-root MySQL reader via " + USER + " and " + PASSWORD + ".");
             return;
@@ -58,17 +62,26 @@ public final class RollbackRecoveryCheck {
         Options options;
         try {
             options = options(args, System.getenv());
+        } catch (InvalidBatchEntry invalid) {
+            System.err.println(invalid.getMessage());
+            System.exit(1);
+            return;
         } catch (IOException | IllegalArgumentException failure) {
-            System.err.println(USAGE + ". Supply a valid request file and the non-root reader credentials.");
+            System.err.println("Supply valid arguments, a request file and non-root reader credentials.");
+            System.err.println(USAGE);
+            System.err.println(BATCH_USAGE);
             System.exit(1);
             return;
         }
 
         try {
-            Report report = read(options);
-            System.out.write(JSON.writeValueAsBytes(report));
+            List<Report> reports = read(options);
+            int matched = (int) reports.stream().filter(item -> item.status() == Status.MATCHING_RECEIPT).count();
+            int needsReview = reports.size() - matched;
+            Object result = options.batch() ? new BatchReport(reports.size(), matched, needsReview, reports) : reports.get(0);
+            System.out.write(JSON.writeValueAsBytes(result));
             System.out.println();
-            if (report.status() != Status.MATCHING_RECEIPT) {
+            if (needsReview != 0) {
                 System.exit(2);
             }
         } catch (SQLException failure) {
@@ -82,20 +95,61 @@ public final class RollbackRecoveryCheck {
     }
 
     private static Options options(String[] args, Map<String, String> environment) throws IOException {
-        if (args.length != 4 || !DATABASE.matcher(args[1]).matches() || !KEY.matcher(args[2]).matches()) {
+        if (args.length != 4) {
             throw new IllegalArgumentException("Invalid arguments");
         }
-        int port = Integer.parseInt(args[0]);
+        boolean batch = "--batch".equals(args[0]);
+        int port = Integer.parseInt(batch ? args[1] : args[0]);
+        String database = batch ? args[2] : args[1];
         String user = environment.getOrDefault(USER, "");
         String password = environment.getOrDefault(PASSWORD, "");
-        if (port < 1 || port > 65535 || user.isBlank() || "root".equalsIgnoreCase(user) || password.isEmpty()) {
-            throw new IllegalArgumentException("Invalid port or reader credentials");
+        if (port < 1 || port > 65535 || !DATABASE.matcher(database).matches()
+                || user.isBlank() || "root".equalsIgnoreCase(user) || password.isEmpty()) {
+            throw new IllegalArgumentException("Invalid database, port or reader credentials");
         }
-        return new Options(port, args[1], user, password, args[2], parseRequest(Files.readString(Path.of(args[3]))));
+        String content = Files.readString(Path.of(args[3]));
+        List<Lookup> lookups = batch ? parseBatch(content) : List.of(new Lookup(number(args[2]), parseRequest(content)));
+        return new Options(port, database, user, password, batch, lookups);
+    }
+
+    private static String number(String number) {
+        if (!KEY.matcher(number).matches()) {
+            throw new IllegalArgumentException("Invalid request number");
+        }
+        return number;
+    }
+
+    static List<Lookup> parseBatch(String content) throws IOException {
+        JsonNode batch = JSON.readTree(content);
+        if (batch == null || !batch.isArray() || batch.isEmpty()) {
+            throw new IllegalArgumentException("Expected a non-empty array of rollback requests");
+        }
+        var lookups = new ArrayList<Lookup>(batch.size());
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            for (JsonNode entry : batch) {
+                try {
+                    if (!entry.isObject() || entry.size() != 2 || !entry.path("number").isTextual()
+                            || !entry.has("request")) {
+                        throw new IllegalArgumentException("Expected number and request");
+                    }
+                    lookups.add(new Lookup(number(entry.get("number").textValue()), parseRequest(entry.get("request"), validator)));
+                } catch (IOException | IllegalArgumentException invalid) {
+                    throw new InvalidBatchEntry(lookups.size() + 1);
+                }
+            }
+        }
+        return List.copyOf(lookups);
     }
 
     static Request parseRequest(String content) throws IOException {
         JsonNode request = JSON.readTree(content);
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            return parseRequest(request, factory.getValidator());
+        }
+    }
+
+    private static Request parseRequest(JsonNode request, Validator validator) throws IOException {
         if (request == null || !request.isObject() || !request.path("targetVersion").isIntegralNumber()
                 || !request.path("targetVersion").canConvertToLong()) {
             throw new IllegalArgumentException("Expected a rollback request with an integer target version");
@@ -111,31 +165,28 @@ public final class RollbackRecoveryCheck {
             }
         }
         if (config) {
-            var body = validatedBody(request, RollbackConfigRequest.class);
+            var body = validatedBody(request, RollbackConfigRequest.class, validator);
             return new Request(WriteIntent.of(body), body.getTargetVersion());
         }
-        var body = validatedBody(request, RollbackFeatureRequest.class);
+        var body = validatedBody(request, RollbackFeatureRequest.class, validator);
         return new Request(WriteIntent.of(body), body.getTargetVersion());
     }
 
-    private static <T> T validatedBody(JsonNode request, Class<T> type) throws IOException {
+    private static <T> T validatedBody(JsonNode request, Class<T> type, Validator validator) throws IOException {
         T body = JSON.treeToValue(request, type);
-        try (var factory = Validation.buildDefaultValidatorFactory()) {
-            if (!factory.getValidator().validate(body).isEmpty()) {
-                throw new IllegalArgumentException("Invalid rollback request");
-            }
+        if (!validator.validate(body).isEmpty()) {
+            throw new IllegalArgumentException("Invalid rollback request");
         }
         return body;
     }
 
-    private static Report read(Options options) throws SQLException {
+    private static List<Report> read(Options options) throws SQLException {
         Properties properties = new Properties();
         properties.setProperty("user", options.user());
         properties.setProperty("password", options.password());
         properties.setProperty("connectTimeout", "5000");
         properties.setProperty("socketTimeout", "8000");
         properties.setProperty("readOnlyPropagatesToServer", "true");
-        var intent = options.request().intent();
         String url = "jdbc:mysql://127.0.0.1:" + options.port() + "/" + options.database();
         try (Connection connection = DriverManager.getConnection(url, properties)) {
             connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
@@ -149,17 +200,24 @@ public final class RollbackRecoveryCheck {
                     WHERE DATABASE() = ? AND @@session.transaction_read_only = 1
                       AND @@session.transaction_isolation = 'REPEATABLE-READ'
                     """, String.class, options.database());
-            var stored = new WriteReceiptStore(dataSource).find(intent, options.number().getBytes(StandardCharsets.US_ASCII));
-            var report = intent.operation() == WriteIntent.Operation.CONFIG_ROLLBACK
-                    ? configReport(options, uuid, jdbc, stored.orElse(null))
-                    : flagReport(options, uuid, jdbc, stored.orElse(null));
+            var store = new WriteReceiptStore(dataSource);
+            var reports = new ArrayList<Report>(options.lookups().size());
+            for (Lookup lookup : options.lookups()) {
+                var intent = lookup.request().intent();
+                var stored = store.find(intent, lookup.number().getBytes(StandardCharsets.US_ASCII)).orElse(null);
+                Report report = intent.operation() == WriteIntent.Operation.CONFIG_ROLLBACK
+                        ? configReport(options.database(), uuid, jdbc, lookup, stored)
+                        : flagReport(options.database(), uuid, jdbc, lookup, stored);
+                reports.add(report);
+            }
             connection.rollback();
-            return report;
+            return reports;
         }
     }
 
-    private static FlagReport flagReport(Options options, String uuid, JdbcTemplate jdbc, WriteReceiptStore.Stored stored) {
-        var request = options.request();
+    private static FlagReport flagReport(String database, String uuid, JdbcTemplate jdbc, Lookup lookup,
+                                         WriteReceiptStore.Stored stored) {
+        var request = lookup.request();
         var intent = request.intent();
         var finding = inspectFlagReceipt(stored, intent);
         var current = singleResult(jdbc.query("""
@@ -171,7 +229,7 @@ public final class RollbackRecoveryCheck {
                 SELECT version, enabled, rollout_percentage, JSON_LENGTH(allowlist_json)
                 FROM feature_flag_history WHERE owner_id=? AND version=?
                 """, (row, index) -> summarizeFlag(row, 1), current.id(), request.targetVersion()));
-        return new FlagReport(options.database(), uuid, intent.app(), intent.env(), intent.objectName(), options.number(),
+        return new FlagReport(database, uuid, intent.app(), intent.env(), intent.objectName(), lookup.number(),
                 request.targetVersion(), finding.status(), finding.receipt(), current == null ? null : current.flag(), target);
     }
 
@@ -181,8 +239,9 @@ public final class RollbackRecoveryCheck {
                         flag.getAllowlist() == null ? null : flag.getAllowlist().size()));
     }
 
-    private static ConfigReport configReport(Options options, String uuid, JdbcTemplate jdbc, WriteReceiptStore.Stored stored) {
-        var request = options.request();
+    private static ConfigReport configReport(String database, String uuid, JdbcTemplate jdbc, Lookup lookup,
+                                             WriteReceiptStore.Stored stored) {
+        var request = lookup.request();
         var intent = request.intent();
         var finding = inspectReceipt(stored, intent, ConfigItemDto.class, item -> new ConfigSummary(item.getVersion()));
         var current = singleResult(jdbc.query("""
@@ -199,8 +258,8 @@ public final class RollbackRecoveryCheck {
                 SELECT revision FROM config_namespace_revision WHERE app=? AND env=?
                 """, (row, index) -> row.getLong(1), intent.app(), intent.env()));
         Boolean matches = target == null ? null : current.config().sameSettings(target);
-        return new ConfigReport(options.database(), uuid, intent.app(), intent.env(), intent.objectName(),
-                options.number(), request.targetVersion(), finding.status(), finding.receipt(),
+        return new ConfigReport(database, uuid, intent.app(), intent.env(), intent.objectName(),
+                lookup.number(), request.targetVersion(), finding.status(), finding.receipt(),
                 current == null ? null : new ConfigSummary(current.config().version()),
                 target == null ? null : new ConfigSummary(target.version()), revision == null ? 0L : revision, matches);
     }
@@ -236,6 +295,8 @@ public final class RollbackRecoveryCheck {
 
     record Request(WriteIntent intent, long targetVersion) {}
 
+    record Lookup(String number, Request request) {}
+
     record ReceiptFinding<S>(Status status, S receipt) {}
 
     record FlagSummary(long version, boolean enabled, int rolloutPercentage, Integer allowlistCount) {}
@@ -252,8 +313,7 @@ public final class RollbackRecoveryCheck {
         }
     }
 
-    private record Options(int port, String database, String user, String password, String number,
-                           Request request) {
+    private record Options(int port, String database, String user, String password, boolean batch, List<Lookup> lookups) {
         // Avoid retaining credentials in a printable record representation.
         @Override
         public String toString() {
@@ -263,6 +323,14 @@ public final class RollbackRecoveryCheck {
 
     private interface Report {
         Status status();
+    }
+
+    private record BatchReport(int total, int matched, int needsReview, List<Report> reports) {}
+
+    private static final class InvalidBatchEntry extends IllegalArgumentException {
+        InvalidBatchEntry(int position) {
+            super("Invalid rollback request at batch entry " + position + ".");
+        }
     }
 
     private record FlagReport(String database, String serverUuid, String app, String env, String name, String number,
