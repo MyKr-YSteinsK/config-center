@@ -20,6 +20,8 @@
 
 原断线作业扩充为 `export-files-and-receipts`，以三条原命令顺序执行这三个独立场景。另一条命令先失败时，只要本次构建的 JAR 已下载且运行未取消，其他场景仍会执行并保留原失败状态。十五项作业继续使用原有验收命令。失败时合并归档三组日志、回执证据和 JSONL。 [作业与归档](RUNBOOK.md#查看-github-ci) · [GitHub 步骤条件](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions)
 
+实现提交 `fc5527dc575df26703aa61f79e671775be4b73b9` 的 CI 首次通过全部 15 项。原断线、跨环境回执和 JSONL 三条命令分别用时 48、56 和 26 秒，新作业总用时 141 秒。三个相关作业的 JAR 归档编号和 SHA-256 一致，日志确认两种断线结果、回执重放、409 冲突、新编号写入及文件故障回归。原来的两个收尾作业本轮用时 129 和 171 秒，最晚结束的是 `export-recovery`。整轮用时由 Plan113 最终的 293 秒降至 274 秒，各作业用时之和由 1,852 秒到 1,840 秒。 [整轮 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47628367606) · [三项验收作业](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47628367606/job/146015324374)
+
 ## Config-Plan113 · 2026-12-06
 
 审查基线 `34d782875a3064269528f5a5c8bef63ecc8a1d04`。Plan112 两次 CI 的保存断线步骤分别用时 47 和 46 秒，均在最后结束的 `export-recovery` 作业内串行运行。按两次作业时间估算，移出这一步后，原本第二晚结束的作业会接替成为最后一项，整轮分别有约 37 和 22 秒的缩短空间。该估算固定其他作业的耗时与启动时间。 [首轮步骤](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47619651436/job/145987973356) · [最终步骤](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47620310405/job/145989954403)
