@@ -84,42 +84,47 @@ After the build, start the executable server jar:
 java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.profiles.active=local
 ```
 
-Leave that terminal running and open `http://localhost:8080/actuator/health`. Expect a JSON response with `"status":"UP"`. If port 8080 is busy, add `--server.port=8081` to the command and open the health URL on port 8081. Press `Ctrl+C` in the server terminal when finished.
+Leave that terminal running and open `http://127.0.0.1:8080/actuator/health` once the server reports that it has started. The response should include `"status":"UP"`. If startup reports that port 8080 is already in use, add `--server.port=8081` and use `http://127.0.0.1:8081` for health, the walkthrough, the history page, and the CLI's `--demo.baseUrl`. Press `Ctrl+C` in the server terminal when finished.
 
 Omitting `spring.profiles.active` also selects `local`. Automated server tests activate the isolated `test` profile.
 Direct local and MySQL JAR processes listen on `127.0.0.1` by default through `SERVER_ADDRESS`; change that process-level address only when a different direct-runtime boundary is intended.
 
 The local profile stores configuration and history in memory. After you stop and start the server, it begins with an empty list. Run the [local walkthrough](#local-walkthrough) again to recreate the demo data. Use [MySQL with Docker Compose](#persistent-start-mysql--docker-compose) when you want to keep data across restarts.
 
-For the deterministic request sequence below, disable only the local rate limiter while keeping all application behavior under demonstration:
+To follow the manual walkthrough below, start a fresh H2 server with local rate limiting turned off. If you already started a demo server, stop that process with `Ctrl+C` before running this command in the same terminal. Keep your `--server.port` argument if you chose a different port.
 
 ```powershell
 java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.profiles.active=local --rate-limit.enabled=false
 ```
 
-The default port is `8080`. Important local endpoints:
+These links use the default port. Substitute your server port if you changed it.
 
-- Swagger UI: `http://localhost:8080/swagger-ui/index.html`
-- H2 Console: `http://localhost:8080/h2-console`
-- Health: `http://localhost:8080/actuator/health`
-- Metrics: `http://localhost:8080/actuator/metrics`
-- Prometheus: `http://localhost:8080/actuator/prometheus`
+- Swagger UI: `http://127.0.0.1:8080/swagger-ui/index.html`
+- H2 Console: `http://127.0.0.1:8080/h2-console`
+- Health: `http://127.0.0.1:8080/actuator/health`
+- Metrics: `http://127.0.0.1:8080/actuator/metrics`
+- Prometheus: `http://127.0.0.1:8080/actuator/prometheus`
 
 ## Persistent start: MySQL + Docker Compose
 
-For Compose on Windows, use Docker Desktop with Docker Compose. A manually managed database requires MySQL 8.0.17 or later with `utf8mb4_0900_bin`.
+For Compose on Windows, start Docker Desktop and run `docker info --format '{{.OSType}}'`. Continue when it reports `linux`. If the command cannot reach the Docker pipe, wait for the Linux engine to start. A manually managed database requires MySQL 8.0.17 or later with `utf8mb4_0900_bin`.
 
 On Windows, a fresh Git checkout keeps the root `mvnw` script in LF even with `core.autocrlf=true`, so the Linux image can execute it. `git ls-files --eol -- mvnw` should show `w/lf`. [Windows checkout verification](docs/project/CURRENT_STATE.md#config-plan15--2026-12-01)
 
-Create a local environment file and replace every `replace-with-...` value with project-only development credentials. Do not reuse production passwords or API Keys; `.env` is ignored by Git.
+Create the local environment file if you do not have one.
 
 ```powershell
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-docker compose up -d --build
+```
+
+Edit `.env` and set `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`, and `CONFIG_CENTER_API_KEY` to your development credentials. Then start the two services and wait for their health checks. Git ignores `.env`.
+
+```powershell
+docker compose up -d --build --wait
 docker compose ps
 ```
 
-Compose starts only `mysql` and `config-center-server`. MySQL 8.4 stores data in the named volume `config-center_mysql-data` and is not exposed on the host; the server waits for MySQL to become healthy and is then available at `http://127.0.0.1:${SERVER_PORT:-8080}` by default. Compose sets the server process `SERVER_ADDRESS=0.0.0.0` inside its network namespace, while `SERVER_BIND_ADDRESS` controls the host publication and defaults to `127.0.0.1`; set the latter explicitly in the ignored `.env` only when access from another host interface is intended.
+Open `http://127.0.0.1:8080/actuator/health` and check for `UP`. If you changed `SERVER_PORT`, open the same path on that port. Compose starts `mysql` and `config-center-server`. MySQL 8.4 stores data in the project's named `mysql-data` volume without publishing a host port. The server waits for MySQL to become healthy. Compose sets `SERVER_ADDRESS=0.0.0.0` inside the container and uses `SERVER_BIND_ADDRESS=127.0.0.1` by default for the host port.
 
 Useful diagnostics:
 
@@ -180,16 +185,27 @@ docker compose -p config-center-it -f compose.yml -f compose.mysql-it.yml down -
 
 The `mysql-it` profile uses the disposable `config_center_it` schema. Failsafe covers fresh installation, the populated V2→V3→V4→V5 upgrade, mixed-name migration, exact identity, concurrent writes and receipt rollback. Upgrade fixtures rebuild the test tables and Flyway history in the test schema. The normal `clean verify` uses H2 and requires no Docker. [MySQL tests and real replay rehearsal](docs/project/RUNBOOK.md#config-plan07-幂等写入与回执)
 
-The packaged restart rehearsal leaves the CLI and its isolated MySQL database running while it replaces the server process at the same address. It checks both configuration values, their histories, and the shared revision before verifying the next update on the same CLI. The MySQL CI job runs this rehearsal on its test database. [Restart rehearsal](docs/project/RUNBOOK.md#mysql-服务重启) · [Measured results](docs/project/CURRENT_STATE.md#config-plan50--2026-12-03)
+The packaged restart rehearsal leaves the CLI and its isolated MySQL database running while it replaces the server process at the same address. It checks both configuration values, their histories, and the shared revision before verifying the next update on the same CLI. Find the rehearsal in the `mysql-restart` CI job. [Restart rehearsal](docs/project/RUNBOOK.md#mysql-服务重启) · [Walkthrough with the history page](docs/project/DEMO.md#重启服务后继续导出)
 
 The backup rehearsal restores a copy from revision 2 into a second MySQL instance, then switches the service at the same address while the CLI has confirmed revision 4. The CLI reads the two restored values when it observes the lower revision and then receives the first update on the restored database. [Restore rehearsal](docs/project/RUNBOOK.md#mysql-较早备份恢复) · [Measured results](docs/project/CURRENT_STATE.md#config-plan51--2026-12-03)
 
 ## Local walkthrough
 
-The following PowerShell sequence assumes a freshly started server using the deterministic command above. The default development API Key authorizes configuration and Feature Flag writes for `demo-app/dev`. Set `CONFIG_CENTER_API_KEY` before starting the server to replace the default key.
+Open a second PowerShell terminal and keep the H2 server running in the first one. Set `$base` to the address you used for the health check, including its port. The block checks that it reached H2 and that `demo-app/dev` is empty before writing. If you set `CONFIG_CENTER_API_KEY` when starting the server, use the same development key in `$writeHeaders`.
 
 ```powershell
-$base = "http://localhost:8080"
+$base = "http://127.0.0.1:8080"
+$health = Invoke-RestMethod -Uri "$base/actuator/health" -ErrorAction Stop
+if ($health.status -ne "UP" -or $health.components.db.details.database -ne "H2") {
+  throw 'Start the local H2 demo and check the port in $base.'
+}
+
+$scope = "app=demo-app&env=dev"
+$existingConfigs = Invoke-RestMethod -Uri "$base/api/configs?$scope" -ErrorAction Stop
+$existingFlags = Invoke-RestMethod -Uri "$base/api/features?$scope" -ErrorAction Stop
+if ($existingConfigs.data.Count -ne 0 -or $existingFlags.data.Count -ne 0) {
+  throw "Start a fresh H2 demo before running this walkthrough. demo-app/dev already has data."
+}
 $writeHeaders = @{ "X-API-Key" = "kr-dev-key" }
 
 $configBody = @{
@@ -205,7 +221,7 @@ $configBody = @{
 $config = Invoke-RestMethod -Method Post `
   -Uri "$base/api/configs" `
   -Headers $writeHeaders `
-  -ContentType "application/json" `
+  -ContentType "application/json" -ErrorAction Stop `
   -Body $configBody
 
 $list = Invoke-WebRequest -UseBasicParsing -Uri "$base/api/configs?app=demo-app&env=dev"
@@ -233,7 +249,7 @@ $featureBody = @{
 $feature = Invoke-RestMethod -Method Post `
   -Uri "$base/api/features" `
   -Headers $writeHeaders `
-  -ContentType "application/json" `
+  -ContentType "application/json" -ErrorAction Stop `
   -Body $featureBody
 
 $evaluationResponse = Invoke-WebRequest -UseBasicParsing `
@@ -264,6 +280,8 @@ changed=True, latestVersion=1
 `traceId`, timestamps, and the ETag hash are intentionally omitted because they vary by request or data state.
 
 The example works in Windows PowerShell 5.1 and PowerShell 7. The first read takes the ETag from the returned configuration list. The second read sends that tag back. HTTP 304 means the list still matches the first read, so the server skips sending the list again. The flag response uses explicit UTF-8 decoding for the decision text.
+
+If a write returns HTTP 403, check the development key and the exact `demo-app/dev` scope. To repeat the walkthrough after it has already written data, stop and restart the H2 demo in the first terminal.
 
 ### Browse configuration history
 
@@ -299,13 +317,13 @@ $restored.data | Select-Object version, value
 
 The update returns `v2 = 20`. Restoring the original value creates `v3 = 10` and keeps both earlier versions in the history.
 
-1. Enter `demo-app` in **应用**, `dev` in **环境**, and `db.pool.size` in **配置键**. Click **查询**. [Open the local history page](http://127.0.0.1:8080/config-history/index.html)
+1. In the second terminal, run `"$base/config-history/index.html"` to print the browser address. Open that address. Enter `demo-app` in **应用**, `dev` in **环境**, and `db.pool.size` in **配置键**. Click **查询**. [Open the history page on the default port](http://127.0.0.1:8080/config-history/index.html)
 2. The first comparison shows **v2** (`20`) beside **当前 v3** (`10`). Open **逐行差异** to see `20` removed and `10` added. Look for the rollback reason under **v3** in **变更历史**.
 3. Click **v1** in **变更历史** to set it as **起始版本**. Both sides show `10` and the page says **值相同，版本不同**. The two versions record separate saves.
 
 The page reads the latest 50 history entries for the exact app, env and key. Each entry shows the action, timestamp and any recorded reason. You can also choose the starting version in the **起始版本** selector. Choose a previous entry in **对照版本** to compare two historical versions. Choose **当前 v…** to return to the current snapshot.
 
-If the page finds no configurations for the application and environment you entered, check both names and whether you saved a configuration there. If only the key is missing, check its case and any leading or trailing spaces. If the page cannot open or reports that it cannot reach the server, check that the local server is running. The health page shows `UP` when it is ready. [Check local server health](http://127.0.0.1:8080/actuator/health)
+If the page finds no configurations, check the names and whether you saved a configuration in that application and environment. If only the key is missing, check its case and any leading or trailing spaces. If the page cannot connect, check `$base/actuator/health` on the same port for `UP`. If the example update returns HTTP 409, compare the current version with `expectedVersion`. The example expects the initial v1 on a fresh H2 demo. [Check health on the default port](http://127.0.0.1:8080/actuator/health)
 
 If the current configuration and the latest history entry disagree, the page reads both again once. If the second pair still disagrees, the page asks you to run a new search before showing a comparison. [Lookup recovery acceptance](docs/project/CURRENT_STATE.md#config-plan35--2026-12-02)
 

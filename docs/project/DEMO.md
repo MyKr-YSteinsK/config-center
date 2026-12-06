@@ -27,11 +27,19 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar `
 
 ## 2. 创建导出上限
 
-在终端二运行。健康状态应显示 `UP`，然后显示配置版本 1、值 10。保留这个终端，后续保存会使用相同的配置身份。
+在终端二运行整段命令。先确认连上的是空的 H2 演示库，再写入配置。成功时显示 `UP`、配置版本 1 和值 10。保留这个终端，后续保存会使用相同的配置身份。
 
 ```powershell
 $base = 'http://127.0.0.1:18080'
-(Invoke-RestMethod "$base/actuator/health" -ErrorAction Stop).status
+$health = Invoke-RestMethod "$base/actuator/health" -ErrorAction Stop
+if ($health.status -ne 'UP' -or $health.components.db.details.database -ne 'H2') {
+  throw '请先启动第 1 步的 H2 演示服务，并核对端口。'
+}
+$existing = Invoke-RestMethod "$base/api/configs?app=demo-app&env=dev" -ErrorAction Stop
+if ($existing.data.Count -ne 0) {
+  throw '演示已有配置。请停止终端一中的 H2 演示服务，再启动一次。'
+}
+$health.status
 $headers = @{ 'X-API-Key' = 'interview-demo-only' }
 $identity = @{
   app = 'demo-app'
@@ -81,7 +89,7 @@ Save-DemoConfig '/api/configs/rollback' @{ targetVersion = 1; reason = 'Restore 
 
 ## 4. 查看历史
 
-在本机历史页填入 **应用** `demo-app`、**环境** `dev` 和 **配置键** `export.limit`，点 **查询**。打开 **逐行差异**，可以看到从 v2 到当前 v3 删除值 `20`、增加值 `10`。历史里的 v3 带有回滚原因。再把 v1 设为起始版本，页面显示 **值相同，版本不同**。v1 和 v3 都是 10，两条记录对应两次不同的写入。 [打开本机历史页](http://127.0.0.1:18080/config-history/index.html)
+在终端二运行 `"$base/config-history/index.html"`，把输出的地址在浏览器打开。填写 **应用** `demo-app`、**环境** `dev`、**配置键** `export.limit`，点 **查询**。打开 **逐行差异**，可以看到从 v2 到当前 v3 删除值 `20`、增加值 `10`。历史里的 v3 带有回滚原因。再把 v1 设为起始版本，页面显示 **值相同，版本不同**。v1 和 v3 都是 10，两条记录对应两次不同的写入。 [打开 18080 端口的历史页](http://127.0.0.1:18080/config-history/index.html)
 
 结束时在终端三按 Ctrl+Z 再按回车，在终端一按 Ctrl+C。下一次启动 H2 会重新得到空库。
 

@@ -1,5 +1,17 @@
 # 当前状态
 
+## Config-Plan119 · 2026-12-06
+
+审查基线 `36998c793795a17e0b535a2375cff98bfaa14eab`。在 Windows 和 JDK 17.0.12 上用空的模块构建目录复跑 README 的 Maven Wrapper 命令，77.65 秒完成。服务端 124 项、客户端 139 项均通过，两个 JAR 与两份 JaCoCo 报告生成。原构建目录归档在本机待清理区。首页的一条命令演示用时 20.5 秒，核对了限额、原编号重试和两位用户的灰度结果。 [构建和首个演示](../../README.md#prerequisites-and-build)
+
+PowerShell 7.7.0 使用默认端口 8080，Windows PowerShell 5.1 使用 8081。两份手动演练都从 `UP` 开始，得到 HTTP 304、白名单命中与配置 `v1=10 → v2=20 → v3=10`。Chromium 149 实际查看了 v2 与当前 v3 的删除和新增、回滚原因，以及 v1 与 v3 的相同值。重启原端口上的 H2 服务得到空配置列表。受控占用端口时，服务退出 1 并指出冲突端口。CLI 连不到服务时退出 1，提示核对服务和 `--demo.baseUrl`。错误密钥返回 403/4031，过期版本返回 409/4091，两次拒绝后历史一致。 [手动操作与历史](../../README.md#local-walkthrough)
+
+原说明在使用 8081 时仍给出 8080 的后续地址。在已经完成演练的隔离 H2 上重跑原创建命令，配置历史增加 v4，旗标升为 v2。现行说明让健康检查、PowerShell、CLI 和历史页使用同一个端口。写入前确认服务健康、数据库为 H2、示例范围为空。重跑新版在第一笔写入前停止，配置历史仍为 3、2、1，旗标仍为 v1。中文手册的创建、更新和回滚也已复跑，重跑创建步骤后历史保持原样。把 README 的 H2 脚本指向另一个健康的隔离 MySQL 后，它在写入前退出，六张业务及回执表仍各为 0 行。 [中文演练](DEMO.md#2-创建导出上限)
+
+隔离 MySQL 8.0.46 使用 `config_center_it` 和专用非 root 账户。用同次构建的两个 JAR 验证 V1 至 V5、首次保存、回滚、真实断开和重启。停机前、中、后的 SQL 对照一致，原三条历史保留。CLI 在断开期间继续按 v3 导出，随后在原地址收到 304 确认 v3。下一次保存推进到 v4，同一 CLI 导出 8 条，SQL 和 HTTP 保留原有历史并增加一条。服务和数据库测试端口均释放。 [持久化演练](DEMO.md#重启服务后继续导出)
+
+Compose 本机 CLI 5.5.1 支持 `--wait`。用合成变量解析了独立工程，核对两项健康检查、MySQL 就绪依赖、loopback 发布和独立卷名。在临时目录确认复制 `.env.example` 仅在缺少 `.env` 时生效。Docker Desktop 的 Linux 引擎管道不可用，本轮 Compose 验证限配置解析和命令选项。原始日志、截图和上手检查位于本机 Git 忽略目录 `docs/delete/Config-Plan119/`，MySQL 演练入口和实际证据目录记录在该目录的 `mysql-export-run.log`。 [Compose 启动入口](../../README.md#persistent-start-mysql--docker-compose)
+
 ## Config-Plan118 · 2026-12-06
 
 审查基线 `df3fcfa1ac623e2371cc7c7787ff8e4272711828`。对照 Plan116 与 Plan117 的四轮 CI，双库切换曾最后完成，Plan117 的两次则分别在等待导出与历史、Watch 恢复。Plan117 的导出环境隔离两步合计为 59 和 49 秒，CLI 混合批次加关闭输出管道合计为 32 和 36 秒，两类 429 的步骤均为 24 秒。整轮分别用时 225 和 224 秒。 [导出与历史最后完成的一轮](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47650541630) · [Watch 恢复最后完成的一轮](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47650997219)
