@@ -1,5 +1,25 @@
 # 当前状态
 
+## Config-Plan114 · 2026-12-06
+
+审查基线 `d8cafb30ecafc2e54afc9e279405daaeb3711f2e`。Plan113 最终的 `export-and-history` 和 `cli-recovery` 同时结束，各用时 214 秒。两次 Plan113 CI 中，跨环境编号回执均用时 54 秒，JSONL 文件步骤分别用时 23 和 28 秒。固定其他步骤耗时与启动时刻，把这两个步骤交给原断线作业后，该作业估计用时 137 和 136 秒，整轮有约 14 和 26 秒的缩短空间。 [首轮 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47624306262) · [最终 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47624790248)
+
+本机以 JDK 17 和同一套普通 JAR 交替复跑两轮，每次使用独立的空 H2。下表保留占时较大的阶段。
+
+| 场景与阶段 | 第一轮 | 第二轮 |
+| --- | ---: | ---: |
+| 跨环境编号回执总用时 | 52.05 秒 | 57.21 秒 |
+| 启动临时服务 | 8.95 秒 | 12.22 秒 |
+| 六次状态读回 | 20.90 秒 | 22.17 秒 |
+| 五组、十次文件导出与核对 | 19.12 秒 | 19.49 秒 |
+| JSONL 文件夹具总用时 | 36.54 秒 | 46.45 秒 |
+| 启动临时服务 | 9.05 秒 | 13.66 秒 |
+| 九次调用 Java 的文件辅助脚本 | 26.03 秒 | 30.84 秒 |
+
+两轮均核对了两个环境各自的 v2 回执、回滚后返回原 v2 且当前仍为 v3、原编号改请求返回 409/4091、新编号保存 v4，以及十个文件中二十批数据的实际记录数。JSONL 夹具每轮核对十二次退出结果，覆盖坏输入、结果数不符、进程失败、旧文件保留、目标阻断后重跑及空输入。原始计时和逐文件核对记录位于 Git 忽略目录 `docs/delete/Config-Plan114/`，可从日志中的 `Logs:` 路径查看夹具输出。
+
+原断线作业扩充为 `export-files-and-receipts`，以三条原命令顺序执行这三个独立场景。另一条命令先失败时，只要本次构建的 JAR 已下载且运行未取消，其他场景仍会执行并保留原失败状态。十五项作业继续使用原有验收命令。失败时合并归档三组日志、回执证据和 JSONL。 [作业与归档](RUNBOOK.md#查看-github-ci) · [GitHub 步骤条件](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions)
+
 ## Config-Plan113 · 2026-12-06
 
 审查基线 `34d782875a3064269528f5a5c8bef63ecc8a1d04`。Plan112 两次 CI 的保存断线步骤分别用时 47 和 46 秒，均在最后结束的 `export-recovery` 作业内串行运行。按两次作业时间估算，移出这一步后，原本第二晚结束的作业会接替成为最后一项，整轮分别有约 37 和 22 秒的缩短空间。该估算固定其他作业的耗时与启动时间。 [首轮步骤](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47619651436/job/145987973356) · [最终步骤](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47620310405/job/145989954403)

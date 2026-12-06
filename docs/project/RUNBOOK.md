@@ -27,7 +27,7 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 
 ### 查看 GitHub CI
 
-`build-test` 运行两模块 Maven 验证，交付本次构建的两个 JAR，以及 Surefire 和 JaCoCo 报告。构建成功后，`watch-export-500`、四项 CLI 与导出检查和八项备份恢复检查下载同次运行的 JAR，并行执行。`mysql-integration` 在单套 MySQL 上从工作流开始就独立运行。 [耗时对照](CURRENT_STATE.md#config-plan113--2026-12-06)
+`build-test` 运行两模块 Maven 验证，交付本次构建的两个 JAR，以及 Surefire 和 JaCoCo 报告。构建成功后，`watch-export-500`、四项 CLI 与导出检查和八项备份恢复检查下载同次运行的 JAR，并行执行。`mysql-integration` 在单套 MySQL 上从工作流开始就独立运行。 [耗时对照](CURRENT_STATE.md#config-plan114--2026-12-06)
 
 | 作业 | 主要验收 | 失败时查看的产物 |
 | --- | --- | --- |
@@ -36,7 +36,7 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 | `cli-recovery` | CLI 启动、缓存、订阅、拒绝与文件输出 | `standalone-cli-logs` |
 | `export-and-history` | 环境隔离、开关、回执、面试流程与 Chromium 历史页 | `export-cli-logs`、`config-history-browser` |
 | `export-recovery` | 导出配置切换与启动、读失败后的恢复 | `export-recovery-logs` |
-| `export-flag-write-disconnect` | 保存前断线、保存成功后回信丢失及重试前后的文件 | `export-flag-write-disconnect-logs` |
+| `export-files-and-receipts` | 开关断线、跨环境回执与回滚、JSONL 文件成功与失败路径 | `export-files-and-receipts-logs` |
 | `mysql-integration` | MySQL 一致性、迁移和同库重启 | `mysql-integration-reports` |
 | `mysql-flag-restore (matching-version)` | 版本仍匹配时，源库备份后的原编号可在恢复库补写一次 | `mysql-flag-restore-matching-version-reports` |
 | `mysql-flag-restore (version-conflict)` | 恢复后已有更新时，旧请求因版本冲突而拒绝，读回并换新编号后才能保存 | `mysql-flag-restore-version-conflict-reports` |
@@ -536,6 +536,8 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-jsonl`。复验包括空输入、正常多批、坏行、结果数量不符和目标路径阻断后重跑。Windows 使用独立进程持有旧文件，Linux 使用目标路径是目录的对照。 [Plan82 计数实测](CURRENT_STATE.md#config-plan82--2026-12-04) · [Plan83 替换实测](CURRENT_STATE.md#config-plan83--2026-12-04)
 
+CI 在 `export-files-and-receipts` 作业执行这条命令。失败归档中 `standalone-cli-*` 目录包含每种情况的诊断日志与已生成的 JSONL 文件。 [作业分配与实包核对](CURRENT_STATE.md#config-plan114--2026-12-06)
+
 ### 并行导出文件
 
 需要同时保留两次导出时，为每次运行指定不同的结果和日志路径。共用结果路径时，每次成功替换交付一份完整文件，最终读取到最后一次成功发布的结果。
@@ -576,7 +578,7 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 每轮先直接查询服务并生成开发和测试环境的 JSONL 文件，然后用原编号和原请求体重试。未送达的请求在重试时首次保存，返回 `Idempotency-Replayed: false`。已保存的请求重试返回原回执，标记为 `true`。对照每轮重试前后的文件、当前开关与完整历史，就能看出设置在哪一步生效。
 
-CI 的 `export-flag-write-disconnect` 用同次构建的 JAR 执行此命令。作业失败时，在 `export-flag-write-disconnect-logs` 中查服务与客户端日志、四组状态报告、两笔编号的尝试记录和八个 JSONL 文件中的已生成部分。 [分段计时与验收](CURRENT_STATE.md#config-plan113--2026-12-06)
+CI 的 `export-files-and-receipts` 用同次构建的 JAR 执行此命令及跨环境编号回执、JSONL 文件检查。三个夹具各自启动测试服务和临时目录。JAR 下载成功且运行仍在进行时，前一步失败后仍会执行后续检查。作业保留失败状态，并在 `export-files-and-receipts-logs` 中归档已生成的日志、状态报告和 JSONL 文件。 [断线分段计时](CURRENT_STATE.md#config-plan113--2026-12-06) · [调度及归档](CURRENT_STATE.md#config-plan114--2026-12-06)
 
 同一命令带 `--mysql` 可运行隔离 MySQL 版本。它用独立 SQL 核对每个阶段的当前行、历史和成功回执，数据库启动条件沿用上节。 [Plan92 实测](CURRENT_STATE.md#config-plan92--2026-12-05)
 

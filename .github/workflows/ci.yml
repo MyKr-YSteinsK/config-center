@@ -131,9 +131,6 @@ jobs:
       - name: Verify mixed valid and invalid batches in export files
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-mixed
 
-      - name: Verify JSONL export results and process failure handling
-        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-jsonl
-
       - name: Verify independent and shared destinations for parallel exports
         run: python3 -B config-center-server/src/test/fixtures/export_parallel.py
 
@@ -184,9 +181,6 @@ jobs:
 
       - name: Verify per-environment deduplication in live and file exports
         run: python3 -B config-center-server/src/test/fixtures/export_environment_flags.py
-
-      - name: Verify flag receipts across environments, after rollback and on number reuse
-        run: python3 -B config-center-server/src/test/fixtures/export_environment_flags.py --numbered
 
       - name: Verify concurrent flag receipts and the resulting export files
         run: python3 -B config-center-server/src/test/fixtures/export_flag_receipt_race.py
@@ -299,7 +293,7 @@ jobs:
             target/standalone-cli-*/export-*/*.log
           if-no-files-found: ignore
 
-  export-flag-write-disconnect:
+  export-files-and-receipts:
     needs: build-test
     runs-on: ubuntu-latest
 
@@ -314,6 +308,7 @@ jobs:
           java-version: "17"
 
       - name: Download the packaged server and client JARs
+        id: packaged-jars
         uses: actions/download-artifact@v8
         with:
           name: packaged-jars
@@ -321,15 +316,28 @@ jobs:
       - name: Verify flag saves and exports when the caller disconnects
         run: python3 -B config-center-server/src/test/fixtures/export_flag_write_disconnect.py
 
-      - name: Upload flag write disconnect fixture logs
+      - name: Verify flag receipts across environments, after rollback and on number reuse
+        if: ${{ !cancelled() && steps.packaged-jars.outcome == 'success' }}
+        run: python3 -B config-center-server/src/test/fixtures/export_environment_flags.py --numbered
+
+      - name: Verify JSONL export results and process failure handling
+        if: ${{ !cancelled() && steps.packaged-jars.outcome == 'success' }}
+        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-jsonl
+
+      - name: Upload export file and receipt fixture evidence
         if: failure()
         uses: actions/upload-artifact@v6
         with:
-          name: export-flag-write-disconnect-logs
+          name: export-files-and-receipts-logs
           path: |
             target/export-flag-write-disconnect-*/*.log
             target/export-flag-write-disconnect-*/*.json
             target/export-flag-write-disconnect-*/*.jsonl
+            target/export-environment-flags-*/**/*.log
+            target/export-environment-flags-*/numbered-state.json
+            target/export-environment-flags-*/*.jsonl
+            target/standalone-cli-*/*.log
+            target/standalone-cli-*/*.jsonl
           if-no-files-found: ignore
 
   mysql-integration:
