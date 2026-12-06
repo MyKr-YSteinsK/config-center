@@ -18,6 +18,8 @@
 
 四条原导出单项命令、Chromium 历史页、跨环境编号回执和直接运行 429 命令也在本机通过。本机原始记录位于 Git 忽略目录 `docs/delete/Config-Plan118/`。 [CI 与日志入口](RUNBOOK.md#查看-github-ci)
 
+实现提交 `832ae60561742217e53ca0dfec3ba188fec7f1b4` 的 CI 首次通过全部 16 项。环境隔离、CLI 输入输出、两类 429 的步骤分别用时 52、25、18 秒，合计 95 秒。三作业用时分别为 146、122、133 秒。三组使用同次构建的 JAR，实际日志核对了两组应用与缓存隔离、15 条混合输入结果、关闭输出管道后的退出码与名额释放、CLI 的两个追踪号和服务端对应的拒绝原因。Watch 500 的两条专项测试从 Surefire 归档核对通过。整轮 231 秒，最后完成的是导出与历史。 [完整 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47655799389) · [Watch 500 报告](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47655799389/artifacts/15989874995)
+
 ## Config-Plan117 · 2026-12-06
 
 审查基线 `f0aa9d2903fce9b908e646fa983c84e3922720b1`。Plan116 的双库切换作业分别用时 151 和 168 秒，夹具占 108 和 109 秒，容器准备占 29 和 47 秒。两次日志从开始等待容器到两个健康回报分别约 13 和 32 秒，后一次多了一轮约 18 秒的检查间隔。同库重启作业分别为 103 和 130 秒，导出恢复分别为 141 和 112 秒。 [首轮双库作业](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47644897441/job/146067769401) · [最终双库作业](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47645344850/job/146069277352)
