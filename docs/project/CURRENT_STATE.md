@@ -29,6 +29,8 @@
 
 CI 用合跑入口执行这两种顺序。两条独立入口继续可用，失败归档同时收录服务日志和两个客户端日志。实际场景仍为十一项，其他验证与同次构建产物来源一致。 [运行与日志入口](RUNBOOK.md#配置读取与去重同时故障)
 
+实现提交 `5d92ba97d701b4953d082c09ffb8febc0a22d6a6` 的 CI 首次通过全部 14 项。两种恢复顺序合计用时 41 秒，两个客户端各完成五批，503 序列和第一组状态隔离检查均通过，JAR 指纹与同次 CLI 作业一致。导出恢复作业总用时 248 秒，构建用时 84 秒，整轮用时 338 秒。对应的 Plan111 最终运行分别用了 238、69 和 313 秒。合跑节省了这一段的时间，整轮的实测等待增加了 25 秒。 [完整 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47619651436) · [导出恢复日志](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47619651436/job/145987973356)
+
 ## Config-Plan111 · 2026-12-06
 
 审查基线 `a67cc507a0c0e50f15c23887a0855d9a611abfb4`。用 Plan110 两次相同工作流的成功运行，核对构建完成前的等待。下游开始取 `cli-recovery`、`export-and-history`、`export-recovery` 最早开始的时刻，从工作流创建起算。 [GitHub 作业时间](https://docs.github.com/en/rest/actions/workflow-jobs)
