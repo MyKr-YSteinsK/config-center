@@ -8,10 +8,15 @@
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | [Plan110 首轮](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47606775900) | 98 秒 | 31 秒 | 102 秒 | 326 秒 | 1,769 秒 |
 | [Plan110 最终](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47607356646) | 109 秒 | 33 秒 | 113 秒 | 353 秒 | 1,814 秒 |
+| [Plan111 首轮](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47608464785) | 77 秒 | 专项单独运行 40 秒 | 81 秒 | 324 秒 | 1,863 秒 |
 
 原 Maven 专项移到 `watch-export-500`。它下载同次构建的 JAR，用原命令编译并运行服务端的专项测试，启动独立 H2 和真实客户端。两个用例仍是整轮 CI 的通过条件。失败时沿用 `watch-export-500-logs`，专项 Surefire 报告改从 `watch-export-500-surefire` 下载。对照确认其他作业定义一致，普通构建的 JAR、Surefire 和 JaCoCo 仍从原作业上传。 [CI 作业说明](RUNBOOK.md#查看-github-ci)
 
 本机 JDK 17 用原 Maven 专项实跑，两项通过，总用时 41.5 秒。用例覆盖短故障解除后继续导出，以及持续故障退出后用原缓存重启。日志和 Surefire 报告在 Git 忽略目录 `docs/delete/Config-Plan111/`。 [专项用法](RUNBOOK.md#导出时-watch-收到-500)
+
+工作流变更提交 `091f3dd34b9fc8dc60a76de66a28c23e6d1acc67` 的 14 项首次全通过。独立专项作业 52 秒，期间实包作业已在运行。第一项实包检查比两次基线早 21 秒和 32 秒开跑。整轮分别少等 2 秒和 29 秒，最后结束的是导出恢复，各作业合计分别多用 94 秒和 49 秒。 [首轮 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47608464785)
+
+从同次 CI 的 Surefire 报告读到两条测试均通过。短故障用例四批导出为 10、10、15、7 条，持续故障用例退出时保留原缓存，重启后导出 15 条。两条都匹配第三个 HTTP 500 的追踪号和服务日志。专项作业与 CLI 作业中的客户端 JAR 指纹一致。原始计时和报告保存于 Git 忽略目录 `docs/delete/Config-Plan111/`。 [专项报告](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47608464785/artifacts/15970367215)
 
 ## Config-Plan110 · 2026-12-06
 
