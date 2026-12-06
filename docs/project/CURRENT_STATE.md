@@ -1,5 +1,24 @@
 # 当前状态
 
+## Config-Plan113 · 2026-12-06
+
+审查基线 `34d782875a3064269528f5a5c8bef63ecc8a1d04`。Plan112 两次 CI 的保存断线步骤分别用时 47 和 46 秒，均在最后结束的 `export-recovery` 作业内串行运行。按两次作业时间估算，移出这一步后，原本第二晚结束的作业会接替成为最后一项，整轮分别有约 37 和 22 秒的缩短空间。该估算固定其他作业的耗时与启动时间。 [首轮步骤](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47619651436/job/145987973356) · [最终步骤](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47620310405/job/145989954403)
+
+本机用 JDK 17、同一套普通 JAR 和两套先后启动的临时 H2 实跑。按原夹具入口对现有调用计时，每轮生成四组开发与测试环境的文件，共启动八个导出进程。
+
+| 阶段 | 第一轮 | 第二轮 |
+| --- | ---: | ---: |
+| 准备 JDK 与启动服务 | 9.36 秒 | 9.75 秒 |
+| 五次状态读回，含配置 Watch 查询 | 19.18 秒 | 18.85 秒 |
+| 四组文件导出与结果核对 | 15.80 秒 | 16.10 秒 |
+| 两次断线、原编号重试和再次确认 | 0.25 秒 | 0.27 秒 |
+| 等待 Watch 释放 | 2.20 秒 | 1.98 秒 |
+| 整项实跑，含准备数据和清理 | 47.42 秒 | 47.59 秒 |
+
+两轮均实查了 HTTP 回执、开关当前行和历史、订阅进度及八个 JSONL 文件。未送达的请求重试时新增开发环境的 v2，再次确认返回原回执。已保存后丢回信的请求重试前后均为 v3，重试返回原回执。测试环境始终读到 v1 和相同的文件内容，配置订阅保持在 revision 1。分段计时及逐文件核对记录位于 Git 忽略目录 `docs/delete/Config-Plan113/`。
+
+`export-flag-write-disconnect` 使用同次构建的两个 JAR 执行原命令，与 `export-recovery` 并行。所有原有检查仍属于整轮 CI 的通过条件。失败时该作业单独归档原有日志、回执记录与 JSONL 文件。 [CI 与复跑入口](RUNBOOK.md#保存开关时连接断开)
+
 ## Config-Plan112 · 2026-12-06
 
 审查基线 `1bb02eab3bdeb3bad291cbb1b940bec13290299e`。Plan111 两次 CI 最晚结束的都是 `export-recovery`，该作业分别用时 242 和 238 秒。下表取两次作业中各步骤的开始与结束时间。 [首轮作业](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47608464785/job/145952784975) · [最终作业](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47608998635/job/145954392893)

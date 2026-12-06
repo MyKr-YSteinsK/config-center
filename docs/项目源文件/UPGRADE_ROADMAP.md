@@ -64,6 +64,7 @@
 | 并行验收 MySQL 双库切换 | Plan110 把长短断线、恢复和原编号重试放入隔离的恢复作业。首轮 MySQL 集成用时 3 分 44 秒，整轮 5 分 26 秒，13 项全部通过。 [耗时与恢复证据](../project/CURRENT_STATE.md#config-plan110--2026-12-06) |
 | 并行验收真实 Watch 500 | Plan111 单独运行原专项，后续实包检查提前开跑。首轮 14 项全通过，两条专项结果及用量对照可查。 [报告与耗时](../project/CURRENT_STATE.md#config-plan111--2026-12-06) |
 | 减少导出恢复的重复启动 | Plan112 让双故障的两种恢复顺序共用一次测试服务启动，分别保留测试数据、客户端、缓存和故障代理。两轮本机对照各省约 13 和 19 秒，五批导出结果逐组一致。 [隔离及耗时对照](../project/CURRENT_STATE.md#config-plan112--2026-12-06) |
+| 并行验收开关保存断线 | Plan113 分段实测启动、读回、写入重试及文件导出，把原断线验收放到独立 CI 作业。两轮本机均核对了未送达时的首次保存和已保存时的原回执重放。 [分段耗时与回归](../project/CURRENT_STATE.md#config-plan113--2026-12-06) |
 | 恢复、启动与读回 | Plan13 已验证 V5 跨独立 MySQL 恢复及旧编号重放。Plan14 已验证空卷与保卷重建。Plan15 已验证启用 CRLF 转换的 Windows 检出直接构建和 HTTP 健康。 [Plan13](../project/CURRENT_STATE.md#config-plan13--2026-12-01) · [Plan14](../project/CURRENT_STATE.md#config-plan14--2026-12-01) · [Plan15](../project/CURRENT_STATE.md#config-plan15--2026-12-01) |
 | 客户端缓存落盘 | Plan16 验证独占临时文件和替换失败清理。Plan47 的实包在保存失败时联网读到 v2，服务不可读时重启仍用已保存的 v1。重新保存后可在重启时读回 v2，也验证了损坏文件的忽略和在线修复。多实例共用路径时，最后一次成功替换决定磁盘快照。 [Plan16](../project/CURRENT_STATE.md#config-plan16--2026-12-01) · [Plan47](../project/CURRENT_STATE.md#config-plan47--2026-12-03) |
 | CLI 观察变更 | Plan25/26 用同一 CLI 进程确认配置值 `10 → 20 → 10`，并独立读回旧编号重放后的当前值、历史和 revision。该场景已进入 CI。 [实包步骤](../../README.md#rehearse-a-configuration-change) · [Plan26 双作业 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/46828356542) |

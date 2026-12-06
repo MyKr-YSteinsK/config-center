@@ -23,11 +23,11 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 | 只验证服务端 | `.\mvnw.cmd -q -B -pl config-center-server test` |
 | 只验证客户端 | `.\mvnw.cmd -q -B -pl config-center-client test` |
 | 验证持久层 | 启动独立 `config_center_it` 后运行 `.\mvnw.cmd -q -B -Pmysql-it verify`，结果在服务端 `target/failsafe-reports/` |
-| 验证候选提交的远端环境 | [Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) 以 SHA 核对同一次运行的十四项作业 |
+| 验证候选提交的远端环境 | [Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) 以 SHA 核对同一次运行的十五项作业 |
 
 ### 查看 GitHub CI
 
-`build-test` 运行两模块 Maven 验证，交付本次构建的两个 JAR，以及 Surefire 和 JaCoCo 报告。构建成功后，`watch-export-500`、三项 CLI 与导出检查和八项备份恢复检查下载同次运行的 JAR，并行执行。`mysql-integration` 在单套 MySQL 上从工作流开始就独立运行。 [耗时对照](CURRENT_STATE.md#config-plan111--2026-12-06)
+`build-test` 运行两模块 Maven 验证，交付本次构建的两个 JAR，以及 Surefire 和 JaCoCo 报告。构建成功后，`watch-export-500`、四项 CLI 与导出检查和八项备份恢复检查下载同次运行的 JAR，并行执行。`mysql-integration` 在单套 MySQL 上从工作流开始就独立运行。 [耗时对照](CURRENT_STATE.md#config-plan113--2026-12-06)
 
 | 作业 | 主要验收 | 失败时查看的产物 |
 | --- | --- | --- |
@@ -35,7 +35,8 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 | `watch-export-500` | 真实 HTTP 500 时继续导出、恢复补读、持续失败退出并重启 | `watch-export-500-surefire`、`watch-export-500-logs` |
 | `cli-recovery` | CLI 启动、缓存、订阅、拒绝与文件输出 | `standalone-cli-logs` |
 | `export-and-history` | 环境隔离、开关、回执、面试流程与 Chromium 历史页 | `export-cli-logs`、`config-history-browser` |
-| `export-recovery` | 导出配置切换与启动、读失败后的恢复、保存回信丢失 | `export-recovery-logs` |
+| `export-recovery` | 导出配置切换与启动、读失败后的恢复 | `export-recovery-logs` |
+| `export-flag-write-disconnect` | 保存前断线、保存成功后回信丢失及重试前后的文件 | `export-flag-write-disconnect-logs` |
 | `mysql-integration` | MySQL 一致性、迁移和同库重启 | `mysql-integration-reports` |
 | `mysql-flag-restore (matching-version)` | 版本仍匹配时，源库备份后的原编号可在恢复库补写一次 | `mysql-flag-restore-matching-version-reports` |
 | `mysql-flag-restore (version-conflict)` | 恢复后已有更新时，旧请求因版本冲突而拒绝，读回并换新编号后才能保存 | `mysql-flag-restore-version-conflict-reports` |
@@ -574,6 +575,8 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/export_flag_write_disconnect.py`。本机代理在两轮均直接关闭调用方连接。第一轮不转发请求，第二轮等待服务端保存成功并收到回复，再断开调用方。
 
 每轮先直接查询服务并生成开发和测试环境的 JSONL 文件，然后用原编号和原请求体重试。未送达的请求在重试时首次保存，返回 `Idempotency-Replayed: false`。已保存的请求重试返回原回执，标记为 `true`。对照每轮重试前后的文件、当前开关与完整历史，就能看出设置在哪一步生效。
+
+CI 的 `export-flag-write-disconnect` 用同次构建的 JAR 执行此命令。作业失败时，在 `export-flag-write-disconnect-logs` 中查服务与客户端日志、四组状态报告、两笔编号的尝试记录和八个 JSONL 文件中的已生成部分。 [分段计时与验收](CURRENT_STATE.md#config-plan113--2026-12-06)
 
 同一命令带 `--mysql` 可运行隔离 MySQL 版本。它用独立 SQL 核对每个阶段的当前行、历史和成功回执，数据库启动条件沿用上节。 [Plan92 实测](CURRENT_STATE.md#config-plan92--2026-12-05)
 
