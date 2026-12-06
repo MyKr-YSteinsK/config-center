@@ -4,12 +4,17 @@
 
 审查基线 `46980f184e74b1ed5d978d01c0cc46ba2d2f82da`。用两次工作流文件相同、首次执行成功的 `master` 推送作为耗时基线。整轮等待取 GitHub 从创建到更新为成功的时间，各作业耗时取开始到结束。作业耗时之和用于对照并行后的用量。 [工作流作业时间](https://docs.github.com/en/rest/actions/workflow-jobs) · [作业与日志入口](RUNBOOK.md#查看-github-ci)
 
-| 基线运行 | 整轮等待 | 构建 | CLI | 导出与历史 | MySQL 集成 | 各作业耗时之和 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [Plan107](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47600565050) | 419 秒 | 89 秒 | 324 秒 | 321 秒 | 348 秒 | 1,757 秒 |
-| [Plan108](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47603033401) | 479 秒 | 132 秒 | 268 秒 | 341 秒 | 326 秒 | 1,774 秒 |
+| 运行 | 整轮等待 | 构建 | CLI | 导出与历史 | 导出恢复 | MySQL 集成 | 各作业耗时之和 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Plan107](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47600565050) | 419 秒 | 89 秒 | 324 秒 | 321 秒 | — | 348 秒 | 1,757 秒 |
+| [Plan108](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47603033401) | 479 秒 | 132 秒 | 268 秒 | 341 秒 | — | 326 秒 | 1,774 秒 |
+| [Plan109 首轮](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47604659533) | 354 秒 | 108 秒 | 215 秒 | 194 秒 | 217 秒 | 352 秒 | 1,764 秒 |
 
 两轮最后结束的分别是 CLI、导出与历史，七项备份恢复均更早完成。从两个实包作业移出 11 项配置切换、导出恢复和保存断线检查，放进并行的 `export-recovery`。三组复用同一次构建的两个 JAR，MySQL 集成和恢复仍在各自的测试环境运行。逐条比较了全部 40 个执行步骤及其条件。新增作业在失败时上传 `export-recovery-logs`，覆盖已移动用例的日志和报告。
+
+工作流变更提交 `0879e6f96af540bfd5303fc35f0660c84ef68709` 的 12 项作业首次全通过。三组实包作业重叠 194 秒，28 项实包和浏览器步骤均实际成功，日志里两个 JAR 的 SHA-256 在三组各自一致。从构建完成到三组实包全部结束为 219 秒，两次基线为 326 秒和 343 秒。整轮比两次基线分别少等 65 秒和 125 秒，作业耗时之和仍在基线区间。 [新并行作业](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47604659533/job/145940881737)
+
+这次最后结束的是 MySQL 集成，Maven 验证耗时 117 秒，长短断线与恢复对照耗时 110 秒。本机复跑了导出开关保存回信丢失和配置先恢复的双故障场景。逐步计时和构建指纹对照保存在 Git 忽略目录 `docs/delete/Config-Plan109/`。 [MySQL 集成作业](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47604659533/job/145940431787)
 
 ## Config-Plan108 · 2026-12-06
 
