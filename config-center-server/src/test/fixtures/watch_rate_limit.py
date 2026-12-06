@@ -1,6 +1,7 @@
 """Exercise Watch dispatch through real loopback HTTP with an isolated H2 JAR."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from functools import partial
 import hashlib
 import json
@@ -140,6 +141,32 @@ def capacity_case(port, log, pool, baseline, cli_check):
     check_metrics(port, (2 * int(baseline), rejections, 0, 0))
 
 
+def server_process(java, jar, run, env, name, tokens, check_cli):
+    temp = run / name
+    temp.mkdir()
+    command = [str(java), "-jar", str(jar), "--spring.profiles.active=local",
+               "--spring.config.location=classpath:/", "--server.address=127.0.0.1", "--server.port=0",
+               "--spring.datasource.url=jdbc:h2:mem:plan12;MODE=MySQL;DB_CLOSE_DELAY=-1",
+               "--spring.datasource.username=sa", "--spring.datasource.password=", "--spring.flyway.enabled=false",
+               "--rate-limit.enabled=true", f"--rate-limit.capacity={tokens}", "--rate-limit.refill-per-second=0",
+               "--config-watch.max-pending-waiters=1", "--config-watch.max-pending-per-namespace=1",
+               "--logging.level.org.springframework.web.servlet.DispatcherServlet=DEBUG",
+               f"--security.api-keys[0].key={API_KEY}",
+               f"--security.api-keys[0].app={APP}", f"--security.api-keys[0].env={ENV}"]
+    if check_cli:
+        command.extend(("--logging.level.com.example.configcenter.web.RateLimitInterceptor=DEBUG",
+                        "--logging.level.com.example.configcenter.service.ConfigWatchNotifier=DEBUG"))
+    server_env = {**env, "JAVA_TOOL_OPTIONS": f'-Djava.io.tmpdir="{temp.as_posix()}" -Dfile.encoding=UTF-8'}
+    return LoggedProcess(command, run / f"{name}.log", stage=name, cwd=temp, env=server_env, stop_timeout=15)
+
+
+def check_case(case, tokens, child, port, *, baseline, cli_check):
+    print(f"{case.__name__}, capacity={tokens}, refill=0, port={port}", flush=True)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        check_metrics(port, (0, 0, 0, 0))
+        case(port, child.log, pool, baseline, cli_check)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jar", type=Path, default=JAR)
@@ -164,25 +191,17 @@ def main():
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith(excluded)}
     env["JAVA_TOOL_OPTIONS"] = f'-Djava.io.tmpdir="{run.as_posix()}" -Dfile.encoding=UTF-8'
     cli_check = partial(check_cli_rejection, java=java, run=run, env=env) if args.check_cli else None
-    for case, tokens in ((timeout_case, 1), (capacity_case, 3 if args.check_cli else 2)):
-        log = run / (case.__name__ + ".log")
-        command = [str(java), "-jar", str(jar), "--spring.profiles.active=local",
-                   "--spring.config.location=classpath:/", "--server.address=127.0.0.1", "--server.port=0",
-                   "--spring.datasource.url=jdbc:h2:mem:plan12;MODE=MySQL;DB_CLOSE_DELAY=-1",
-                   "--spring.datasource.username=sa", "--spring.datasource.password=", "--spring.flyway.enabled=false",
-                   "--rate-limit.enabled=true", f"--rate-limit.capacity={tokens}", "--rate-limit.refill-per-second=0",
-                   "--config-watch.max-pending-waiters=1", "--config-watch.max-pending-per-namespace=1",
-                   "--logging.level.org.springframework.web.servlet.DispatcherServlet=DEBUG",
-                   f"--security.api-keys[0].key={API_KEY}",
-                   f"--security.api-keys[0].app={APP}", f"--security.api-keys[0].env={ENV}"]
-        if args.check_cli:
-            command.extend(("--logging.level.com.example.configcenter.web.RateLimitInterceptor=DEBUG",
-                            "--logging.level.com.example.configcenter.service.ConfigWatchNotifier=DEBUG"))
-        child = LoggedProcess(command, log, stage=case.__name__, cwd=ROOT, env=env, stop_timeout=15)
-        with child.serving(80) as port, ThreadPoolExecutor(max_workers=1) as pool:
-            print(f"{case.__name__}, capacity={tokens}, refill=0, port={port}", flush=True)
-            check_metrics(port, (0, 0, 0, 0))
-            case(port, log, pool, args.baseline, cli_check)
+    capacity_tokens = 3 if args.check_cli else 2
+    timeout_server = server_process(java, jar, run, env, "timeout_case", 1, args.check_cli)
+    capacity_server = server_process(java, jar, run, env, "capacity_case", capacity_tokens, args.check_cli)
+    with ExitStack() as processes:
+        timeout_port = processes.enter_context(timeout_server.serving(80))
+        processes.enter_context(capacity_server)
+        print(f"Started the capacity test JVM PID {capacity_server.process.pid} before the timeout checks.", flush=True)
+        check_case(timeout_case, 1, timeout_server, timeout_port, baseline=args.baseline, cli_check=cli_check)
+        capacity_port = capacity_server.wait_for_port(80)
+        check_case(capacity_case, capacity_tokens, capacity_server, capacity_port,
+                   baseline=args.baseline, cli_check=cli_check)
 
 
 if __name__ == "__main__":

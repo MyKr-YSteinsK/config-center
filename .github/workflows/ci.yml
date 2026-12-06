@@ -136,6 +136,7 @@ jobs:
           java-version: "17"
 
       - name: Download the packaged server and client JARs
+        id: packaged-jars
         uses: actions/download-artifact@v8
         with:
           name: packaged-jars
@@ -153,14 +154,13 @@ jobs:
       - name: Rehearse configuration changes with the standalone CLI
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario config-change
 
-      - name: Verify mixed valid and invalid batches in export files
-        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-mixed
+      - name: Verify mixed export inputs and handling of a closed result pipe
+        if: ${{ !cancelled() && steps.packaged-jars.outcome == 'success' }}
+        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-output-handling
 
       - name: Verify independent and shared destinations for parallel exports
+        if: ${{ !cancelled() && steps.packaged-jars.outcome == 'success' }}
         run: python3 -B config-center-server/src/test/fixtures/export_parallel.py
-
-      - name: Verify the exporter reports a closed result pipe to stderr
-        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-closed-output
 
       - name: Upload CLI fixture logs
         if: failure()
@@ -169,6 +169,7 @@ jobs:
           name: standalone-cli-logs
           path: |
             target/standalone-cli-*/*.log
+            target/standalone-cli-*/export-*/*.log
             target/export-parallel-*/**/*.log
             target/cli-response-body-*/*/client.log
             target/cli-response-body-*/*/requests.json
@@ -193,11 +194,8 @@ jobs:
         with:
           name: packaged-jars
 
-      - name: Verify environment isolation for live and file exports
-        run: python3 -B config-center-server/src/test/fixtures/export_environments.py
-
-      - name: Verify per-environment deduplication in live and file exports
-        run: python3 -B config-center-server/src/test/fixtures/export_environment_flags.py
+      - name: Verify configuration and flag isolation for live and file exports
+        run: python3 -B config-center-server/src/test/fixtures/export_environment_flags.py --with-config-isolation
 
       - name: Verify concurrent flag receipts and the resulting export files
         run: python3 -B config-center-server/src/test/fixtures/export_flag_receipt_race.py
@@ -215,7 +213,6 @@ jobs:
           name: export-cli-logs
           path: |
             target/standalone-cli-*/*.log
-            target/export-environments-*/**/*.log
             target/export-environment-flags-*/**/*.log
             target/export-flag-receipt-race-*/*.log
             target/export-flag-receipt-race-*/*.json

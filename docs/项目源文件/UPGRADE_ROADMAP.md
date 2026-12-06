@@ -69,6 +69,7 @@
 | 减少导出启动的重复等待 | Plan115 验证启动时的恢复窗口耗尽、200 和两种 304，两组启动检查共用一次服务启动。复用现有 Watch 作业执行启动检查及原容量命令，两者各有自己的测试服务。 [实测耗时与回归](../project/CURRENT_STATE.md#config-plan115--2026-12-06) |
 | 拆分 MySQL 专项和实包重启 | Plan116 对照六组 46 项 MySQL 用例，单列同库重启并复用构建产物。两个环境的只读订阅核对改为同时等待，真实 429 的客户端检查移入 Watch 作业。 [整批对照与验收](../project/CURRENT_STATE.md#config-plan116--2026-12-06) |
 | 复用恢复库的已启动服务 | Plan117 分段计量双库切换。短断线续用已验证的恢复服务，两次长断线仍分别在原地址完成真实切换。核对切换前后的数据、旧编号回执及故障时的进程退出。 [整批对照与验收](../project/CURRENT_STATE.md#config-plan117--2026-12-06) |
+| 合跑导出检查及提前准备第二类 429 | Plan118 让导出的两类环境隔离、CLI 的两类输入和输出检查分别共用一次 H2 启动。两类 429 继续各用自己的限流设置，第二个服务的启动与第一组请求检查重叠。 [整批对照与验收](../project/CURRENT_STATE.md#config-plan118--2026-12-06) |
 | 恢复、启动与读回 | Plan13 已验证 V5 跨独立 MySQL 恢复及旧编号重放。Plan14 已验证空卷与保卷重建。Plan15 已验证启用 CRLF 转换的 Windows 检出直接构建和 HTTP 健康。 [Plan13](../project/CURRENT_STATE.md#config-plan13--2026-12-01) · [Plan14](../project/CURRENT_STATE.md#config-plan14--2026-12-01) · [Plan15](../project/CURRENT_STATE.md#config-plan15--2026-12-01) |
 | 客户端缓存落盘 | Plan16 验证独占临时文件和替换失败清理。Plan47 的实包在保存失败时联网读到 v2，服务不可读时重启仍用已保存的 v1。重新保存后可在重启时读回 v2，也验证了损坏文件的忽略和在线修复。多实例共用路径时，最后一次成功替换决定磁盘快照。 [Plan16](../project/CURRENT_STATE.md#config-plan16--2026-12-01) · [Plan47](../project/CURRENT_STATE.md#config-plan47--2026-12-03) |
 | CLI 观察变更 | Plan25/26 用同一 CLI 进程确认配置值 `10 → 20 → 10`，并独立读回旧编号重放后的当前值、历史和 revision。该场景已进入 CI。 [实包步骤](../../README.md#rehearse-a-configuration-change) · [Plan26 双作业 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/46828356542) |

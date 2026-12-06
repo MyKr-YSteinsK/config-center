@@ -329,10 +329,10 @@ def play_export(port, command, run, env):
           "The numbered update has one history row.", flush=True)
 
 
-def play_export_closed_output(port, command, run, env):
-    created = write_config(port, value="10")
+def play_export_closed_output(port, command, run, env, *, scope=SCOPE, api_key=KEY):
+    created = write_config(port, value="10", scope=scope, api_key=api_key)
     created.expect()
-    before = check_state(port, "Before export", created, revision=1, versions=[(1, "10")])
+    before = check_state(port, "Before export", created, revision=1, versions=[(1, "10")], scope=scope)
     stdout_log = run / "client-before-pipe-close.log"
     stderr_log = run / "client-after-pipe-close.log"
     batch = (json.dumps(EXPORT_IDS) + "\n").encode("utf-8")
@@ -376,7 +376,7 @@ def play_export_closed_output(port, command, run, env):
 
     assert code == 1, (code, stderr_log)
     wait_until(lambda: pending_waiters(port) == 0, 15, "Watch slot to be released after exporter exit")
-    assert check_state(port, "After pipe failure", created, revision=1, versions=[(1, "10")]) == before
+    assert check_state(port, "After pipe failure", created, revision=1, versions=[(1, "10")], scope=scope) == before
     print("Watch waiters returned to zero; current value and history are intact.", flush=True)
     assert stderr_log.read_text(encoding="utf-8").splitlines().count("ERROR: could not write export output") == 1, stderr_log
     print("The output error reached stderr with the result pipe closed.", flush=True)
@@ -489,6 +489,14 @@ def play_export_mixed(port, command, run, env, proxy):
     assert actual == expected, actual
     print("Only the three valid flagged batches evaluated the feature.", flush=True)
     assert check_state(port, "After mixed files", created, revision=1, versions=[(1, "3")]) == initial
+    return initial
+
+
+def run_export_mixed(port, java, jar, run, env):
+    with read_proxy(port) as proxy:
+        state = play_export_mixed(port, client_command(java, jar, proxy.server_port), run, env, proxy)
+    assert pending_waiters(port) == 0, "Mixed export left a pending Watch waiter"
+    return state
 
 
 def play_export_jsonl(port, command, run, env):
@@ -1470,6 +1478,28 @@ def play_export_recovery_orders(java, run):
           flush=True)
 
 
+def play_export_output_handling(java, run):
+    mixed_run, pipe_run = run / "export-mixed", run / "export-closed-output"
+    mixed_jar, pipe_jar = copy_client_jar(mixed_run), copy_client_jar(pipe_run)
+    print_jar_hashes(mixed_jar)
+    scope = {**SCOPE, "app": "cli-smoke-closed-output"}
+    api_key = "cli-closed-output-fixture-only"
+    with serve_local_h2(java, run, f"--security.api-keys[1].key={api_key}",
+                        f"--security.api-keys[1].app={scope['app']}",
+                        f"--security.api-keys[1].env={scope['env']}") as (port, env):
+        mixed_state = run_export_mixed(port, java, mixed_jar, mixed_run, env)
+        mixed_cache = mixed_jar.parent / CACHE_FILE
+        cache_bytes = mixed_cache.read_bytes()
+        flag_history = FEATURES + "/history?" + urlencode({**SCOPE, "name": EXPORT_FLAG})
+        mixed_flag = request(port, "GET", flag_history).expect()
+        play_export_closed_output(port, client_command(java, pipe_jar, port, scope=scope), pipe_run, env,
+                                  scope=scope, api_key=api_key)
+        assert read_config_state(port) == mixed_state, "Pipe failure changed the mixed export scope"
+        assert request(port, "GET", flag_history).expect() == mixed_flag, "Pipe failure changed the mixed flag history"
+        assert mixed_cache.read_bytes() == cache_bytes, "Pipe failure changed the mixed export cache"
+    print("PASS: mixed files and closed output used one H2 server; mixed scope and cache stayed unchanged.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", choices=("smoke", "config-change", "cache-recovery",
@@ -1478,7 +1508,7 @@ def main():
                                                 "export-limit-repair", "export-limit-switch", "export-retry-switch",
                                                 "export-breaker-recovery", "export-flag-first", "export-config-first",
                                                 "export-recovery-orders",
-                                                "export-closed-output",
+                                                "export-closed-output", "export-output-handling",
                                                 "export-rollout", "export-jsonl"),
                         default="smoke",
                         help="exercise standalone reads, cache recovery, watched changes, or exports")
@@ -1496,6 +1526,9 @@ def main():
         return
     if args.scenario == "export-recovery-orders":
         play_export_recovery_orders(java, run)
+        return
+    if args.scenario == "export-output-handling":
+        play_export_output_handling(java, run)
         return
     isolated_jar = copy_client_jar(run)
     client_home = isolated_jar.parent
@@ -1527,9 +1560,7 @@ def main():
             play_export_dual_recovery(port, java, isolated_jar, run, env,
                                       flag_first=args.scenario == "export-flag-first")
         elif args.scenario == "export-mixed":
-            with read_proxy(port) as proxy:
-                play_export_mixed(port, client_command(java, isolated_jar, proxy.server_port), run, env, proxy)
-            assert pending_waiters(port) == 0, "Mixed export left a pending Watch waiter"
+            run_export_mixed(port, java, isolated_jar, run, env)
         elif args.scenario == "export-recovery":
             with read_proxy(port, CONFIGS) as proxy:
                 play_export_recovery(port, client_command(java, isolated_jar, proxy.server_port), run, env, proxy)

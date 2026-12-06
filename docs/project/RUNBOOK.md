@@ -48,6 +48,8 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 | `mysql-rollback-snapshot (concurrent-write)` | 恢复后在批量核对期间写入，比较原报告和重新查询的结果 | `mysql-rollback-snapshot-concurrent-write-reports` |
 | `mysql-watch-restore (cutover)` | 恢复旧库后，验证进度降低、进度相同、一次短断线与原编号重试 | `mysql-watch-restore-cutover-reports` |
 
+CLI 的混合输入和输出管道检查、导出的配置和开关隔离检查，各自共用一次 H2 启动。每个场景用独立的应用、缓存和日志目录。Watch 两类 429 各用自己的数据库、端口和限流额度。第二个服务的启动与第一组的请求验证重叠。 [混合输入与输出管道](#导出接收端提前关闭) · [导出环境隔离](#按环境启用导出去重) · [三组对照](CURRENT_STATE.md#config-plan118--2026-12-06)
+
 八项恢复检查各自启动两套空的 MySQL 8.4 服务。夹具用各自的非 root 测试账户核对端口、数据库身份和空库状态，再运行备份、导入和 SQL 对照。失败产物包含数据库与 JVM 日志，以及相应的回执、导出或订阅证据。`mysql-watch-restore-cutover-reports` 和批量核对报告在成功时也会上传。 [开关恢复步骤](#恢复较早备份后重试开关保存) · [配置恢复步骤](#恢复后核对配置回滚与订阅)
 
 `mysql-integration` 与 `mysql-restart` 各有一个初始为空的 MySQL 8.4 实例，作业开头记录各自的实例标识。前者的成功产物 `mysql-failsafe-reports` 包含六组 XML。后者使用构建作业的 JAR，在自己的数据库里先验证同一 CLI 续订，再验证旧编号重放及新保存的文件结果。`mysql-restart-reports` 在成功或失败时收录实际生成的 JVM、SQL 和导出证据。 [实包与数据库核对](CURRENT_STATE.md#config-plan116--2026-12-06)
@@ -166,7 +168,7 @@ python -B config-center-server/src/test/fixtures/watch_rate_limit.py
 
 客户端报 429 时，按 `traceId=` 后的编号查服务端日志。需要复查时，把 `com.example.configcenter.web.RateLimitInterceptor` 和 `com.example.configcenter.service.ConfigWatchNotifier` 的日志级别设为 `DEBUG`。`Rate limit rejected request` 表示该类请求发得太快，对应 `config_center_rate_limit_blocked`。`Watch waiting limit rejected request` 表示等待位已满，对应 `config_center_watch_rejected`。两个计数是进程内累计值，单次拒绝用同一个追踪号核对。
 
-构建当前服务端与客户端 JAR 后，在上述夹具命令末尾加 `--check-cli`，可让同一测试用真实 CLI 触发这两种错误并核对同号日志。日志位于 `target/watch-limit-*/`，CI 的 `watch-recovery-and-capacity` 作业失败时可从 `watch-capacity-and-startup-logs` 取回。 [Plan46 实测](CURRENT_STATE.md#config-plan46--2026-12-03)
+构建当前服务端与客户端 JAR 后，在上述夹具命令末尾加 `--check-cli`，可让同一测试用真实 CLI 触发这两种错误并核对同号日志。第一个服务取得端口后启动第二个，先检查超时与普通限流，再检查等待位占满和写入唤醒。日志位于 `target/watch-limit-*/`，CI 的 `watch-recovery-and-capacity` 作业失败时可从 `watch-capacity-and-startup-logs` 取回。 [Plan46 实测](CURRENT_STATE.md#config-plan46--2026-12-03)
 
 要检查等待名额和回收，构建服务端 JAR 后运行 `python -X utf8 -B config-center-server/src/test/fixtures/watch_capacity.py`。夹具在独立 H2 进程中设全服务 3 个名额，每组精确 `app/env` 2 个。它用真实 HTTP 先区分两种 429，再用 `config_center_watch_pending` 和 `config_center_watch_namespaces` 对照更新、自然超时、客户端提前断开与下一次入队。断开后可继续观察这两个数，直到该请求完成。测试输出记录实际回收耗时，服务日志位于 `target/watch-capacity-*/`。 [Plan48 实测](CURRENT_STATE.md#config-plan48--2026-12-03)
 
@@ -565,6 +567,8 @@ CI 在 `export-files-and-receipts` 作业执行这条命令。失败归档中 `s
 
 用文件辅助脚本时，将对应的 `--demo.env` 和 `--demo.export.deduplicateFlag` 传给 Java CLI。每行结果的 `version` 对应导出上限的版本。去重开关自己的版本和保存原因可从旗标历史读回。
 
+加 `--with-config-isolation` 可按 CI 的方式合跑配置和开关隔离。配置场景在另外一个应用的 `dev`、`qa` 中运行，最后重新核对该应用的配置、历史、订阅进度及两个缓存。两组共用的 `server.log` 和开关场景结果位于 `target/export-environment-flags-*/`，配置场景结果在下属的 `config-isolation/`。失败时可从 `export-cli-logs` 取回两组日志。 [合跑对照](CURRENT_STATE.md#config-plan118--2026-12-06)
+
 ### 两个环境用同一编号保存开关
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/export_environment_flags.py --numbered`。隔离 H2 中的开发和测试环境各用自己的写入密钥，在同一个请求编号下分别保存开启和关闭两种去重设置。待两次保存成功后生成文件，再交换顺序用各自原请求重试。夹具核对回执标头和返回数据、两边的版本历史，以及重试前后的文件内容。 [Plan87 实测](CURRENT_STATE.md#config-plan87--2026-12-04)
@@ -737,6 +741,8 @@ GitHub Actions 的 `mysql-rollback-snapshot (concurrent-write)` 用同次构建�
 ### 导出接收端提前关闭
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-closed-output`。夹具收到首批后关闭标准输出的读取端，再送入第二批。保持标准输入打开，检查退出码 1、标准错误中的 `ERROR: could not write export output`，以及隔离服务的 Watch 等待位归零。 [Plan75 实测](CURRENT_STATE.md#config-plan75--2026-12-04)
+
+改用 `--scenario export-output-handling` 会像 CI 一样先核对有效与无效批次混合的文件，再验证输出管道关闭。两项用同一服务的不同应用和各自的缓存。共享的服务日志和两个场景子目录都在 `target/standalone-cli-*/`，失败日志可从 `standalone-cli-logs` 取回。 [合跑对照](CURRENT_STATE.md#config-plan118--2026-12-06)
 
 ### 导出时 Watch 收到 500
 

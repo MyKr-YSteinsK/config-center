@@ -9,7 +9,8 @@ import shutil
 import tempfile
 from urllib.parse import urlencode
 
-from export_environments import QA_KEY, SCOPES, file_exports, read_rows, read_scope
+from export_environments import (QA_KEY, SCOPES, exercise as check_config_isolation, file_exports, read_final_state,
+                                 read_rows, read_scope)
 from identity_upgrade import Jars, private_mysql, wait_until
 from jar_process import resolve_java
 from standalone_cli import (
@@ -72,13 +73,13 @@ def live_exports(clients, stage, state):
 
 
 @contextmanager
-def serve_flags(run, *, mysql=False):
+def serve_flags(run, *, mysql=False, h2_options=()):
     if not mysql:
         qa = SCOPES["qa"]
         java = resolve_java()
         with serve_local_h2(java, run, f"--security.api-keys[1].key={QA_KEY}",
                             f"--security.api-keys[1].app={qa['app']}",
-                            f"--security.api-keys[1].env={qa['env']}") as (port, env):
+                            f"--security.api-keys[1].env={qa['env']}", *h2_options) as (port, env):
             yield port, env, java, {"dev": KEY, "qa": QA_KEY}, None
         return
 
@@ -268,9 +269,58 @@ def numbered_exports(port, run, env, source, commands):
           flush=True)
 
 
+def check_environment_flags(port, run, env, java, jar, source, commands):
+    before = read_state(port, BEFORE, since=0)
+    before_files = file_exports("before", run, source, commands, env,
+                                {name: row["exports"] for name, row in before.items()})
+    (run / "before-state.json").write_text(json.dumps(before, ensure_ascii=False, indent=2), encoding="utf-8")
+    wait_until(lambda: pending_waiters(port) == 0, 8, "first file exports to release their Watch slots")
+
+    with ExitStack() as processes:
+        clients = {}
+        cache_paths = {}
+        for name, scope in SCOPES.items():
+            home = run / f"live-{name}"
+            home.mkdir()
+            command = [*client_command(java, jar, port, scope=scope, home=home),
+                       f"--demo.export.deduplicateFlag={EXPORT_FLAG}"]
+            clients[name] = processes.enter_context(export_session(command, home, env))
+            cache_paths[name] = home / CACHE_FILE
+        for client in clients.values():
+            read_export_event(*client, b"Export policy ", expected={"version": 1, "limit": 5})
+            wait_for_watch_progress(*client, "Watch round ",
+                                    "observedRevision=1, confirmedCursor=1, pendingSync=false")
+        live_exports(clients, "before", before)
+        for cache in cache_paths.values():
+            cached_etag(cache, (1, "5"))
+        original_cache = {name: path.read_bytes() for name, path in cache_paths.items()}
+        wait_until(lambda: pending_waiters(port) == 2, 10, "both clients to wait for configuration updates")
+
+        post_scoped(port, FEATURES, **FLAG, enabled=True, expectedVersion=1, reason="Enable dev pilot").expect()
+        after = read_state(port, AFTER, since=1)
+        live_exports(clients, "after", after)
+        assert {name: path.read_bytes() for name, path in cache_paths.items()} == original_cache
+    wait_until(lambda: pending_waiters(port) == 0, 8, "live exports to release their Watch slots")
+    after_files = file_exports("after", run, source, commands, env,
+                               {name: row["exports"] for name, row in after.items()})
+    assert read_rows(after_files["qa"]) == read_rows(before_files["qa"])
+    assert all((run / f"{name}-before.jsonl").read_bytes() == contents for name, contents in before_files.items())
+    assert after["qa"]["flag"] == before["qa"]["flag"] and after["qa"]["history"] == before["qa"]["history"]
+    for name in SCOPES:
+        for field in ("current", "history"):
+            assert after[name]["config"][field] == before[name]["config"][field], after[name]
+    (run / "after-state.json").write_text(json.dumps(after, ensure_ascii=False, indent=2), encoding="utf-8")
+    wait_until(lambda: pending_waiters(port) == 0, 8, "remaining file exports to release their Watch slots")
+    print("PASS: only the dev pilot deduplicated after activation, exact files and histories, config revision 1 in both.",
+          flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--numbered", action="store_true", help="check receipts, replay after rollback and number reuse")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--numbered", action="store_true", help="check receipts, replay after rollback and number reuse")
+    mode.add_argument("--with-config-isolation", action="store_true",
+                      help="also check configuration isolation on the same H2 server")
     args = parser.parse_args()
     if not __debug__:
         parser.error("Run without Python optimization to keep the acceptance checks enabled.")
@@ -279,54 +329,30 @@ def main():
     run = Path(tempfile.mkdtemp(prefix="export-environment-flags-", dir=target))
     print(f"Logs: {run}", flush=True)
     jar, source = prepare_export_files(run)
-    with serve_flags(run) as (port, env, java, keys, _):
+    options = []
+    if args.with_config_isolation:
+        config_scopes = {name: {**scope, "app": "cli-smoke-export-config"} for name, scope in SCOPES.items()}
+        config_keys = {name: f"export-config-{name}-fixture-only" for name in config_scopes}
+        for index, (name, scope) in enumerate(config_scopes.items(), 2):
+            options.extend((f"--security.api-keys[{index}].key={config_keys[name]}",
+                            f"--security.api-keys[{index}].app={scope['app']}",
+                            f"--security.api-keys[{index}].env={scope['env']}"))
+    with serve_flags(run, h2_options=options) as (port, env, java, keys, _):
+        if args.with_config_isolation:
+            config_run = run / "config-isolation"
+            config_state = check_config_isolation(port, config_run, env, java, scopes=config_scopes, keys=config_keys)
+            config_caches = {config_run / f"live-{name}" / CACHE_FILE for name in config_scopes}
+            cache_bytes = {path: path.read_bytes() for path in config_caches}
         commands = prepare_exports(port, run, java, jar, keys)
         if args.numbered:
             numbered_exports(port, run, env, source, commands)
             return
-        before = read_state(port, BEFORE, since=0)
-        before_files = file_exports("before", run, source, commands, env,
-                                    {name: row["exports"] for name, row in before.items()})
-        (run / "before-state.json").write_text(json.dumps(before, ensure_ascii=False, indent=2), encoding="utf-8")
-        wait_until(lambda: pending_waiters(port) == 0, 8, "first file exports to release their Watch slots")
-
-        with ExitStack() as processes:
-            clients = {}
-            cache_paths = {}
-            for name, scope in SCOPES.items():
-                home = run / f"live-{name}"
-                home.mkdir()
-                command = [*client_command(java, jar, port, scope=scope, home=home),
-                           f"--demo.export.deduplicateFlag={EXPORT_FLAG}"]
-                clients[name] = processes.enter_context(export_session(command, home, env))
-                cache_paths[name] = home / CACHE_FILE
-            for client in clients.values():
-                read_export_event(*client, b"Export policy ", expected={"version": 1, "limit": 5})
-                wait_for_watch_progress(*client, "Watch round ",
-                                        "observedRevision=1, confirmedCursor=1, pendingSync=false")
-            live_exports(clients, "before", before)
-            for cache in cache_paths.values():
-                cached_etag(cache, (1, "5"))
-            original_cache = {name: path.read_bytes() for name, path in cache_paths.items()}
-            wait_until(lambda: pending_waiters(port) == 2, 10, "both clients to wait for configuration updates")
-
-            post_scoped(port, FEATURES, **FLAG, enabled=True, expectedVersion=1, reason="Enable dev pilot").expect()
-            after = read_state(port, AFTER, since=1)
-            live_exports(clients, "after", after)
-            assert {name: path.read_bytes() for name, path in cache_paths.items()} == original_cache
-        wait_until(lambda: pending_waiters(port) == 0, 8, "live exports to release their Watch slots")
-        after_files = file_exports("after", run, source, commands, env,
-                                   {name: row["exports"] for name, row in after.items()})
-        assert read_rows(after_files["qa"]) == read_rows(before_files["qa"])
-        assert all((run / f"{name}-before.jsonl").read_bytes() == contents for name, contents in before_files.items())
-        assert after["qa"]["flag"] == before["qa"]["flag"] and after["qa"]["history"] == before["qa"]["history"]
-        for name in SCOPES:
-            for field in ("current", "history"):
-                assert after[name]["config"][field] == before[name]["config"][field], after[name]
-        (run / "after-state.json").write_text(json.dumps(after, ensure_ascii=False, indent=2), encoding="utf-8")
-        wait_until(lambda: pending_waiters(port) == 0, 8, "remaining file exports to release their Watch slots")
-    print("PASS: only the dev pilot deduplicated after activation, exact files and histories, config revision 1 in both.",
-          flush=True)
+        check_environment_flags(port, run, env, java, jar, source, commands)
+        if args.with_config_isolation:
+            assert read_final_state(port, config_scopes) == config_state, "Flag scenario changed configuration data"
+            assert {path: path.read_bytes() for path in config_caches} == cache_bytes, "Flag scenario changed export caches"
+            print("PASS: configuration and flag isolation used one H2 server; configuration state and caches stayed intact.",
+                  flush=True)
 
 
 if __name__ == "__main__":
