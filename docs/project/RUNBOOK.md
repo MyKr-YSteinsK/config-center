@@ -471,6 +471,18 @@ Get-FileHash -Algorithm SHA256 config-center-server/target/config-center-server-
 - `Reader` 经独立 HTTP 请求读回版本、历史和 revision。MySQL 场景另从新 SQL 连接打印并校验同一结果。已提交场景显示 v2/v1 和 revision 加一，未到达场景维持旧状态。
 - 后写覆盖时，当前 v3 和历史中的目标 v2 同时存在。另一客户端提交相同内容时，快照可证明效果存在，当前历史无法唯一归因。只在单独的重复写入对照中测试发送旧前置版本和无条件重复，预期分别为 409 和新增版本。
 
+## Config-Plan120 写入故障排查
+
+先用 Maven Wrapper 打包服务端，再在仓库根运行 [H2 演练](DEMO.md#排查写入拒绝和断线)。要连同数据库里的历史、订阅进度和回执一起核对，在命令后加 `--mysql`。这个选项需要 PATH 上的 `mysqld`、`mysql`、`mysqladmin`，会启动一个独立的空 MySQL，使用 loopback、`config_center_it` 和专用非 root 账户。
+
+```powershell
+python -X utf8 -B config-center-server/src/test/fixtures/write_diagnostics.py --mysql
+```
+
+输出中的 `Evidence` 给出本轮目录，位于 `docs/delete/Config-Plan120/`。看 `report.json` 的 `writes` 核对调用方结果、请求追踪号、编号和服务实际回复，用 `snapshots` 核对当前值、历史、订阅进度与 MySQL 回执。准备阶段使用的密钥只用于本轮服务。 [本机验收结果](CURRENT_STATE.md#config-plan120--2026-12-07)
+
+在 `server.log` 搜索报告的 `trace`。服务端请求日志记录了 403、两种 409 和已经保存但没送达的 200。演练中未转发的请求没有服务端记录。对照 `replayed` 和当时的读回，复查重发是首次保存还是取回以前的回执。
+
 ## Config-Plan04 Watch 演练
 
 客户端会先记下服务器观察到的变更。配置读取失败时，旧值可以继续显示并标为待同步。连接恢复后客户端直接补取，成功应用后才用确认的游标订阅下一轮。持续失败时，它给出最后进度并以失败退出。

@@ -41,6 +41,7 @@ If the script says to build both JARs first, finish the build above and run the 
 | Start the server yourself and check that it responds | [Local H2 startup](#quick-start-h2) |
 | Save an example configuration and compare versions in a browser | [Hands-on walkthrough in Chinese](docs/project/DEMO.md) |
 | Keep data after a restart | [MySQL with Docker Compose](#persistent-start-mysql--docker-compose) · [MySQL restart walkthrough](docs/project/DEMO.md#重启服务后继续导出) |
+| Diagnose a rejected save or a connection that closed before the reply | [Write troubleshooting walkthrough](docs/project/DEMO.md#排查写入拒绝和断线) |
 | Check how backups, saved replies, and concurrent writes are tested | [MySQL recovery reports](docs/project/RUNBOOK.md#从空库演示备份恢复与并发核对) |
 
 For automated results, open a run of [GitHub Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) and check its commit SHA. The job list shows build, client, and MySQL checks. The Artifacts section includes the recovery reports described in the runbook. For local results by scenario, see [current verification](docs/project/CURRENT_STATE.md).
@@ -502,7 +503,9 @@ Configuration reads and flag evaluation can recover independently. If evaluation
 
 ## Concurrent writes and lost responses
 
-If two writes start from the same version, the losing write returns HTTP 409. Read the current row and history before choosing whether to submit a new write. `expectedVersion` checks an existing row. Creating a missing row and updating without a version condition remain supported. Configuration writes commit the current row, history and namespace revision together, and Watch signals after commit.
+If two updates to the same configuration use the same `expectedVersion`, only one can save from that version. The competing write returns HTTP 409. Read the current row and history before choosing whether to submit a new write. `expectedVersion` checks an existing row. Creating a missing row and updating without a version condition remain supported. Configuration writes commit the current row, history and namespace revision together, and Watch signals after commit.
+
+On HTTP 403, check whether the write key is authorized for the exact `app` and `env`. On HTTP 409, read the message as well as the code. A stale version calls for reading the current value before deciding on a new save. A message that the number belongs to a different write calls for checking the original body and using a fresh number for a new operation. Keep the response's `X-Trace-Id` to locate the attempt in the logs. [Rehearse both 409 responses, a rejected write, and a lost reply](docs/project/DEMO.md#排查写入拒绝和断线)
 
 A lost connection on an unnumbered write leaves the result uncertain. Use a new connection to read the current value and history. History can show that the intended value was saved even when a later write replaced it. [Unnumbered write readback](docs/project/RUNBOOK.md#config-plan05-并发与结果读回)
 

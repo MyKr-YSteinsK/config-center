@@ -80,13 +80,13 @@ class MysqlReadback:
 
 
 @contextmanager
-def server(profile, app, key, directory, environment, *, jar=None):
+def server(profile, app, key, directory, environment, *, jar=None, options=()):
     env = {**environment, "JAVA_TOOL_OPTIONS": f'-Djava.io.tmpdir="{directory.as_posix()}"'}
     java = resolve_java()
     command = [str(java), "-jar", str(jar or JAR), "--spring.profiles.active=" + profile,
                "--server.address=127.0.0.1", "--server.port=0", "--rate-limit.enabled=false",
                "--security.api-keys[0].key=" + key,
-               "--security.api-keys[0].app=" + app, "--security.api-keys[0].env=" + ENV]
+               "--security.api-keys[0].app=" + app, "--security.api-keys[0].env=" + ENV, *options]
     child = LoggedProcess(command, directory / "server.log", stage=f"write outcome ({profile})",
                           cwd=ROOT, env=env, stop_timeout=15)
     with child.serving(80) as port:
