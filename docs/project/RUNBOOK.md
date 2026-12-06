@@ -23,21 +23,22 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 | 只验证服务端 | `.\mvnw.cmd -q -B -pl config-center-server test` |
 | 只验证客户端 | `.\mvnw.cmd -q -B -pl config-center-client test` |
 | 验证持久层 | 启动独立 `config_center_it` 后运行 `.\mvnw.cmd -q -B -Pmysql-it verify`，结果在服务端 `target/failsafe-reports/` |
-| 验证候选提交的远端环境 | [Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) 以 SHA 核对同一次运行的十五项作业 |
+| 验证候选提交的远端环境 | [Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) 以 SHA 核对同一次运行的十六项作业 |
 
 ### 查看 GitHub CI
 
-`build-test` 运行两模块 Maven 验证，交付本次构建的两个 JAR，以及 Surefire 和 JaCoCo 报告。构建成功后，`watch-recovery-and-capacity`、四项 CLI 与导出检查和八项备份恢复检查下载同次运行的 JAR，并行执行。`mysql-integration` 在单套 MySQL 上从工作流开始就独立运行。 [耗时对照](CURRENT_STATE.md#config-plan115--2026-12-06)
+`build-test` 运行两模块 Maven 验证，交付本次构建的两个 JAR，以及 Surefire 和 JaCoCo 报告。构建成功后，`watch-recovery-and-capacity`、四项 CLI 与导出检查、`mysql-restart` 和八项备份恢复检查下载同次运行的 JAR，并行执行。`mysql-integration` 从工作流开始就独立运行。 [耗时与报告对照](CURRENT_STATE.md#config-plan116--2026-12-06)
 
-| 作业 | 主要验收 | 失败时查看的产物 |
+| 作业 | 主要验收 | 报告与失败产物 |
 | --- | --- | --- |
 | `build-test` | 服务端 H2、客户端单测，以及打包 | `surefire-reports`、`jacoco-report` |
-| `watch-recovery-and-capacity` | 真实 HTTP 500 后导出恢复、持续失败后重启、Watch 名额拒绝与回收、导出启动确认 | `watch-export-500-surefire`、`watch-export-500-logs`、`watch-capacity-and-startup-logs` |
-| `cli-recovery` | CLI 启动、缓存、订阅、拒绝与文件输出 | `standalone-cli-logs` |
+| `watch-recovery-and-capacity` | 真实 HTTP 500 后导出恢复、持续失败后重启、名额回收、两类 429 的客户端诊断、导出启动确认 | `watch-export-500-surefire`、`watch-export-500-logs`、`watch-capacity-and-startup-logs` |
+| `cli-recovery` | CLI 启动、缓存、订阅和文件输出 | `standalone-cli-logs` |
 | `export-and-history` | 环境隔离、开关、回执、面试流程与 Chromium 历史页 | `export-cli-logs`、`config-history-browser` |
-| `export-recovery` | 导出配置切换与启动、读失败后的恢复 | `export-recovery-logs` |
+| `export-recovery` | 导出配置切换、读失败后的重试与恢复 | `export-recovery-logs` |
 | `export-files-and-receipts` | 开关断线、跨环境回执与回滚、JSONL 文件成功与失败路径 | `export-files-and-receipts-logs` |
-| `mysql-integration` | MySQL 一致性、迁移和同库重启 | `mysql-integration-reports` |
+| `mysql-integration` | 六组 MySQL 迁移、持久化、一致性和回执用例 | `mysql-failsafe-reports`、`mysql-integration-reports` |
+| `mysql-restart` | 同库重启后 CLI 续订，以及原编号回执与导出 | `mysql-restart-reports` |
 | `mysql-flag-restore (matching-version)` | 版本仍匹配时，源库备份后的原编号可在恢复库补写一次 | `mysql-flag-restore-matching-version-reports` |
 | `mysql-flag-restore (version-conflict)` | 恢复后已有更新时，旧请求因版本冲突而拒绝，读回并换新编号后才能保存 | `mysql-flag-restore-version-conflict-reports` |
 | `mysql-flag-restore (numbered-rollback)` | 恢复库保存新版本后，原回滚编号取回旧回执，重用编号改变回滚目标时拒绝 | `mysql-flag-restore-numbered-rollback-reports` |
@@ -48,6 +49,8 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 | `mysql-watch-restore (cutover)` | 恢复旧库后，验证进度降低、进度相同、一次短断线与原编号重试 | `mysql-watch-restore-cutover-reports` |
 
 八项恢复检查各自启动两套空的 MySQL 8.4 服务。夹具用各自的非 root 测试账户核对端口、数据库身份和空库状态，再运行备份、导入和 SQL 对照。失败产物包含数据库与 JVM 日志，以及相应的回执、导出或订阅证据。`mysql-watch-restore-cutover-reports` 和批量核对报告在成功时也会上传。 [开关恢复步骤](#恢复较早备份后重试开关保存) · [配置恢复步骤](#恢复后核对配置回滚与订阅)
+
+`mysql-integration` 与 `mysql-restart` 各有一个初始为空的 MySQL 8.4 实例，作业开头记录各自的实例标识。前者的成功产物 `mysql-failsafe-reports` 包含六组 XML。后者使用构建作业的 JAR，在自己的数据库里先验证同一 CLI 续订，再验证旧编号重放及新保存的文件结果。`mysql-restart-reports` 在成功或失败时收录实际生成的 JVM、SQL 和导出证据。 [实包与数据库核对](CURRENT_STATE.md#config-plan116--2026-12-06)
 
 可在 Actions 用提交 SHA 打开对应的工作流运行，再查看每项作业和失败的步骤。下载失败时先核对该次运行的 `packaged-jars` 产物和构建状态。 [工作流](../../.github/workflows/ci.yml) · [GitHub 产物共享说明](https://docs.github.com/en/actions/tutorials/store-and-share-data)
 
@@ -163,7 +166,7 @@ python -B config-center-server/src/test/fixtures/watch_rate_limit.py
 
 客户端报 429 时，按 `traceId=` 后的编号查服务端日志。需要复查时，把 `com.example.configcenter.web.RateLimitInterceptor` 和 `com.example.configcenter.service.ConfigWatchNotifier` 的日志级别设为 `DEBUG`。`Rate limit rejected request` 表示该类请求发得太快，对应 `config_center_rate_limit_blocked`。`Watch waiting limit rejected request` 表示等待位已满，对应 `config_center_watch_rejected`。两个计数是进程内累计值，单次拒绝用同一个追踪号核对。
 
-构建当前服务端与客户端 JAR 后，在上述夹具命令末尾加 `--check-cli`，可让同一测试用真实 CLI 触发这两种错误并核对同号日志。日志位于 `target/watch-limit-*/`。 [Plan46 实测](CURRENT_STATE.md#config-plan46--2026-12-03)
+构建当前服务端与客户端 JAR 后，在上述夹具命令末尾加 `--check-cli`，可让同一测试用真实 CLI 触发这两种错误并核对同号日志。日志位于 `target/watch-limit-*/`，CI 的 `watch-recovery-and-capacity` 作业失败时可从 `watch-capacity-and-startup-logs` 取回。 [Plan46 实测](CURRENT_STATE.md#config-plan46--2026-12-03)
 
 要检查等待名额和回收，构建服务端 JAR 后运行 `python -X utf8 -B config-center-server/src/test/fixtures/watch_capacity.py`。夹具在独立 H2 进程中设全服务 3 个名额，每组精确 `app/env` 2 个。它用真实 HTTP 先区分两种 429，再用 `config_center_watch_pending` 和 `config_center_watch_namespaces` 对照更新、自然超时、客户端提前断开与下一次入队。断开后可继续观察这两个数，直到该请求完成。测试输出记录实际回收耗时，服务日志位于 `target/watch-capacity-*/`。 [Plan48 实测](CURRENT_STATE.md#config-plan48--2026-12-03)
 
@@ -213,6 +216,8 @@ raise SystemExit(result.returncode)
 ```
 
 回归结果读取 `config-center-server/target/failsafe-reports/` 和两模块的 `target/surefire-reports/`。避免在计时期间并行跑 Maven，Windows 如遇系统临时目录 ACL 问题参考 [换机与排障](#换机和排障)。
+
+在同类空测试库里，可以将上面 Maven 参数改成 `-q -B -pl config-center-server -Pmysql-it test-compile failsafe:integration-test failsafe:verify`，复跑 CI 的 MySQL 专项。它先编译服务端及测试，再运行并核对六组 MySQL 结果。完整命令可同时核对两模块的常规测试和打包。 [命令与报告对照](CURRENT_STATE.md#config-plan116--2026-12-06)
 
 ## Config-Plan09 实包进程与失败诊断
 

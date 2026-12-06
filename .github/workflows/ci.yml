@@ -101,17 +101,22 @@ jobs:
         if: ${{ !cancelled() && steps.packaged-jars.outcome == 'success' }}
         run: python3 -B config-center-server/src/test/fixtures/watch_capacity.py
 
+      - name: Verify Watch rejection reasons and CLI trace IDs
+        if: ${{ !cancelled() && steps.packaged-jars.outcome == 'success' }}
+        run: python3 -B config-center-server/src/test/fixtures/watch_rate_limit.py --check-cli
+
       - name: Verify export startup waits for a confirmed 200 or matching 304
         if: ${{ !cancelled() && steps.packaged-jars.outcome == 'success' }}
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-startup-confirmation
 
-      - name: Upload Watch capacity and export startup fixture logs
+      - name: Upload Watch capacity, rejection and export startup fixture logs
         if: failure()
         uses: actions/upload-artifact@v6
         with:
           name: watch-capacity-and-startup-logs
           path: |
             target/watch-capacity-*/*.log
+            target/watch-limit-*/*.log
             target/standalone-cli-*/*.log
             target/standalone-cli-*/export-*/*.log
           if-no-files-found: ignore
@@ -157,9 +162,6 @@ jobs:
       - name: Verify the exporter reports a closed result pipe to stderr
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-closed-output
 
-      - name: Verify Watch rejection reasons and CLI trace IDs
-        run: python3 -B config-center-server/src/test/fixtures/watch_rate_limit.py --check-cli
-
       - name: Upload CLI fixture logs
         if: failure()
         uses: actions/upload-artifact@v6
@@ -170,7 +172,6 @@ jobs:
             target/export-parallel-*/**/*.log
             target/cli-response-body-*/*/client.log
             target/cli-response-body-*/*/requests.json
-            target/watch-limit-*/*.log
           if-no-files-found: ignore
 
   export-and-history:
@@ -352,13 +353,13 @@ jobs:
 
   mysql-integration:
     runs-on: ubuntu-latest
-    env:
+    env: &mysql-it-env
       CONFIG_CENTER_DB_URL: jdbc:mysql://127.0.0.1:3306/config_center_it?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
       CONFIG_CENTER_DB_USERNAME: config_center_it
       CONFIG_CENTER_DB_PASSWORD: mysql-it-${{ github.run_id }}-${{ github.run_attempt }}
       CONFIG_CENTER_API_KEY: mysql-it-${{ github.run_id }}-${{ github.run_attempt }}
 
-    services:
+    services: &mysql-it-services
       mysql:
         image: mysql:8.4
         env:
@@ -385,8 +386,22 @@ jobs:
           java-version: "17"
           cache: maven
 
+      - &verify-empty-mysql
+        name: Verify the isolated MySQL service is empty
+        id: verified-mysql
+        run: |
+          PYTHONPATH=config-center-server/src/test/fixtures python3 -B - <<'PY'
+          import os
+          from write_outcome import MysqlReadback
+
+          database = MysqlReadback(os.environ)
+          assert database.select("SHOW TABLES") == [], "Expected an empty MySQL service for this job"
+          (uuid,), = database.select("SELECT @@server_uuid")
+          print(f"Verified empty config_center_it on MySQL instance {uuid}.")
+          PY
+
       - name: Verify MySQL integration
-        run: ./mvnw -q -B -Pmysql-it verify
+        run: ./mvnw -q -B -pl config-center-server -Pmysql-it test-compile failsafe:integration-test failsafe:verify
 
       - name: Report executed MySQL suites
         run: |
@@ -397,15 +412,8 @@ jobs:
           cat config-center-server/target/failsafe-reports/com.example.configcenter.MysqlWriteConsistencyIT.txt
           cat config-center-server/target/failsafe-reports/com.example.configcenter.receipt.MysqlWriteReceiptIT.txt
 
-      - name: Verify the packaged CLI resumes Watch after a server restart
-        timeout-minutes: 5
-        run: python3 -X utf8 -B config-center-server/src/test/fixtures/mysql_watch_restart.py --ci-mysql
-
-      - name: Verify flag receipts and exports after a server restart
-        timeout-minutes: 5
-        run: python3 -X utf8 -B config-center-server/src/test/fixtures/export_flag_receipt_restart.py --ci-mysql
-
-      - name: Capture MySQL service log
+      - &capture-mysql-service-log
+        name: Capture MySQL service log
         if: failure()
         run: |
           mkdir -p config-center-server/target
@@ -418,9 +426,58 @@ jobs:
           name: mysql-integration-reports
           if-no-files-found: ignore
           path: |
-            **/target/surefire-reports/*
-            **/target/failsafe-reports/*
+            config-center-server/target/failsafe-reports/*
             config-center-server/target/mysql-it.log
+            config-center-server/target/mysql-service.log
+
+      - name: Upload executed MySQL suite reports
+        uses: actions/upload-artifact@v6
+        with:
+          name: mysql-failsafe-reports
+          path: config-center-server/target/failsafe-reports/TEST-*.xml
+          if-no-files-found: error
+
+  mysql-restart:
+    needs: build-test
+    runs-on: ubuntu-latest
+    env: *mysql-it-env
+    services: *mysql-it-services
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Download the packaged server and client JARs
+        uses: actions/download-artifact@v8
+        with:
+          name: packaged-jars
+
+      - *verify-empty-mysql
+
+      - name: Verify the packaged CLI resumes Watch after a server restart
+        timeout-minutes: 5
+        run: python3 -X utf8 -B config-center-server/src/test/fixtures/mysql_watch_restart.py --ci-mysql
+
+      - name: Verify flag receipts and exports after a server restart
+        if: ${{ !cancelled() && steps.verified-mysql.outcome == 'success' }}
+        timeout-minutes: 5
+        run: python3 -X utf8 -B config-center-server/src/test/fixtures/export_flag_receipt_restart.py --ci-mysql
+
+      - *capture-mysql-service-log
+
+      - name: Upload MySQL restart reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: mysql-restart-reports
+          if-no-files-found: ignore
+          path: |
             config-center-server/target/mysql-service.log
             target/mysql-watch-restart-*/*.log
             target/mysql-watch-restart-*/*.json

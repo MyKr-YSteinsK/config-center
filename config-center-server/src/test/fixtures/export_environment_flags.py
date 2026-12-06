@@ -1,6 +1,7 @@
 """Verify same-name deduplication flags are independent across export environments."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 import json
 from pathlib import Path
@@ -54,8 +55,13 @@ def read_state(port, expected, *, since, dev_rollout=0, scopes=SCOPES):
             assert (bucket == -1 if user == PILOT or not enabled else 0 <= bucket < 100), decision
             rows.append({"version": 1, "ids": DEDUPLICATED if allowed else IDS[:5],
                          "deduplication": {key: decision[key] for key in ("enabled", "bucket", "decision")}})
-        state[name] = {"flag": current, "history": history, "exports": rows,
-                       "config": read_scope(port, name, versions=[CONFIG], since=since, scopes=scopes)}
+        state[name] = {"flag": current, "history": history, "exports": rows}
+
+    # The two scopes can finish their independent Watch reads during the same interval.
+    with ThreadPoolExecutor(max_workers=2) as readers:
+        configs = readers.map(lambda name: read_scope(port, name, versions=[CONFIG], since=since, scopes=scopes), scopes)
+        for name, config in zip(scopes, configs, strict=True):
+            state[name]["config"] = config
     return state
 
 

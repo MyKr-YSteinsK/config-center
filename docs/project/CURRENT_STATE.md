@@ -1,5 +1,17 @@
 # 当前状态
 
+## Config-Plan116 · 2026-12-06
+
+审查基线 `0f136081b08cb7e352a896287e4d5cf497ca8306`。Plan115 两次 CI 的 MySQL 作业分别用时 209 和 238 秒。Maven 验证分别占 94 和 115 秒，同库重启的订阅检查占 31 和 34 秒，开关回执和文件检查占 50 和 54 秒。CLI 的 429 诊断检查占 19 和 25 秒。 [首轮 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47640356701) · [最终 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47640874300)
+
+**数据库专项**用 JDK 17 和两个独立原生 MySQL 8.0.46 空库对照。完整 Maven 命令耗时 133.14 秒，服务端、客户端常规测试分别占 47.41 和 11.12 秒。仅编译服务端与测试、执行并核对 Failsafe 的命令耗时 69.96 秒。两次报告的六组 46 个用例名称及结果逐项一致，均无失败或跳过。专项运行期间两个已有 JAR 的 SHA-256 保持一致。两模块的 263 个常规测试由构建作业执行。 [两条命令](RUNBOOK.md#config-plan11-mysql-配置并发写入基线)
+
+**实包重启**从另一套空 MySQL 开始，连续复跑订阅与开关回执两个原场景。订阅场景用时 49.91 秒，开关场景 65.73 秒，其中四次服务启动约为 9.31、19.08、17.78 和 12.13 秒。同一 CLI 在同库重启后以 304 确认 revision 5，又收到一次更新到 revision 6。开关重启后旧编号仍返回 v2，新写入返回 v3，开发与测试环境的实际文件与当前开关一致。开关场景完成后订阅场景的 SQL 快照完全一致。
+
+**两个环境的订阅读回**保持各自对当前值、历史和 Watch 的检查。只读阶段让两个环境同时等待各自的回复。本机在同一服务交替比较三对结果，覆盖 H2 与真实 MySQL。H2 每组从 3.31–3.98 秒变为 1.98–2.00 秒，MySQL 从 3.32–3.99 秒变为 1.97–2.00 秒。六对完整结果一致，两边的订阅均为未变更、revision 1，等待位均归零。另复跑 H2 跨环境回执和真实 CLI 的两类 429 诊断。原始输出、Maven 报告与 SQL 对照位于 Git 忽略目录 `docs/delete/Config-Plan116/`。
+
+**CI 作业**把六组 MySQL 专项留在先行的 `mysql-integration`，让 `mysql-restart` 下载同一次构建的 JAR，在另一套空 MySQL 上与专项并行。两个服务均用实际 SQL 核对空库及实例标识。成功时可下载六组 Failsafe XML、两项重启的日志和合成数据，失败时另附相应数据库日志。真实 CLI 的 Watch 拒绝诊断改在已有 Watch 作业内运行。 [CI 入口](RUNBOOK.md#查看-github-ci) · [GitHub 服务隔离](https://docs.github.com/en/actions/tutorials/use-containerized-services/use-docker-service-containers)
+
 ## Config-Plan115 · 2026-12-06
 
 审查基线 `3ff946ebee5eb445bcc9545e2b5c90863f126eb6`。Plan114 两次 CI 中，Watch 容量步骤均用时 23 秒，两种导出启动步骤合计用时 49 和 45 秒。原 Watch 500 作业用时 55 和 54 秒。固定各作业的启动时间及其他步骤耗时，把容量和启动检查都移入该作业后，即使按旧步骤耗时估算，作业也会在约 127 和 122 秒完成，两次整轮分别有约 22 和 23 秒的缩短空间。 [首轮 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47628367606) · [最终 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47629094610)
