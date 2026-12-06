@@ -716,7 +716,9 @@ GitHub Actions 的 `mysql-rollback-snapshot (concurrent-write)` 用同次构建�
 
 ### 配置读取与去重同时故障
 
-构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-flag-first`。将场景换为 `export-config-first` 可交换恢复顺序。两组各自启动隔离 H2 和一个 Java 导出进程。代理只让配置列表和去重判断返回 503，Watch 通知仍会送达。夹具核对故障期的旧缓存和确认游标、只恢复一项时的输出，以及两项都恢复后自动用上最新设置。最后再改一次上限，确认同一进程继续收到更新。 [Plan79 实测](CURRENT_STATE.md#config-plan79--2026-12-04)
+构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-recovery-orders`。与 CI 的 `export-recovery` 作业一样，两组共用一台临时 H2 服务，分别使用自己的应用、模拟写入密钥、Java 导出进程、缓存目录和故障代理。两组都结束后再次读回第一组的配置、历史、订阅进度和缓存，核对与第二组启动前一致。 [Plan112 对照](CURRENT_STATE.md#config-plan112--2026-12-06)
+
+改用 `--scenario export-flag-first` 或 `--scenario export-config-first` 可分别启动独立 H2 服务调查某个恢复顺序。每组代理让配置列表和去重判断返回 503，Watch 通知仍会送达。夹具核对故障期的旧缓存和确认游标、只恢复一项时的输出，以及两项都恢复后自动用上最新设置。最后再改一次上限，确认同一进程继续收到更新。合跑时 `server.log` 在 `Logs:` 指向的目录内，两个 `client-export.log` 在各自的场景子目录内。CI 失败时可以从 `export-recovery-logs` 一起下载。 [Plan79 实测](CURRENT_STATE.md#config-plan79--2026-12-04)
 
 ### 导出接收端提前关闭
 

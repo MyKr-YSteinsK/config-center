@@ -289,11 +289,8 @@ jobs:
       - name: Verify exports while feature requests pause and after they recover
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-breaker-recovery
 
-      - name: Verify combined export outage with flag evaluation restored first
-        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-flag-first
-
-      - name: Verify combined export outage with configuration reads restored first
-        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-config-first
+      - name: Verify both restoration orders after a combined export outage
+        run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-recovery-orders
 
       - name: Upload export recovery fixture logs
         if: failure()
@@ -302,6 +299,7 @@ jobs:
           name: export-recovery-logs
           path: |
             target/standalone-cli-*/*.log
+            target/standalone-cli-*/export-*/*.log
             target/export-flag-write-disconnect-*/*.log
             target/export-flag-write-disconnect-*/*.json
             target/export-flag-write-disconnect-*/*.jsonl

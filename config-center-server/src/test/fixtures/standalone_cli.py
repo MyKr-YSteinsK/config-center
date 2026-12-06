@@ -43,8 +43,8 @@ def post_scoped(port, path, *, number=None, scope=SCOPE, api_key=KEY, **intent):
     return request(port, "POST", path, json.dumps({**scope, **intent}), headers)
 
 
-def write_config(port, path=CONFIGS, *, number=None, **intent):
-    return post_scoped(port, path, number=number, key=CONFIG_KEY, **intent)
+def write_config(port, path=CONFIGS, *, number=None, scope=SCOPE, api_key=KEY, **intent):
+    return post_scoped(port, path, number=number, scope=scope, api_key=api_key, key=CONFIG_KEY, **intent)
 
 
 def seed(port, value):
@@ -138,15 +138,15 @@ def config_value(row):
     return row["version"], row["value"]
 
 
-def read_config_state(port):
-    current = request(port, "GET", f"{CONFIGS}/{CONFIG_KEY}?{urlencode(SCOPE)}").expect()
-    history = request(port, "GET", f"{CONFIGS}/history?{urlencode({**SCOPE, 'key': CONFIG_KEY})}").expect()
-    watch = request(port, "GET", f"{CONFIGS}/watch?{urlencode({**SCOPE, 'sinceVersion': 0, 'timeoutSeconds': 1})}").expect()
+def read_config_state(port, *, scope=SCOPE):
+    current = request(port, "GET", f"{CONFIGS}/{CONFIG_KEY}?{urlencode(scope)}").expect()
+    history = request(port, "GET", f"{CONFIGS}/history?{urlencode({**scope, 'key': CONFIG_KEY})}").expect()
+    watch = request(port, "GET", f"{CONFIGS}/watch?{urlencode({**scope, 'sinceVersion': 0, 'timeoutSeconds': 1})}").expect()
     return current, history, watch
 
 
-def check_state(port, stage, reply, *, revision, versions):
-    current, history, watch = read_config_state(port)
+def check_state(port, stage, reply, *, revision, versions, scope=SCOPE):
+    current, history, watch = read_config_state(port, scope=scope)
     returned = config_value(reply.body["data"]) if reply.body["data"] is not None else None
     current_value = config_value(current)
     history_values = [config_value(row) for row in history]
@@ -1259,7 +1259,7 @@ def play_export_breaker_recovery(port, java, isolated_jar, run, env):
           "five export results and exit 0.", flush=True)
 
 
-def play_export_dual_recovery(port, java, isolated_jar, run, env, *, flag_first):
+def play_export_dual_recovery(port, java, isolated_jar, run, env, *, flag_first, scope=SCOPE, api_key=KEY):
     evaluate_path = FEATURES + "/evaluate"
     config_offline = threading.Event()
 
@@ -1268,12 +1268,13 @@ def play_export_dual_recovery(port, java, isolated_jar, run, env, *, flag_first)
             return (path == CONFIGS and config_offline.is_set()) or super().should_block(path)
 
     v1, v2, v3 = (1, "3"), (2, "5"), (3, "4")
-    created = write_config(port, value=v1[1])
+    created = write_config(port, scope=scope, api_key=api_key, value=v1[1])
     assert config_value(created.expect()) == v1, created
-    check_state(port, "Initial export limit", created, revision=1, versions=[v1])
-    flag = post_scoped(port, FEATURES, name=EXPORT_FLAG, enabled=True, rolloutPercentage=0, allowlist=[USER]).expect()
+    check_state(port, "Initial export limit", created, scope=scope, revision=1, versions=[v1])
+    flag = post_scoped(port, FEATURES, scope=scope, api_key=api_key, name=EXPORT_FLAG, enabled=True,
+                       rolloutPercentage=0, allowlist=[USER]).expect()
     assert (flag["version"], flag["enabled"]) == (1, True), flag
-    query = {**SCOPE, "name": EXPORT_FLAG, "userId": USER}
+    query = {**scope, "name": EXPORT_FLAG, "userId": USER}
     evaluated = request(port, "GET", evaluate_path + "?" + urlencode(query)).expect()
     assert (evaluated["enabled"], evaluated["bucket"]) == (True, -1), evaluated
     decision = {field: evaluated[field] for field in ("enabled", "bucket", "decision")}
@@ -1301,7 +1302,7 @@ def play_export_dual_recovery(port, java, isolated_jar, run, env, *, flag_first)
     probe_delay = 5.1
 
     with read_proxy(port, evaluate_path, handler=BlockConfigReads) as proxy:
-        command = client_command(java, isolated_jar, proxy.server_port)
+        command = client_command(java, isolated_jar, proxy.server_port, scope=scope)
         command += [f"--demo.export.deduplicateFlag={EXPORT_FLAG}", "--demo.watch.recoveryTimeoutSeconds=60"]
         with export_session(command, run, env) as (child, events):
             read_export_event(child, events, b"Export policy ", expected={"version": 1, "limit": 3})
@@ -1314,7 +1315,7 @@ def play_export_dual_recovery(port, java, isolated_jar, run, env, *, flag_first)
             start = len(proxy.reads)
             config_offline.set()
             proxy.block_reads.set()
-            updated = write_config(port, value=v2[1], expectedVersion=1)
+            updated = write_config(port, scope=scope, api_key=api_key, value=v2[1], expectedVersion=1)
             assert config_value(updated.expect()) == v2, updated
             wait_for_watch_progress(child, events, pending_message, pending_progress, expect_no_policy=True)
             check_export_batch(child, events, "Both endpoints unavailable", degraded, batch=batch)
@@ -1346,9 +1347,9 @@ def play_export_dual_recovery(port, java, isolated_jar, run, env, *, flag_first)
             new_tag = cached_etag(cache, v2)
             assert new_tag != old_tag
             check_export_batch(child, events, "Both endpoints restored without another write", restored, batch=batch)
-            check_state(port, "After both recoveries", updated, revision=2, versions=[v2, v1])
+            check_state(port, "After both recoveries", updated, scope=scope, revision=2, versions=[v2, v1])
 
-            following = write_config(port, value=v3[1], expectedVersion=2)
+            following = write_config(port, scope=scope, api_key=api_key, value=v3[1], expectedVersion=2)
             assert config_value(following.expect()) == v3, following
             wait_for_watch_progress(child, events, "Watch round ",
                                     "observedRevision=3, confirmedCursor=3, pendingSync=false, source=http-200")
@@ -1363,6 +1364,8 @@ def play_export_dual_recovery(port, java, isolated_jar, run, env, *, flag_first)
         assert (partial_evaluation < first_refresh) == flag_first, reads
         assert any(path == CONFIGS + "/watch" and params["sinceVersion"] == ["2"] and status == 200
                    for path, params, _, status in reads), reads
+        assert all(params.get("app") == [scope["app"]] and params.get("env") == [scope["env"]]
+                   for path, params, _, _ in proxy.reads if path in (CONFIGS, CONFIGS + "/watch")), proxy.reads
         evaluations = [read for read in proxy.reads if read[0] == evaluate_path]
 
     codes = [200, 503, 503, 503] + ([200] if flag_first else [503, 503, 503]) + [200, 200]
@@ -1372,11 +1375,13 @@ def play_export_dual_recovery(port, java, isolated_jar, run, env, *, flag_first)
     results = [json.loads(line.removeprefix(prefix)) for line in child.log.read_text(encoding="utf-8").splitlines()
                if line.startswith(prefix)]
     assert results == [control, degraded, partial, restored, continued], (results, child.log)
-    check_state(port, "After the next ordinary update", following, revision=3, versions=[v3, v2, v1])
-    history = request(port, "GET", FEATURES + "/history?" + urlencode({**SCOPE, "name": EXPORT_FLAG})).expect()
+    final_config = check_state(port, "After the next ordinary update", following, scope=scope,
+                               revision=3, versions=[v3, v2, v1])
+    history = request(port, "GET", FEATURES + "/history?" + urlencode({**scope, "name": EXPORT_FLAG})).expect()
     assert [(row["version"], row["enabled"]) for row in history] == [(1, True)], history
     wait_until(lambda: pending_waiters(port) == 0, 8, "dual recovery to release its Watch waiter")
     print(f"PASS: {first_path} recovered first; evaluation HTTP {codes}; five export results; exit 0.", flush=True)
+    return final_config, history
 
 
 @contextmanager
@@ -1396,12 +1401,50 @@ def serve_local_h2(java, run, *server_options):
         yield port, env
 
 
+def copy_client_jar(run):
+    client_home = run / "client"
+    client_home.mkdir(parents=True)
+    isolated_jar = client_home / CLIENT_JAR.name
+    shutil.copyfile(CLIENT_JAR, isolated_jar)
+    return isolated_jar
+
+
+def print_jar_hashes(isolated_jar):
+    for label, path in (("Server", JAR), ("Client", isolated_jar)):
+        with path.open("rb") as artifact:
+            print(f"{label} JAR SHA-256: {hashlib.file_digest(artifact, 'sha256').hexdigest()}", flush=True)
+
+
+def play_export_recovery_orders(java, run):
+    flag_run, config_run = run / "export-flag-first", run / "export-config-first"
+    flag_jar, config_jar = copy_client_jar(flag_run), copy_client_jar(config_run)
+    print_jar_hashes(flag_jar)
+    scope = {**SCOPE, "app": "cli-smoke-config-first"}
+    api_key = "cli-config-first-fixture-only"
+    grant = (f"--security.api-keys[1].key={api_key}", f"--security.api-keys[1].app={scope['app']}",
+             f"--security.api-keys[1].env={scope['env']}")
+    with serve_local_h2(java, run, *grant) as (port, env):
+        first_config, first_flag_history = play_export_dual_recovery(port, java, flag_jar, flag_run, env,
+                                                                    flag_first=True)
+        first_cache = flag_jar.parent / CACHE_FILE
+        first_cache_bytes = first_cache.read_bytes()
+        play_export_dual_recovery(port, java, config_jar, config_run, env, flag_first=False,
+                                  scope=scope, api_key=api_key)
+        assert read_config_state(port) == first_config, "Second recovery order changed the first configuration scope"
+        history_path = FEATURES + "/history?" + urlencode({**SCOPE, "name": EXPORT_FLAG})
+        assert request(port, "GET", history_path).expect() == first_flag_history, "First flag history changed"
+        assert first_cache.read_bytes() == first_cache_bytes, "First client cache changed"
+    print("PASS: both recovery orders used one H2 server; the first scope and client cache stayed unchanged.",
+          flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", choices=("smoke", "config-change", "cache-recovery",
                                                 "export", "export-mixed", "export-recovery", "export-startup", "export-startup-304",
                                                 "export-limit-repair", "export-limit-switch", "export-retry-switch",
                                                 "export-breaker-recovery", "export-flag-first", "export-config-first",
+                                                "export-recovery-orders",
                                                 "export-closed-output",
                                                 "export-rollout", "export-jsonl"),
                         default="smoke",
@@ -1413,16 +1456,15 @@ def main():
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="standalone-cli-", dir=target))
-    client_home = run / "client"
-    client_home.mkdir()
-    isolated_jar = client_home / CLIENT_JAR.name
-    shutil.copyfile(CLIENT_JAR, isolated_jar)
     print(f"Logs: {run}", flush=True)
     java = resolve_java()
+    if args.scenario == "export-recovery-orders":
+        play_export_recovery_orders(java, run)
+        return
+    isolated_jar = copy_client_jar(run)
+    client_home = isolated_jar.parent
     if args.scenario != "smoke":
-        for label, path in (("Server", JAR), ("Client", isolated_jar)):
-            with path.open("rb") as artifact:
-                print(f"{label} JAR SHA-256: {hashlib.file_digest(artifact, 'sha256').hexdigest()}", flush=True)
+        print_jar_hashes(isolated_jar)
     with serve_local_h2(java, run) as (port, env):
         cli = client_command(java, isolated_jar, port)
         if args.scenario == "config-change":
