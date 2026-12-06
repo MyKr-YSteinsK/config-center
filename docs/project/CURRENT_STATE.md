@@ -1,5 +1,18 @@
 # 当前状态
 
+## Config-Plan111 · 2026-12-06
+
+审查基线 `a67cc507a0c0e50f15c23887a0855d9a611abfb4`。用 Plan110 两次相同工作流的成功运行，核对构建完成前的等待。下游开始取 `cli-recovery`、`export-and-history`、`export-recovery` 最早开始的时刻，从工作流创建起算。 [GitHub 作业时间](https://docs.github.com/en/rest/actions/workflow-jobs)
+
+| 运行 | 构建作业 | 其中 Watch 500 专项 | 最早的实包作业开始 | 整轮等待 | 各作业耗时之和 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Plan110 首轮](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47606775900) | 98 秒 | 31 秒 | 102 秒 | 326 秒 | 1,769 秒 |
+| [Plan110 最终](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47607356646) | 109 秒 | 33 秒 | 113 秒 | 353 秒 | 1,814 秒 |
+
+原 Maven 专项移到 `watch-export-500`。它下载同次构建的 JAR，用原命令编译并运行服务端的专项测试，启动独立 H2 和真实客户端。两个用例仍是整轮 CI 的通过条件。失败时沿用 `watch-export-500-logs`，专项 Surefire 报告改从 `watch-export-500-surefire` 下载。对照确认其他作业定义一致，普通构建的 JAR、Surefire 和 JaCoCo 仍从原作业上传。 [CI 作业说明](RUNBOOK.md#查看-github-ci)
+
+本机 JDK 17 用原 Maven 专项实跑，两项通过，总用时 41.5 秒。用例覆盖短故障解除后继续导出，以及持续故障退出后用原缓存重启。日志和 Surefire 报告在 Git 忽略目录 `docs/delete/Config-Plan111/`。 [专项用法](RUNBOOK.md#导出时-watch-收到-500)
+
 ## Config-Plan110 · 2026-12-06
 
 审查基线 `09b9bf2d630555cb6871e7342995871d6590471f`。用 Plan109 两次成功运行的 GitHub 作业步骤时间测量当时最后完成的 MySQL 集成。Maven 步骤包括编译打包、单测和 MySQL 集成测试。六套 MySQL 集成测试均实际执行了 46 项，两轮报告的套件耗时之和分别为 46.20 秒和 42.17 秒。 [作业计时接口](https://docs.github.com/en/rest/actions/workflow-jobs)

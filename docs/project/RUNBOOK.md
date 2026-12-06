@@ -23,15 +23,16 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 | 只验证服务端 | `.\mvnw.cmd -q -B -pl config-center-server test` |
 | 只验证客户端 | `.\mvnw.cmd -q -B -pl config-center-client test` |
 | 验证持久层 | 启动独立 `config_center_it` 后运行 `.\mvnw.cmd -q -B -Pmysql-it verify`，结果在服务端 `target/failsafe-reports/` |
-| 验证候选提交的远端环境 | [Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) 以 SHA 核对同一次运行的十三项作业 |
+| 验证候选提交的远端环境 | [Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) 以 SHA 核对同一次运行的十四项作业 |
 
 ### 查看 GitHub CI
 
-`build-test` 运行两模块 Maven 验证和 Watch 500 恢复专项，交付本次构建的两个 JAR，以及 Surefire 和 JaCoCo 报告。构建成功后，`cli-recovery`、`export-and-history`、`export-recovery` 和八项备份恢复检查下载同次运行的 JAR，并行执行。`mysql-integration` 在单套 MySQL 上从工作流开始就独立运行。 [耗时对照](CURRENT_STATE.md#config-plan110--2026-12-06)
+`build-test` 运行两模块 Maven 验证，交付本次构建的两个 JAR，以及 Surefire 和 JaCoCo 报告。构建成功后，`watch-export-500`、三项 CLI 与导出检查和八项备份恢复检查下载同次运行的 JAR，并行执行。`mysql-integration` 在单套 MySQL 上从工作流开始就独立运行。 [耗时对照](CURRENT_STATE.md#config-plan111--2026-12-06)
 
 | 作业 | 主要验收 | 失败时查看的产物 |
 | --- | --- | --- |
-| `build-test` | 服务端 H2、客户端单测、真实 Watch 500 | `watch-export-500-logs` 及 Maven 测试报告 |
+| `build-test` | 服务端 H2、客户端单测，以及打包 | `surefire-reports`、`jacoco-report` |
+| `watch-export-500` | 真实 HTTP 500 时继续导出、恢复补读、持续失败退出并重启 | `watch-export-500-surefire`、`watch-export-500-logs` |
 | `cli-recovery` | CLI 启动、缓存、订阅、拒绝与文件输出 | `standalone-cli-logs` |
 | `export-and-history` | 环境隔离、开关、回执、面试流程与 Chromium 历史页 | `export-cli-logs`、`config-history-browser` |
 | `export-recovery` | 导出配置切换与启动、读失败后的恢复、保存回信丢失 | `export-recovery-logs` |
@@ -724,6 +725,8 @@ GitHub Actions 的 `mysql-rollback-snapshot (concurrent-write)` 用同次构建�
 ### 导出时 Watch 收到 500
 
 在仓库根先用 `./mvnw -q -B clean verify` 构建客户端 JAR，再用 `./mvnw -q -B -pl config-center-server -Dtest=ConfigWatchExport500Scenario test` 单独运行专项。Windows 用 `.\mvnw.cmd`，并把 `-Dtest=ConfigWatchExport500Scenario` 放入引号。测试启动独立的 H2 和真实 Java 导出进程。短故障用例核对 500 的响应和服务日志、故障时导出使用的版本、解除故障后自动补读，以及后续更新。 [Plan69 实测](CURRENT_STATE.md#config-plan69--2026-12-03)
+
+CI 的 `watch-export-500` 使用这条专项命令和同次构建的客户端 JAR。`watch-export-500-surefire` 保存两个用例的报告。失败时可从 `watch-export-500-logs` 找到客户端与重启日志。 [CI 验收](CURRENT_STATE.md#config-plan111--2026-12-06)
 
 持续故障用例将恢复窗口设为 3 秒，保持故障到进程自行退出。它核对退出码、原缓存和终止摘要中的 `lastHttpTraceId`，随后解除故障，用原缓存重启并核对已经保存的新值。原进程和重启的日志位于服务端模块的 `target/watch-export-500-*/`。 [Plan70 实测](CURRENT_STATE.md#config-plan70--2026-12-03)
 
