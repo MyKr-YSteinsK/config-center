@@ -298,20 +298,6 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=20
-      mysql_restore:
-        image: mysql:8.4
-        env:
-          MYSQL_DATABASE: config_center_it
-          MYSQL_USER: config_center_restore_it
-          MYSQL_PASSWORD: mysql-restore-it-${{ github.run_id }}-${{ github.run_attempt }}
-          MYSQL_ROOT_PASSWORD: mysql-restore-root-${{ github.run_id }}-${{ github.run_attempt }}
-        ports:
-          - '127.0.0.1:3307:3306'
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=20
 
     steps:
       - name: Checkout
@@ -344,19 +330,11 @@ jobs:
         timeout-minutes: 5
         run: python3 -X utf8 -B config-center-server/src/test/fixtures/export_flag_receipt_restart.py --ci-mysql
 
-      - name: Verify Watch recovery through long and short interruptions and retry writes after restore
-        timeout-minutes: 5
-        env:
-          CONFIG_CENTER_RESTORE_PORT: ${{ job.services.mysql_restore.ports['3306'] }}
-          CONFIG_CENTER_RESTORE_PASSWORD: mysql-restore-it-${{ github.run_id }}-${{ github.run_attempt }}
-        run: python3 -X utf8 -B config-center-server/src/test/fixtures/mysql_watch_restore.py --ci-mysql
-
       - name: Capture MySQL service log
         if: failure()
         run: |
           mkdir -p config-center-server/target
           docker logs "${{ job.services.mysql.id }}" > config-center-server/target/mysql-service.log 2>&1
-          docker logs "${{ job.services.mysql_restore.id }}" > config-center-server/target/mysql-restore-service.log 2>&1
 
       - name: Upload MySQL integration reports
         if: failure()
@@ -369,18 +347,11 @@ jobs:
             **/target/failsafe-reports/*
             config-center-server/target/mysql-it.log
             config-center-server/target/mysql-service.log
-            config-center-server/target/mysql-restore-service.log
             target/mysql-watch-restart-*/*.log
             target/mysql-watch-restart-*/*.json
             target/export-flag-receipt-restart-*/*.log
             target/export-flag-receipt-restart-*/*.json
             target/export-flag-receipt-restart-*/*.jsonl
-            target/mysql-watch-restore-*/*.log
-            target/mysql-watch-restore-*/*.json
-            target/mysql-watch-restore-*/equal-revision/*.log
-            target/mysql-watch-restore-*/equal-revision/*.json
-            target/mysql-watch-restore-*/short-retry/*.log
-            target/mysql-watch-restore-*/short-retry/*.json
 
   mysql-flag-restore:
     name: ${{ matrix.job }} (${{ matrix.mode }})
@@ -398,6 +369,8 @@ jobs:
             mode: rollback-missing-receipt
           - job: mysql-rollback-snapshot
             mode: concurrent-write
+          - job: mysql-watch-restore
+            mode: cutover
     env:
       CONFIG_CENTER_DB_URL: jdbc:mysql://127.0.0.1:3306/config_center_it?serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true
       CONFIG_CENTER_DB_USERNAME: config_center_it
@@ -504,6 +477,14 @@ jobs:
           python3 -X utf8 -B config-center-server/src/test/fixtures/rollback_batch_snapshot.py \
             --restore-demo --ci-mysql 2>&1 | tee target/rollback-batch-snapshot.log
 
+      - name: Verify Watch recovery through long and short interruptions and retry writes after restore
+        if: matrix.job == 'mysql-watch-restore'
+        timeout-minutes: 5
+        env:
+          CONFIG_CENTER_RESTORE_PORT: ${{ job.services.mysql_restore.ports['3306'] }}
+          CONFIG_CENTER_RESTORE_PASSWORD: mysql-flag-target-${{ github.run_id }}-${{ github.run_attempt }}
+        run: python3 -X utf8 -B config-center-server/src/test/fixtures/mysql_watch_restore.py --ci-mysql
+
       - name: Capture restore MySQL service logs
         if: failure()
         run: |
@@ -512,7 +493,7 @@ jobs:
           docker logs "${{ job.services.mysql_restore.id }}" > target/mysql-flag-target.log 2>&1
 
       - name: Upload restore reports
-        if: failure() || (success() && matrix.job == 'mysql-rollback-snapshot')
+        if: failure() || (success() && (matrix.job == 'mysql-rollback-snapshot' || matrix.job == 'mysql-watch-restore'))
         uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.job }}-${{ matrix.mode }}-reports
@@ -528,3 +509,9 @@ jobs:
             target/rollback-batch-snapshot.log
             target/rollback-batch-snapshot-*/*.log
             target/rollback-batch-snapshot-*/*.json
+            target/mysql-watch-restore-*/*.log
+            target/mysql-watch-restore-*/*.json
+            target/mysql-watch-restore-*/equal-revision/*.log
+            target/mysql-watch-restore-*/equal-revision/*.json
+            target/mysql-watch-restore-*/short-retry/*.log
+            target/mysql-watch-restore-*/short-retry/*.json

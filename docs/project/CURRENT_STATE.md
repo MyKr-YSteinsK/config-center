@@ -1,5 +1,18 @@
 # 当前状态
 
+## Config-Plan110 · 2026-12-06
+
+审查基线 `09b9bf2d630555cb6871e7342995871d6590471f`。用 Plan109 两次成功运行的 GitHub 作业步骤时间测量当时最后完成的 MySQL 集成。Maven 步骤包括编译打包、单测和 MySQL 集成测试。六套 MySQL 集成测试均实际执行了 46 项，两轮报告的套件耗时之和分别为 46.20 秒和 42.17 秒。 [作业计时接口](https://docs.github.com/en/rest/actions/workflow-jobs)
+
+| 运行 | 初始化数据库容器 | Maven 验证 | Watch 重启 | 开关重启 | 双库恢复 | MySQL 集成作业 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Plan109 首轮](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47604659533/job/145940431787) | 27 秒 | 117 秒 | 34 秒 | 57 秒 | 110 秒 | 352 秒 |
+| [Plan109 最终](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47605248352/job/145942263813) | 25 秒 | 113 秒 | 34 秒 | 58 秒 | 110 秒 | 350 秒 |
+
+双库恢复移到 `mysql-watch-restore (cutover)`，复用构建作业的两个 JAR 和恢复矩阵的隔离 MySQL 8.4 服务配置。MySQL 集成保留原 Maven 验证和两种同库重启，使用一套测试库。核对了原恢复命令、超时、测试脚本和报告路径。新作业的合成报告和 JVM 日志在成功与失败时均可下载，失败时另附两个实例的服务日志。 [CI 作业说明](RUNBOOK.md#查看-github-ci)
+
+本机用 JDK 17.0.12、两个隔离 MySQL 8.0.46 和存量实包复跑，连同数据库初始化和退出用时 148.1 秒。五次服务进程从启动到就绪分别为 11.08、9.52、9.81、12.68、12.99 秒。较低进度和相同进度两次切库从旧服务停止到 CLI 确认为 21.66 秒和 27.05 秒，两段都包含新服务启动。短断线对照看到同一 Watch 从 HTTP 503 重试到 200，恢复后也逐笔核对了补写、冲突与重放。 [复跑入口](RUNBOOK.md#mysql-较早备份恢复)
+
 ## Config-Plan109 · 2026-12-06
 
 审查基线 `46980f184e74b1ed5d978d01c0cc46ba2d2f82da`。用两次工作流文件相同、首次执行成功的 `master` 推送作为耗时基线。整轮等待取 GitHub 从创建到更新为成功的时间，各作业耗时取开始到结束。作业耗时之和用于对照并行后的用量。 [工作流作业时间](https://docs.github.com/en/rest/actions/workflow-jobs) · [作业与日志入口](RUNBOOK.md#查看-github-ci)
