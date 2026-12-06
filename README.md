@@ -1,12 +1,49 @@
 # config-center
 
-`config-center` is a Java 17 and Spring Boot configuration center with versioned writes, rollback, Feature Flag evaluation, and a resilient Java CLI. The local walkthrough shows configuration reads with ETag, namespace Watch, and how a feature decision is explained. H2 provides a zero-dependency local start. MySQL and Flyway provide versioned persistent storage.
+`config-center` lets Java applications read configuration, receive changes while they run, and turn features on for selected users. It keeps version history so you can see what changed or restore an older setting. It runs on Java 17 and Spring Boot, with H2 for local demos and MySQL with Flyway for persistent storage.
 
-Start with the local H2 demo to watch one export batch change from 10 to 15 records and back to 10 after a rollback. Compare the three versions in the built-in history page. [Hands-on demo in Chinese](docs/project/DEMO.md)
+## Prerequisites and build
 
-For a short live demo, one command runs versioned saves, a lost-reply retry, rollback, and a two-user rollout with the same Java exporter. [Three-minute interview walkthrough in Chinese](docs/project/INTERVIEW.md)
+Open a terminal in the repository root, where `pom.xml` and `mvnw.cmd` are located. Run `java -version` and `javac -version` to confirm both report version 17. If either command is missing or reports another version, check your JDK installation, `PATH`, and `JAVA_HOME` before building.
 
-The MySQL walkthrough uses the same batch to show that the history survives a service restart and the running exporter picks up the next update. [MySQL restart walkthrough](docs/project/DEMO.md#重启服务后继续导出)
+Keep internet access available for the first build. The Maven Wrapper downloads Maven 3.9.16 and any missing project dependencies. Run the command for your terminal.
+
+Windows PowerShell
+
+```powershell
+.\mvnw.cmd -q -B clean verify
+```
+
+Unix-like shell
+
+```bash
+./mvnw -q -B clean verify
+```
+
+The build runs both modules' tests and creates the server and client JARs in their respective `target/` directories. Each module has a test coverage report under `target/site/jacoco/index.html`.
+
+## Run the first demo
+
+Check that `python --version` reports Python 3.11 or later. Use `python3` in both commands if that is how your installation names it. From the same terminal, run the demo. The script starts its own empty H2 test service and Java exporter, then stops them when it finishes.
+
+```powershell
+python -X utf8 -B config-center-server/src/test/fixtures/interview_demo.py
+```
+
+Look for `PASS` at the end and `Logs:` near the start. Open `client-export.log` in the printed directory and look for `Export result`. One batch of 15 records yields **10 → 15 → 10** as the configured limit changes and then rolls back. The lost-reply retry retrieves the original result, and the same batch shows how a staged rollout changes the export for two users. [Three-minute interview walkthrough in Chinese](docs/project/INTERVIEW.md)
+
+If the script says to build both JARs first, finish the build above and run the demo again. Keep the `Logs:` directory when troubleshooting a demo that has already started.
+
+## Where to go next
+
+| What you want to see | Start here |
+| --- | --- |
+| Start the server yourself and check that it responds | [Local H2 startup](#quick-start-h2) |
+| Save an example configuration and compare versions in a browser | [Hands-on walkthrough in Chinese](docs/project/DEMO.md) |
+| Keep data after a restart | [MySQL with Docker Compose](#persistent-start-mysql--docker-compose) · [MySQL restart walkthrough](docs/project/DEMO.md#重启服务后继续导出) |
+| Check how backups, saved replies, and concurrent writes are tested | [MySQL recovery reports](docs/project/RUNBOOK.md#从空库演示备份恢复与并发核对) |
+
+For automated results, open a run of [GitHub Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) and check its commit SHA. The job list shows build, client, and MySQL checks. The Artifacts section includes the recovery reports described in the runbook. For local results by scenario, see [current verification](docs/project/CURRENT_STATE.md).
 
 ## Repository capabilities
 
@@ -39,32 +76,6 @@ flowchart LR
     Rate --> Metrics
 ```
 
-## Prerequisites and build
-
-- JDK 17
-- Internet access on the first wrapper run so Maven 3.9.16 can be downloaded
-- Docker Desktop with Docker Compose only for the persistent startup path
-- MySQL 8.0.17 or later with `utf8mb4_0900_bin` when running the manually managed persistent profile
-
-Windows PowerShell:
-
-```powershell
-.\mvnw.cmd -q -B clean verify
-```
-
-Unix-like shell:
-
-```bash
-./mvnw -q -B clean verify
-```
-
-The build runs both modules' tests and generates JaCoCo reports under:
-
-- `config-center-server/target/site/jacoco/index.html`
-- `config-center-client/target/site/jacoco/index.html`
-
-See [current verification](docs/project/CURRENT_STATE.md) for the tested build and environment.
-
 ## Quick start: H2
 
 After the build, start the executable server jar:
@@ -72,6 +83,8 @@ After the build, start the executable server jar:
 ```powershell
 java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.profiles.active=local
 ```
+
+Leave that terminal running and open `http://localhost:8080/actuator/health`. Expect a JSON response with `"status":"UP"`. If port 8080 is busy, add `--server.port=8081` to the command and open the health URL on port 8081. Press `Ctrl+C` in the server terminal when finished.
 
 Omitting `spring.profiles.active` also selects `local`. Automated server tests activate the isolated `test` profile.
 Direct local and MySQL JAR processes listen on `127.0.0.1` by default through `SERVER_ADDRESS`; change that process-level address only when a different direct-runtime boundary is intended.
@@ -93,6 +106,8 @@ The default port is `8080`. Important local endpoints:
 - Prometheus: `http://localhost:8080/actuator/prometheus`
 
 ## Persistent start: MySQL + Docker Compose
+
+For Compose on Windows, use Docker Desktop with Docker Compose. A manually managed database requires MySQL 8.0.17 or later with `utf8mb4_0900_bin`.
 
 On Windows, a fresh Git checkout keeps the root `mvnw` script in LF even with `core.autocrlf=true`, so the Linux image can execute it. `git ls-files --eol -- mvnw` should show `w/lf`. [Windows checkout verification](docs/project/CURRENT_STATE.md#config-plan15--2026-12-01)
 

@@ -4,7 +4,7 @@
 
 ## 开始前
 
-用 JDK 17 提前打包服务端和客户端。现场在仓库根目录用 Python 3.11 或更新版本运行下面的命令。脚本启动一个本机 H2 空库和一个导出进程，自动验证各步输出，结束后关闭进程。 [构建说明](../../README.md#prerequisites-and-build)
+先按 README 检查 JDK 17、构建两个 JAR，再确认终端能运行 Python 3.11 或更新版本。现场在仓库根目录执行下面的命令。脚本启动一个本机 H2 空库和一个导出进程，自动验证各步输出，结束后关闭进程。 [从构建到首次演示](../../README.md#prerequisites-and-build)
 
 ```powershell
 python -X utf8 -B config-center-server/src/test/fixtures/interview_demo.py

@@ -1,5 +1,11 @@
 # 当前状态
 
+## Config-Plan108 · 2026-12-06
+
+审查基线 `1e9681c978b2259399cdac053dc5b826277a368f`。README 首页依次说明环境检查、构建、首次演示和后续入口。手动启动有健康检查和退出步骤，GitHub Actions 入口说明怎样确认提交和找到 MySQL 恢复报告。中文讲稿沿用首页构建说明。 [首次上手](../../README.md#prerequisites-and-build) · [结果入口](../../README.md#where-to-go-next)
+
+在本机 PowerShell 使用 JDK 17.0.12 和 Python 3.14.6 按该路线实跑。服务端 124 项与客户端 139 项测试均通过，两份覆盖率报告生成。H2 实包演示耗时 20.4 秒，核对了 14 条实际导出结果、丢回信后取回原结果和配置回滚。另按 README 手动启动，端口 8080 健康检查返回 HTTP 200 和 `UP`，退出后端口关闭。缺少 JAR 时实测退出码 2 并提示先构建。核对 README 和面试讲稿的 109 个本地链接。实测转录在 Git 忽略目录 `docs/delete/Config-Plan108/`。
+
 ## Config-Plan107 · 2026-12-06
 
 审查基线 `6940895562ecc27888f8dc7eacbe8d1b1d30a6c2`。现有 MySQL 恢复矩阵新增 `mysql-rollback-snapshot (concurrent-write)`，复用同次构建的服务端 JAR。该任务独占两套空 MySQL，核对命令用独立的 SELECT 账号。通过和失败均上传已生成的合成 JSON 与日志，失败时另附数据库服务日志。 [CI 配置](../../.github/workflows/ci.yml) · [报告入口](RUNBOOK.md#从空库演示备份恢复与并发核对)
