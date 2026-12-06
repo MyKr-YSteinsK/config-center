@@ -1,6 +1,6 @@
 """Verify Watch and numbered writes after restoring an older backup on another MySQL instance."""
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from functools import partial
 import hashlib
 from http.server import ThreadingHTTPServer
@@ -27,6 +27,7 @@ SCOPE = {"app": "mysql-watch-restore", "env": "dev"}
 BACKED_UP = {LIMIT: [(1, "10")], MODE: [(1, "normal")]}
 LATER = {LIMIT: [(2, "20"), *BACKED_UP[LIMIT]], MODE: [(2, "compact"), *BACKED_UP[MODE]]}
 NEXT = {**BACKED_UP, MODE: [(2, "quiet"), *BACKED_UP[MODE]]}
+AFTER_RETRY = {**NEXT, LIMIT: LATER[LIMIT]}
 BEFORE_BACKUP_NUMBER = "restore-before-backup-mode"
 AFTER_BACKUP_NUMBERS = {LIMIT: "restore-after-backup-limit", MODE: "restore-after-backup-mode"}
 BEFORE_BACKUP_WRITE = {"key": MODE, "value": BACKED_UP[MODE][0][1]}
@@ -76,8 +77,7 @@ def check_retries(run, port, target, save, before, original, source_receipts):
     number, intent = AFTER_BACKUP_NUMBERS[LIMIT], AFTER_BACKUP_WRITES[LIMIT]
     applied = numbered_write(save, run, "target-missing-receipt-written", number, intent)["data"]
     assert config_value(applied) == LATER[LIMIT][0], applied
-    histories = {**NEXT, LIMIT: LATER[LIMIT]}
-    after_write = capture(run, "target-after-numbered-write", port, target, histories, 4)
+    after_write = capture(run, "target-after-numbered-write", port, target, AFTER_RETRY, 4)
     assert after_write["sql"]["history"][1:] == before["sql"]["history"]
     assert after_write["sql"]["current"][1] == before["sql"]["current"][1]
     new_receipt = after_write["receipts"][number]
@@ -87,7 +87,7 @@ def check_retries(run, port, target, save, before, original, source_receipts):
 
     replay = numbered_write(save, run, "target-new-receipt-replay", number, intent, replayed="true")
     assert replay["data"] == applied, replay
-    assert capture(run, "target-after-new-receipt-replay", port, target, histories, 4) == after_write
+    assert capture(run, "target-after-new-receipt-replay", port, target, AFTER_RETRY, 4) == after_write
 
 
 class WatchCutoverProxy(CliProxy):
@@ -138,35 +138,18 @@ def check_short_retry(run, java, env, source_port, restored_port, restored_rows)
     assert pending_waiters(source_port) == pending_waiters(restored_port) == 0
 
 
-def check_equal_revision(run, java, source, source_environment, target, target_environment):
-    run.mkdir()
-    source_env = watch_environment(source_environment, run)
+def check_equal_revision(run, java, source, source_env, target, target_environment, old_server, port, source_before):
     target_env = watch_environment(target_environment, run)
     cache = run / "client" / CACHE_FILE
     old_rows = [(key, *history[0]) for key, history in LATER.items()]
-    restored_histories = {**NEXT, LIMIT: LATER[LIMIT]}
+    restored_histories = AFTER_RETRY
     restored_rows = [(key, *history[0]) for key, history in restored_histories.items()]
     rounds = 5
-    old_server = server_process(java, run, source_env, "source-server", scope=SCOPE)
-    with ExitStack() as client_lifetime:
-        with old_server.serving(80) as port:
-            source_before = capture(run, "source-before-switch", port, source, LATER, 4)
-            short_run = run.with_name("short-retry")
-            short_run.mkdir()
-            short_env = watch_environment(target_environment, short_run)
-            short_target = server_process(java, short_run, short_env, "restored-server", scope=SCOPE)
-            with short_target.serving(80) as target_port:
-                short_before = capture(short_run, "target-before-switch", target_port, target, restored_histories, 4)
-                check_short_retry(short_run, java, short_env, port, target_port, restored_rows)
-                assert capture(short_run, "target-after-switch", target_port, target, restored_histories, 4) == short_before
-            assert capture(short_run, "source-after-switch", port, source, LATER, 4) == source_before
-
-            client = client_lifetime.enter_context(watch_process(java, run, source_env, port, scope=SCOPE,
-                                                                rounds=rounds, timeout=WATCH_TIMEOUT))
-            assert wait_for_confirmed_round(client, port, 4, old_rows, rounds=rounds, round_number=1,
-                                            wait_for_next=True) == "etag-304"
-            cached_before = cache.read_bytes()
-            stopped_at = stop_server_for_watch_outage(old_server)
+    with watch_process(java, run, source_env, port, scope=SCOPE, rounds=rounds, timeout=WATCH_TIMEOUT) as client:
+        assert wait_for_confirmed_round(client, port, 4, old_rows, rounds=rounds, round_number=1,
+                                        wait_for_next=True) == "etag-304"
+        cached_before = cache.read_bytes()
+        stopped_at = stop_server_for_watch_outage(old_server)
 
         assert old_server.process.poll() is not None
         after_outage = wait_for_watch_outage(client, port, 4)
@@ -222,16 +205,8 @@ def check_equal_revision(run, java, source, source_environment, target, target_e
             assert source_after == {"sql": source_before["sql"], "receipts": source_before["receipts"]}
 
 
-def exercise(run, source, source_environment, target, target_environment):
-    source_url = urlsplit(source_environment["CONFIG_CENTER_DB_URL"].removeprefix("jdbc:"))
-    target_url = urlsplit(target_environment["CONFIG_CENTER_DB_URL"].removeprefix("jdbc:"))
-    assert source_url.port != target_url.port, "Source and target share the same endpoint"
-    source_uuid, = source.select("SELECT @@server_uuid")[0]
-    target_uuid, = target.select("SELECT @@server_uuid")[0]
-    assert source_uuid != target_uuid, "Source and target share the same MySQL server UUID"
-    print(f"Separate MySQL instances verified on loopback ports {source_url.port} and {target_url.port}.", flush=True)
-
-    java = resolve_java()
+@contextmanager
+def check_lower_revision(run, java, source, source_environment, target, target_environment, target_uuid):
     source_env = watch_environment(source_environment, run)
     target_env = watch_environment(target_environment, run)
     cache = run / "client" / CACHE_FILE
@@ -330,8 +305,41 @@ def exercise(run, source, source_environment, target, target_environment):
             assert source_after == {"sql": before_switch["sql"], "receipts": source_receipts}, (
                 "The original MySQL changed after the switch")
             print("The restored database accepted one new numbered write. The source remained unchanged.", flush=True)
+            yield restored_server, restored_port
 
-    check_equal_revision(run / "equal-revision", java, source, source_environment, target, target_environment)
+
+def exercise(run, source, source_environment, target, target_environment):
+    source_url = urlsplit(source_environment["CONFIG_CENTER_DB_URL"].removeprefix("jdbc:"))
+    target_url = urlsplit(target_environment["CONFIG_CENTER_DB_URL"].removeprefix("jdbc:"))
+    assert source_url.port != target_url.port, "Source and target share the same endpoint"
+    source_uuid, = source.select("SELECT @@server_uuid")[0]
+    target_uuid, = target.select("SELECT @@server_uuid")[0]
+    assert source_uuid != target_uuid, "Source and target share the same MySQL server UUID"
+    print(f"Separate MySQL instances verified on loopback ports {source_url.port} and {target_url.port}.", flush=True)
+
+    java = resolve_java()
+    equal_run = run / "equal-revision"
+    equal_run.mkdir()
+    source_env = watch_environment(source_environment, equal_run)
+    old_server = server_process(java, equal_run, source_env, "source-server", scope=SCOPE)
+    with ExitStack() as source_lifetime:
+        with check_lower_revision(run, java, source, source_environment, target, target_environment,
+                                  target_uuid) as (short_target, target_port):
+            port = source_lifetime.enter_context(old_server.serving(80))
+            source_before = capture(equal_run, "source-before-switch", port, source, LATER, 4)
+            short_run = run / "short-retry"
+            short_run.mkdir()
+            short_env = watch_environment(target_environment, short_run)
+            restored_rows = [(key, *history[0]) for key, history in AFTER_RETRY.items()]
+            short_before = capture(short_run, "target-before-switch", target_port, target, AFTER_RETRY, 4)
+            print(f"Short cutover reuses restore JVM PID {short_target.process.pid} on port {target_port}.", flush=True)
+            check_short_retry(short_run, java, short_env, port, target_port, restored_rows)
+            assert capture(short_run, "target-after-switch", target_port, target, AFTER_RETRY, 4) == short_before
+            assert capture(short_run, "source-after-switch", port, source, LATER, 4) == source_before
+
+        assert short_target.process.poll() is not None, short_target.log
+        check_equal_revision(equal_run, java, source, source_env, target, target_environment, old_server, port,
+                             source_before)
 
 
 def main():
