@@ -368,6 +368,8 @@ jobs:
             mode: numbered-rollback
           - job: mysql-config-restore
             mode: rollback-missing-receipt
+          - job: mysql-rollback-snapshot
+            mode: concurrent-write
     env:
       CONFIG_CENTER_DB_URL: jdbc:mysql://127.0.0.1:3306/config_center_it?serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true
       CONFIG_CENTER_DB_USERNAME: config_center_it
@@ -451,6 +453,29 @@ jobs:
           fi
           python3 -X utf8 -B config-center-server/src/test/fixtures/config_rollback_restore.py "${args[@]}"
 
+      - name: Verify a single rollback batch snapshot across a concurrent write after restore
+        if: matrix.job == 'mysql-rollback-snapshot'
+        timeout-minutes: 5
+        shell: bash
+        env:
+          CONFIG_CENTER_RESTORE_PORT: ${{ job.services.mysql_restore.ports['3306'] }}
+          CONFIG_CENTER_RESTORE_PASSWORD: mysql-flag-target-${{ github.run_id }}-${{ github.run_attempt }}
+          RESTORE_MYSQL_CONTAINER: ${{ job.services.mysql_restore.id }}
+        run: |
+          export CONFIG_CENTER_SNAPSHOT_READER_PASSWORD
+          CONFIG_CENTER_SNAPSHOT_READER_PASSWORD="$(openssl rand -hex 20)"
+          echo "::add-mask::$CONFIG_CENTER_SNAPSHOT_READER_PASSWORD"
+          docker exec -i "$RESTORE_MYSQL_CONTAINER" sh -ec '
+            export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"
+            exec mysql --protocol=SOCKET --user=root --batch
+          ' <<SQL
+          CREATE USER 'config_center_snapshot_reader'@'%' IDENTIFIED BY '$CONFIG_CENTER_SNAPSHOT_READER_PASSWORD';
+          GRANT SELECT ON config_center_it.* TO 'config_center_snapshot_reader'@'%';
+          SQL
+          mkdir -p target
+          python3 -X utf8 -B config-center-server/src/test/fixtures/rollback_batch_snapshot.py \
+            --restore-demo --ci-mysql 2>&1 | tee target/rollback-batch-snapshot.log
+
       - name: Capture restore MySQL service logs
         if: failure()
         run: |
@@ -459,7 +484,7 @@ jobs:
           docker logs "${{ job.services.mysql_restore.id }}" > target/mysql-flag-target.log 2>&1
 
       - name: Upload restore reports
-        if: failure()
+        if: failure() || (success() && matrix.job == 'mysql-rollback-snapshot')
         uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.job }}-${{ matrix.mode }}-reports
@@ -472,3 +497,6 @@ jobs:
             target/export-flag-receipt-restore-*/*.jsonl
             target/config-rollback-restore-*/*.log
             target/config-rollback-restore-*/*.json
+            target/rollback-batch-snapshot.log
+            target/rollback-batch-snapshot-*/*.log
+            target/rollback-batch-snapshot-*/*.json

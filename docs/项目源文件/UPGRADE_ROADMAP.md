@@ -58,6 +58,7 @@
 | 减少批量核对的重复读取 | Plan104 用两份普通 JAR 对照。1,000 条清单中，重复编号组的查询数从 3,202 降至 22，编号各不相同组降至 1,017。各组报告逐字节一致。 [实测结果](../project/CURRENT_STATE.md#config-plan104--2026-12-05) |
 | 核对全不同对象和同期写入 | Plan105 对照同一应用环境的不同配置键和分属不同应用的配置，并在核对暂停期间提交一次回滚。原报告保留写入前的读取时点，重新核对读到写入后的结果。 [实测结果](../project/CURRENT_STATE.md#config-plan105--2026-12-05) |
 | 从空库演示恢复和并发核对 | Plan106 把备份时已有的回执、备份后遗漏的回执、恢复库补做回滚和两次核对串成一轮。 [面试讲解](../project/INTERVIEW.md#演示从旧备份恢复时怎样核对回滚) |
+| 在 CI 核对恢复期间的一致读取 | Plan107 在现有 MySQL 恢复矩阵复跑 Plan106，并归档每次运行的合成报告与日志。 [报告入口](../project/RUNBOOK.md#从空库演示备份恢复与并发核对) |
 | 恢复、启动与读回 | Plan13 已验证 V5 跨独立 MySQL 恢复及旧编号重放。Plan14 已验证空卷与保卷重建。Plan15 已验证启用 CRLF 转换的 Windows 检出直接构建和 HTTP 健康。 [Plan13](../project/CURRENT_STATE.md#config-plan13--2026-12-01) · [Plan14](../project/CURRENT_STATE.md#config-plan14--2026-12-01) · [Plan15](../project/CURRENT_STATE.md#config-plan15--2026-12-01) |
 | 客户端缓存落盘 | Plan16 验证独占临时文件和替换失败清理。Plan47 的实包在保存失败时联网读到 v2，服务不可读时重启仍用已保存的 v1。重新保存后可在重启时读回 v2，也验证了损坏文件的忽略和在线修复。多实例共用路径时，最后一次成功替换决定磁盘快照。 [Plan16](../project/CURRENT_STATE.md#config-plan16--2026-12-01) · [Plan47](../project/CURRENT_STATE.md#config-plan47--2026-12-03) |
 | CLI 观察变更 | Plan25/26 用同一 CLI 进程确认配置值 `10 → 20 → 10`，并独立读回旧编号重放后的当前值、历史和 revision。该场景已进入 CI。 [实包步骤](../../README.md#rehearse-a-configuration-change) · [Plan26 双作业 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/46828356542) |

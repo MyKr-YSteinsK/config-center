@@ -708,6 +708,8 @@ python -X utf8 -B config-center-server/src/test/fixtures/rollback_batch_snapshot
 
 出现 `PASS` 后，按面试页的顺序打开 `Evidence:` 目录中的报告。`rows-before.json` 和 `rows-after.json` 保留恢复库的六张表，`identity.json` 记录两套实例和所用 JAR，终端会验证测试端口已关闭。 [演示讲稿](INTERVIEW.md#演示从旧备份恢复时怎样核对回滚)
 
+GitHub Actions 的 `mysql-rollback-snapshot (concurrent-write)` 用同次构建的 JAR 和该任务自己的两套空 MySQL 服务复跑。只读核对使用拥有 SELECT 权限的独立账号。运行结束可下载 `mysql-rollback-snapshot-concurrent-write-reports`。先看 `rollback-batch-snapshot.log` 找到停在哪一步，再看已生成的 `backup-replay.json`、`before.json`、`commit-while-waiting.json`、`overlap.json` 或 `fresh.json`。如果停在锁表，打开 `history-lock.log` 查 MySQL 的原始错误。归档只收录合成报告和日志。失败时附两套 MySQL 服务日志。 [CI 配置](../../.github/workflows/ci.yml)
+
 ### 配置读取与去重同时故障
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-flag-first`。将场景换为 `export-config-first` 可交换恢复顺序。两组各自启动隔离 H2 和一个 Java 导出进程。代理只让配置列表和去重判断返回 503，Watch 通知仍会送达。夹具核对故障期的旧缓存和确认游标、只恢复一项时的输出，以及两项都恢复后自动用上最新设置。最后再改一次上限，确认同一进程继续收到更新。 [Plan79 实测](CURRENT_STATE.md#config-plan79--2026-12-04)
