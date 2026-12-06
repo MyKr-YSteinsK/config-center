@@ -27,12 +27,12 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 
 ### 查看 GitHub CI
 
-`build-test` 运行两模块 Maven 验证，交付本次构建的两个 JAR，以及 Surefire 和 JaCoCo 报告。构建成功后，`watch-export-500`、四项 CLI 与导出检查和八项备份恢复检查下载同次运行的 JAR，并行执行。`mysql-integration` 在单套 MySQL 上从工作流开始就独立运行。 [耗时对照](CURRENT_STATE.md#config-plan114--2026-12-06)
+`build-test` 运行两模块 Maven 验证，交付本次构建的两个 JAR，以及 Surefire 和 JaCoCo 报告。构建成功后，`watch-recovery-and-capacity`、四项 CLI 与导出检查和八项备份恢复检查下载同次运行的 JAR，并行执行。`mysql-integration` 在单套 MySQL 上从工作流开始就独立运行。 [耗时对照](CURRENT_STATE.md#config-plan115--2026-12-06)
 
 | 作业 | 主要验收 | 失败时查看的产物 |
 | --- | --- | --- |
 | `build-test` | 服务端 H2、客户端单测，以及打包 | `surefire-reports`、`jacoco-report` |
-| `watch-export-500` | 真实 HTTP 500 时继续导出、恢复补读、持续失败退出并重启 | `watch-export-500-surefire`、`watch-export-500-logs` |
+| `watch-recovery-and-capacity` | 真实 HTTP 500 后导出恢复、持续失败后重启、Watch 名额拒绝与回收、导出启动确认 | `watch-export-500-surefire`、`watch-export-500-logs`、`watch-capacity-and-startup-logs` |
 | `cli-recovery` | CLI 启动、缓存、订阅、拒绝与文件输出 | `standalone-cli-logs` |
 | `export-and-history` | 环境隔离、开关、回执、面试流程与 Chromium 历史页 | `export-cli-logs`、`config-history-browser` |
 | `export-recovery` | 导出配置切换与启动、读失败后的恢复 | `export-recovery-logs` |
@@ -166,6 +166,8 @@ python -B config-center-server/src/test/fixtures/watch_rate_limit.py
 构建当前服务端与客户端 JAR 后，在上述夹具命令末尾加 `--check-cli`，可让同一测试用真实 CLI 触发这两种错误并核对同号日志。日志位于 `target/watch-limit-*/`。 [Plan46 实测](CURRENT_STATE.md#config-plan46--2026-12-03)
 
 要检查等待名额和回收，构建服务端 JAR 后运行 `python -X utf8 -B config-center-server/src/test/fixtures/watch_capacity.py`。夹具在独立 H2 进程中设全服务 3 个名额，每组精确 `app/env` 2 个。它用真实 HTTP 先区分两种 429，再用 `config_center_watch_pending` 和 `config_center_watch_namespaces` 对照更新、自然超时、客户端提前断开与下一次入队。断开后可继续观察这两个数，直到该请求完成。测试输出记录实际回收耗时，服务日志位于 `target/watch-capacity-*/`。 [Plan48 实测](CURRENT_STATE.md#config-plan48--2026-12-03)
+
+CI 在 `watch-recovery-and-capacity` 作业执行这条命令。容量检查使用自己的 H2 进程和容量设置，失败日志在 `watch-capacity-and-startup-logs`。 [分段计时与作业安排](CURRENT_STATE.md#config-plan115--2026-12-06)
 
 Watch 在异步回包时遇到 Tomcat 确认的客户端断连，诊断日志级别为 `DEBUG`。将 `com.example.configcenter.exception.GlobalExceptionHandler` 设为 `DEBUG` 后，可用 `Watch response discarded after client disconnect` 和原请求追踪号查找。夹具还核对了连接重置后名额归零和下一条 Watch 的正常回包。其他处理失败沿用系统错误响应和日志。 [Plan67 实测](CURRENT_STATE.md#config-plan67--2026-12-03)
 
@@ -512,6 +514,8 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 将同一命令的场景参数改为 `--scenario export-startup-304`，可对照服务确认原缓存有效的 304，以及代理替换校验标签的 304。前一种按已确认的缓存只导出一次，后一种带 `HTTP_304_ETAG_MISMATCH` 退出。两种都核对磁盘缓存与原始文件逐字节一致。 [Plan72 实测](CURRENT_STATE.md#config-plan72--2026-12-04)
 
+改用 `--scenario export-startup-confirmation` 可像 CI 的 `watch-recovery-and-capacity` 作业一样共用一次临时服务启动。两组分别使用独立的应用、故障代理、CLI 缓存及日志。第二组结束后会再次读回第一组的配置、历史和订阅进度，核对第一组缓存的字节内容。发生失败时，在 `watch-capacity-and-startup-logs` 内查看共用的 `server.log` 及两个场景子目录中的客户端日志。 [合跑对照](CURRENT_STATE.md#config-plan115--2026-12-06)
+
 ### 导出上限修复和回滚
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-limit-repair`。同一导出进程先遇到无效上限，再收到有效更新、无效更新和回滚。核对 `confirmedCursor` 与 `Export result` 的版本：确认收到新配置后，导出仍可能保留上一次可用的上限。 [Plan74 实测](CURRENT_STATE.md#config-plan74--2026-12-04)
@@ -733,7 +737,7 @@ GitHub Actions 的 `mysql-rollback-snapshot (concurrent-write)` 用同次构建�
 
 在仓库根先用 `./mvnw -q -B clean verify` 构建客户端 JAR，再用 `./mvnw -q -B -pl config-center-server -Dtest=ConfigWatchExport500Scenario test` 单独运行专项。Windows 用 `.\mvnw.cmd`，并把 `-Dtest=ConfigWatchExport500Scenario` 放入引号。测试启动独立的 H2 和真实 Java 导出进程。短故障用例核对 500 的响应和服务日志、故障时导出使用的版本、解除故障后自动补读，以及后续更新。 [Plan69 实测](CURRENT_STATE.md#config-plan69--2026-12-03)
 
-CI 的 `watch-export-500` 使用这条专项命令和同次构建的客户端 JAR。`watch-export-500-surefire` 保存两个用例的报告。失败时可从 `watch-export-500-logs` 找到客户端与重启日志。 [CI 验收](CURRENT_STATE.md#config-plan111--2026-12-06)
+CI 的 `watch-recovery-and-capacity` 使用这条专项命令和同次构建的客户端 JAR。`watch-export-500-surefire` 保存两个用例的报告。失败时可从 `watch-export-500-logs` 找到客户端与重启日志。 [原专项验收](CURRENT_STATE.md#config-plan111--2026-12-06)
 
 持续故障用例将恢复窗口设为 3 秒，保持故障到进程自行退出。它核对退出码、原缓存和终止摘要中的 `lastHttpTraceId`，随后解除故障，用原缓存重启并核对已经保存的新值。原进程和重启的日志位于服务端模块的 `target/watch-export-500-*/`。 [Plan70 实测](CURRENT_STATE.md#config-plan70--2026-12-03)
 

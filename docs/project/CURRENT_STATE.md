@@ -1,5 +1,24 @@
 # 当前状态
 
+## Config-Plan115 · 2026-12-06
+
+审查基线 `3ff946ebee5eb445bcc9545e2b5c90863f126eb6`。Plan114 两次 CI 中，Watch 容量步骤均用时 23 秒，两种导出启动步骤合计用时 49 和 45 秒。原 Watch 500 作业用时 55 和 54 秒。固定各作业的启动时间及其他步骤耗时，把容量和启动检查都移入该作业后，即使按旧步骤耗时估算，作业也会在约 127 和 122 秒完成，两次整轮分别有约 22 和 23 秒的缩短空间。 [首轮 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47628367606) · [最终 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47629094610)
+
+本机用 JDK 17 和同一套服务端及客户端 JAR 交替复跑两轮。第一轮先分开启动，第二轮先合跑。
+
+| 检查 | 第一轮 | 第二轮 |
+| --- | ---: | ---: |
+| 两组导出测试分开启动 | 55.94 秒 | 66.06 秒 |
+| 两组导出测试共用一次启动 | 44.50 秒 | 46.70 秒 |
+| 导出测试合计减少 | 11.44 秒 | 19.36 秒 |
+| Watch 容量独立启动及验证 | 26.65 秒 | 28.22 秒 |
+
+容量测试的服务启动用时 9.45 和 11.05 秒，容量拒绝与复用约 14.15 和 14.17 秒，连接中断后的回包与再次复用约 2.88 和 2.81 秒。两轮均验证每组与全服务的两个 429，以及更新、超时、提前关闭和连接重置后的复用。结束时拒绝计数为 2，等待位、等待范围和普通限流计数为 0。容量测试使用原命令和独立服务。
+
+导出测试合跑时只启动一个服务端。两组的命名空间、故障代理和客户端缓存分别隔离，实际输出与分开跑一致。持续 503 与不匹配的 304 各产生零批且退出 1，恢复 200 和匹配的 304 分别导出 15 条和 10 条且退出 0。第二组结束后，第一组的当前配置、历史、订阅进度与缓存均与原结果一致。原始计时、进程及文件核对在 Git 忽略目录 `docs/delete/Config-Plan115/`。 [启动检查入口](RUNBOOK.md#带旧缓存启动导出)
+
+`watch-recovery-and-capacity` 使用同次构建的 JAR 验证原 500 专项、容量以及导出启动确认。JAR 已下载且运行未取消时，前一项失败仍会执行后续独立检查。原 Watch 500 的两个报告和失败归档继续保留，另外归档容量及两个启动场景的日志。CI 继续有十五项作业。 [作业与归档](RUNBOOK.md#查看-github-ci) · [GitHub 步骤条件](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions)
+
 ## Config-Plan114 · 2026-12-06
 
 审查基线 `d8cafb30ecafc2e54afc9e279405daaeb3711f2e`。Plan113 最终的 `export-and-history` 和 `cli-recovery` 同时结束，各用时 214 秒。两次 Plan113 CI 中，跨环境编号回执均用时 54 秒，JSONL 文件步骤分别用时 23 和 28 秒。固定其他步骤耗时与启动时刻，把这两个步骤交给原断线作业后，该作业估计用时 137 和 136 秒，整轮有约 14 和 26 秒的缩短空间。 [首轮 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47624306262) · [最终 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47624790248)

@@ -47,10 +47,11 @@ def write_config(port, path=CONFIGS, *, number=None, scope=SCOPE, api_key=KEY, *
     return post_scoped(port, path, number=number, scope=scope, api_key=api_key, key=CONFIG_KEY, **intent)
 
 
-def seed(port, value):
-    created = write_config(port, value=value)
+def seed(port, value, *, scope=SCOPE, api_key=KEY):
+    created = write_config(port, value=value, scope=scope, api_key=api_key)
     created.expect()
-    post_scoped(port, FEATURES, name="smoke-feature", enabled=True, rolloutPercentage=0, allowlist=[USER]).expect()
+    post_scoped(port, FEATURES, scope=scope, api_key=api_key, name="smoke-feature", enabled=True,
+                rolloutPercentage=0, allowlist=[USER]).expect()
     return created
 
 
@@ -788,22 +789,22 @@ def play_export_recovery(port, command, run, env, proxy):
     print("PASS: consumer exited 0; outage kept v1, recovery applied v2, invalid v3 preserved v2.", flush=True)
 
 
-def play_export_startup(port, command, home, run, env, proxy, *, unchanged=False):
+def play_export_startup(port, command, home, run, env, proxy, *, unchanged=False, scope=SCOPE, api_key=KEY):
     v1, v2 = (1, "10"), (2, "20")
-    created = seed(port, v1[1])
+    created = seed(port, v1[1], scope=scope, api_key=api_key)
     assert config_value(created.expect()) == v1
     read_cache_cli(command, run, env, proxy, "export-startup-seed", status=200, expected=v1)
     cache = home / CACHE_FILE
     old_tag, old_bytes = cached_etag(cache, v1), cache.read_bytes()
-    saved = created if unchanged else write_config(port, value=v2[1], expectedVersion=1)
+    saved = created if unchanged else write_config(port, value=v2[1], expectedVersion=1, scope=scope, api_key=api_key)
     versions = [v1] if unchanged else [v2, v1]
     revision, limit = versions[0]
-    committed = check_state(port, "Saved before either restart", saved, revision=revision, versions=versions)
+    committed = check_state(port, "Saved before either restart", saved, revision=revision, versions=versions, scope=scope)
 
     batch_file = run / "export-startup-batch.jsonl"
     batch_file.write_text(json.dumps(EXPORT_IDS) + "\n", encoding="utf-8")
-    scope = {name: [value] for name, value in SCOPE.items()}
-    blocked_read = (CONFIGS, scope, old_tag, 503)
+    query_scope = {name: [value] for name, value in scope.items()}
+    blocked_read = (CONFIGS, query_scope, old_tag, 503)
     expected_result = {"version": revision, "ids": EXPORT_IDS[:int(limit)]}
     cases = (("matching-304", 304, None), ("mismatched-304", 304, '"fixture-mismatched"')) if unchanged else (
         ("outage", None, None), ("recovery", 200, None))
@@ -831,7 +832,8 @@ def play_export_startup(port, command, home, run, env, proxy, *, unchanged=False
             assert "Export status: waiting for a confirmed configuration from the server." in waiting, log
             assert not any(line.startswith(("Export policy ", "Export result ")) for line in waiting), log
             blocked = proxy.reads[start:]
-            initial_watch = (CONFIGS + "/watch", {**scope, "sinceVersion": ["0"], "timeoutSeconds": ["2"]}, None, 200)
+            initial_watch = (CONFIGS + "/watch", {**query_scope, "sinceVersion": ["0"], "timeoutSeconds": ["2"]},
+                             None, 200)
             assert initial_watch in blocked, (stage, blocked)
             # A previous process can leave a final established-cursor poll in flight.
             assert [read for read in blocked[:blocked.index(initial_watch)] if read[0] == CONFIGS] == [
@@ -849,11 +851,11 @@ def play_export_startup(port, command, home, run, env, proxy, *, unchanged=False
         lists = [read for read in proxy.reads[start:] if read[0] == CONFIGS]
         confirmed_reads = [read for read in lists if read[3] in (200, 304)]
         if expected_status is not None:
-            assert confirmed_reads and confirmed_reads[0] == (CONFIGS, scope, old_tag, expected_status), lists
+            assert confirmed_reads and confirmed_reads[0] == (CONFIGS, query_scope, old_tag, expected_status), lists
         if expected_status == 304:
             header_pairs = proxy.config_304_headers[start_headers:]
             assert header_pairs and all(pair == (old_tag, replacement or old_tag) for pair in header_pairs), header_pairs
-            assert all(read == (CONFIGS, scope, old_tag, 304) for read in confirmed_reads), lists
+            assert all(read == (CONFIGS, query_scope, old_tag, 304) for read in confirmed_reads), lists
             assert cache.read_bytes() == old_bytes, log
             print(f"{stage}: upstream ETag={old_tag}, wire ETag={replacement or old_tag}; original cache intact",
                   flush=True)
@@ -882,8 +884,20 @@ def play_export_startup(port, command, home, run, env, proxy, *, unchanged=False
             assert cache.read_bytes() == old_bytes, log
             print(f"{stage}: recovery window exhausted; zero exports; v1 cache unchanged; exit 1", flush=True)
 
-    checked = check_state(port, "Readback after both restarts", saved, revision=revision, versions=versions)
+    checked = check_state(port, "Readback after both restarts", saved, revision=revision, versions=versions, scope=scope)
     assert checked == committed, "Restarting the exporter changed server state"
+    return checked
+
+
+def run_export_startup(port, java, jar, run, env, *, unchanged, scope=SCOPE, api_key=KEY):
+    with read_proxy(port, CONFIGS) as proxy:
+        command = client_command(java, jar, proxy.server_port, scope=scope)
+        state = play_export_startup(port, command, jar.parent, run, env, proxy,
+                                    unchanged=unchanged, scope=scope, api_key=api_key)
+        assert all(params.get("app") == [scope["app"]] and params.get("env") == [scope["env"]]
+                   for path, params, _, _ in proxy.reads if path in (CONFIGS, CONFIGS + "/watch")), proxy.reads
+    assert pending_waiters(port) == 0, "Startup export left a pending Watch waiter"
+    return state
 
 
 def play_export_rollout(port, command, run, env, proxy):
@@ -1415,6 +1429,24 @@ def print_jar_hashes(isolated_jar):
             print(f"{label} JAR SHA-256: {hashlib.file_digest(artifact, 'sha256').hexdigest()}", flush=True)
 
 
+def play_export_startup_confirmation(java, run):
+    recovery_run, validation_run = run / "export-startup", run / "export-startup-304"
+    recovery_jar, validation_jar = copy_client_jar(recovery_run), copy_client_jar(validation_run)
+    print_jar_hashes(recovery_jar)
+    scope = {**SCOPE, "app": "cli-smoke-startup-304"}
+    api_key = "cli-startup-304-fixture-only"
+    with serve_local_h2(java, run, f"--security.api-keys[1].key={api_key}",
+                        f"--security.api-keys[1].app={scope['app']}",
+                        f"--security.api-keys[1].env={scope['env']}") as (port, env):
+        recovery_state = run_export_startup(port, java, recovery_jar, recovery_run, env, unchanged=False)
+        recovery_cache = recovery_jar.parent / CACHE_FILE
+        recovery_bytes = recovery_cache.read_bytes()
+        run_export_startup(port, java, validation_jar, validation_run, env, unchanged=True, scope=scope, api_key=api_key)
+        assert read_config_state(port) == recovery_state, "304 validation changed the recovery scope"
+        assert recovery_cache.read_bytes() == recovery_bytes, "304 validation changed the recovery cache"
+    print("PASS: startup checks used one H2 server; the first scope and client cache stayed unchanged.", flush=True)
+
+
 def play_export_recovery_orders(java, run):
     flag_run, config_run = run / "export-flag-first", run / "export-config-first"
     flag_jar, config_jar = copy_client_jar(flag_run), copy_client_jar(config_run)
@@ -1442,6 +1474,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", choices=("smoke", "config-change", "cache-recovery",
                                                 "export", "export-mixed", "export-recovery", "export-startup", "export-startup-304",
+                                                "export-startup-confirmation",
                                                 "export-limit-repair", "export-limit-switch", "export-retry-switch",
                                                 "export-breaker-recovery", "export-flag-first", "export-config-first",
                                                 "export-recovery-orders",
@@ -1458,6 +1491,9 @@ def main():
     run = Path(tempfile.mkdtemp(prefix="standalone-cli-", dir=target))
     print(f"Logs: {run}", flush=True)
     java = resolve_java()
+    if args.scenario == "export-startup-confirmation":
+        play_export_startup_confirmation(java, run)
+        return
     if args.scenario == "export-recovery-orders":
         play_export_recovery_orders(java, run)
         return
@@ -1498,10 +1534,7 @@ def main():
             with read_proxy(port, CONFIGS) as proxy:
                 play_export_recovery(port, client_command(java, isolated_jar, proxy.server_port), run, env, proxy)
         elif args.scenario in ("export-startup", "export-startup-304"):
-            with read_proxy(port, CONFIGS) as proxy:
-                play_export_startup(port, client_command(java, isolated_jar, proxy.server_port), client_home, run, env,
-                                    proxy, unchanged=args.scenario == "export-startup-304")
-            assert pending_waiters(port) == 0, "Startup export left a pending Watch waiter"
+            run_export_startup(port, java, isolated_jar, run, env, unchanged=args.scenario == "export-startup-304")
         elif args.scenario == "export-rollout":
             with read_proxy(port, FEATURES + "/evaluate") as proxy:
                 play_export_rollout(port, client_command(java, isolated_jar, proxy.server_port), run, env, proxy)
