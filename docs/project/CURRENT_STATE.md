@@ -19,6 +19,8 @@
 
 `export-flag-write-disconnect` 使用同次构建的两个 JAR 执行原命令，与 `export-recovery` 并行。所有原有检查仍属于整轮 CI 的通过条件。失败时该作业单独归档原有日志、回执记录与 JSONL 文件。 [CI 与复跑入口](RUNBOOK.md#保存开关时连接断开)
 
+实现提交 `5363e128b2ad01751751b5841f427444af8fbc39` 的 CI 首次通过 15 项。断线作业用时 60 秒，其中原命令的 43 秒全部与导出恢复重叠。两作业下载的 JAR 归档编号和 SHA-256 一致。CI 日志核对了两个断线结果和八个文件的记录数。导出恢复从 Plan112 最终的 237 秒降至 204 秒，整轮从 313 秒降至 298 秒，最后结束的是 `export-and-history`。各作业用时之和从 1,822 秒到 1,842 秒。 [整轮 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47624306262) · [断线作业](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47624306262/job/146002507456)
+
 ## Config-Plan112 · 2026-12-06
 
 审查基线 `1bb02eab3bdeb3bad291cbb1b940bec13290299e`。Plan111 两次 CI 最晚结束的都是 `export-recovery`，该作业分别用时 242 和 238 秒。下表取两次作业中各步骤的开始与结束时间。 [首轮作业](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47608464785/job/145952784975) · [最终作业](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47608998635/job/145954392893)
