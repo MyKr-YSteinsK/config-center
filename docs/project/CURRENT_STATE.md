@@ -12,6 +12,8 @@
 
 **CI 作业**把六组 MySQL 专项留在先行的 `mysql-integration`，让 `mysql-restart` 下载同一次构建的 JAR，在另一套空 MySQL 上与专项并行。两个服务均用实际 SQL 核对空库及实例标识。成功时可下载六组 Failsafe XML、两项重启的日志和合成数据，失败时另附相应数据库日志。真实 CLI 的 Watch 拒绝诊断改在已有 Watch 作业内运行。 [CI 入口](RUNBOOK.md#查看-github-ci) · [GitHub 服务隔离](https://docs.github.com/en/actions/tutorials/use-containerized-services/use-docker-service-containers)
 
+实现提交 `5baec8e31f489da71e22be64a0c8862c075ea738` 的 CI 首次通过全部 16 项。MySQL 专项命令用时 48 秒，所在作业 86 秒。重启作业用时 103 秒，订阅和回执命令分别为 32 和 36 秒。两作业的空库标识不同，JAR 归档与同次 CLI 作业一致。六组 XML 的 46 个用例和本机完整 Maven 报告一致，构建作业另有 263 个常规用例通过。实际报告复核了重启前、中、后的 SQL、revision 5 和 6、两次旧 v2 回执、新 v3、六个导出文件和两类 429 的同号日志。整轮用时 223 秒，Plan115 两次分别为 271 和 241 秒。各作业累计用时为 1,647 秒，Plan115 最终为 1,844 秒。最后完成的是双库切换 `mysql-watch-restore (cutover)`。 [整轮 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47644897441) · [46 个用例](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47644897441/artifacts/15985697423) · [重启报告](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47644897441/artifacts/15985314166)
+
 ## Config-Plan115 · 2026-12-06
 
 审查基线 `3ff946ebee5eb445bcc9545e2b5c90863f126eb6`。Plan114 两次 CI 中，Watch 容量步骤均用时 23 秒，两种导出启动步骤合计用时 49 和 45 秒。原 Watch 500 作业用时 55 和 54 秒。固定各作业的启动时间及其他步骤耗时，把容量和启动检查都移入该作业后，即使按旧步骤耗时估算，作业也会在约 127 和 122 秒完成，两次整轮分别有约 22 和 23 秒的缩短空间。 [首轮 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47628367606) · [最终 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47629094610)
