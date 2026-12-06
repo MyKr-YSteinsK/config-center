@@ -1,5 +1,16 @@
 # 当前状态
 
+## Config-Plan109 · 2026-12-06
+
+审查基线 `46980f184e74b1ed5d978d01c0cc46ba2d2f82da`。用两次工作流文件相同、首次执行成功的 `master` 推送作为耗时基线。整轮等待取 GitHub 从创建到更新为成功的时间，各作业耗时取开始到结束。作业耗时之和用于对照并行后的用量。 [工作流作业时间](https://docs.github.com/en/rest/actions/workflow-jobs) · [作业与日志入口](RUNBOOK.md#查看-github-ci)
+
+| 基线运行 | 整轮等待 | 构建 | CLI | 导出与历史 | MySQL 集成 | 各作业耗时之和 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Plan107](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47600565050) | 419 秒 | 89 秒 | 324 秒 | 321 秒 | 348 秒 | 1,757 秒 |
+| [Plan108](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47603033401) | 479 秒 | 132 秒 | 268 秒 | 341 秒 | 326 秒 | 1,774 秒 |
+
+两轮最后结束的分别是 CLI、导出与历史，七项备份恢复均更早完成。从两个实包作业移出 11 项配置切换、导出恢复和保存断线检查，放进并行的 `export-recovery`。三组复用同一次构建的两个 JAR，MySQL 集成和恢复仍在各自的测试环境运行。逐条比较了全部 40 个执行步骤及其条件。新增作业在失败时上传 `export-recovery-logs`，覆盖已移动用例的日志和报告。
+
 ## Config-Plan108 · 2026-12-06
 
 审查基线 `1e9681c978b2259399cdac053dc5b826277a368f`。README 首页依次说明环境检查、构建、首次演示和后续入口。手动启动有健康检查和退出步骤，GitHub Actions 入口说明怎样确认提交和找到 MySQL 恢复报告。中文讲稿沿用首页构建说明。 [首次上手](../../README.md#prerequisites-and-build) · [结果入口](../../README.md#where-to-go-next)

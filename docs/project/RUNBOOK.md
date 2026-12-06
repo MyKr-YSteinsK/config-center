@@ -23,17 +23,18 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 | 只验证服务端 | `.\mvnw.cmd -q -B -pl config-center-server test` |
 | 只验证客户端 | `.\mvnw.cmd -q -B -pl config-center-client test` |
 | 验证持久层 | 启动独立 `config_center_it` 后运行 `.\mvnw.cmd -q -B -Pmysql-it verify`，结果在服务端 `target/failsafe-reports/` |
-| 验证候选提交的远端环境 | [Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) 以 SHA 核对同一次运行的十项作业 |
+| 验证候选提交的远端环境 | [Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) 以 SHA 核对同一次运行的十二项作业 |
 
 ### 查看 GitHub CI
 
-`build-test` 运行两模块 Maven 验证和 Watch 500 恢复专项，交付本次构建的两个 JAR，以及 Surefire 和 JaCoCo 报告。构建成功后，`cli-recovery`、`export-and-history` 与六项备份恢复检查下载同次运行的 JAR，并行执行。`mysql-integration` 从工作流开始就独立运行。
+`build-test` 运行两模块 Maven 验证和 Watch 500 恢复专项，交付本次构建的两个 JAR，以及 Surefire 和 JaCoCo 报告。构建成功后，`cli-recovery`、`export-and-history`、`export-recovery` 和七项备份恢复检查下载同次运行的 JAR，并行执行。`mysql-integration` 从工作流开始就独立运行。 [耗时对照](CURRENT_STATE.md#config-plan109--2026-12-06)
 
 | 作业 | 主要验收 | 失败时查看的产物 |
 | --- | --- | --- |
 | `build-test` | 服务端 H2、客户端单测、真实 Watch 500 | `watch-export-500-logs` 及 Maven 测试报告 |
-| `cli-recovery` | CLI 启动、缓存、订阅、配置恢复和文件输出 | `standalone-cli-logs` |
+| `cli-recovery` | CLI 启动、缓存、订阅、拒绝与文件输出 | `standalone-cli-logs` |
 | `export-and-history` | 环境隔离、开关、回执、面试流程与 Chromium 历史页 | `export-cli-logs`、`config-history-browser` |
+| `export-recovery` | 导出配置切换与启动、读失败后的恢复、保存回信丢失 | `export-recovery-logs` |
 | `mysql-integration` | MySQL 一致性、迁移、重启和恢复 | `mysql-integration-reports` |
 | `mysql-flag-restore (matching-version)` | 版本仍匹配时，源库备份后的原编号可在恢复库补写一次 | `mysql-flag-restore-matching-version-reports` |
 | `mysql-flag-restore (version-conflict)` | 恢复后已有更新时，旧请求因版本冲突而拒绝，读回并换新编号后才能保存 | `mysql-flag-restore-version-conflict-reports` |
@@ -41,8 +42,9 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 | `mysql-flag-restore (rollback-missing-receipt)` | 恢复库缺少原回滚回执时，原请求执行一次新回滚，之后可重放这次结果 | `mysql-flag-restore-rollback-missing-receipt-reports` |
 | `mysql-config-restore (numbered-rollback)` | 只读工具核对配置回滚回执，客户端在重放后保持同一订阅进度 | `mysql-config-restore-numbered-rollback-reports` |
 | `mysql-config-restore (rollback-missing-receipt)` | 工具识别缺少回执，客户端在回滚实际执行时读到新版本并确认进度 | `mysql-config-restore-rollback-missing-receipt-reports` |
+| `mysql-rollback-snapshot (concurrent-write)` | 恢复后在批量核对期间写入，比较原报告和重新查询的结果 | `mysql-rollback-snapshot-concurrent-write-reports` |
 
-六项恢复检查各自启动两套空的 MySQL 8.4 服务。夹具用各自的非 root 测试账户核对端口、数据库身份和空库状态，再运行备份、导入和 SQL 对照。失败产物包含数据库与 JVM 日志，以及相应的回执、导出或订阅证据。 [开关恢复步骤](#恢复较早备份后重试开关保存) · [配置恢复步骤](#恢复后核对配置回滚与订阅)
+七项恢复检查各自启动两套空的 MySQL 8.4 服务。夹具用各自的非 root 测试账户核对端口、数据库身份和空库状态，再运行备份、导入和 SQL 对照。失败产物包含数据库与 JVM 日志，以及相应的回执、导出或订阅证据。 [开关恢复步骤](#恢复较早备份后重试开关保存) · [配置恢复步骤](#恢复后核对配置回滚与订阅)
 
 可在 Actions 用提交 SHA 打开对应的工作流运行，再查看每项作业和失败的步骤。下载失败时先核对该次运行的 `packaged-jars` 产物和构建状态。 [工作流](../../.github/workflows/ci.yml) · [GitHub 产物共享说明](https://docs.github.com/en/actions/tutorials/store-and-share-data)
 
