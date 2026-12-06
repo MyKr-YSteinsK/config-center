@@ -19,6 +19,8 @@
 
 `watch-recovery-and-capacity` 使用同次构建的 JAR 验证原 500 专项、容量以及导出启动确认。JAR 已下载且运行未取消时，前一项失败仍会执行后续独立检查。原 Watch 500 的两个报告和失败归档继续保留，另外归档容量及两个启动场景的日志。CI 继续有十五项作业。 [作业与归档](RUNBOOK.md#查看-github-ci) · [GitHub 步骤条件](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions)
 
+实现提交 `c4432d73f29cc186ce7845f2e5f6a8221f7eaf84` 的 CI 首次通过全部 15 项。Watch 作业用时 122 秒，500 专项、容量和导出启动确认分别用时 42、24 和 41 秒。CI 日志复核了两次 429、后续 200、等待位归零、导出条数与退出码。JAR 指纹和同次 CLI 作业一致，Surefire 报告的两个用例均通过。相对 Plan114 最终，`cli-recovery` 从 176 到 143 秒，`export-recovery` 从 173 到 124 秒。首轮最后结束的是 `export-and-history`，该作业用时 175 秒，上次最终用时 119 秒。整轮本次 271 秒，Plan114 两次分别为 274 和 245 秒。 [整轮 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47640356701) · [Watch 结果](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47640356701/job/146053527627) · [500 专项报告](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47640356701/artifacts/15983693277)
+
 ## Config-Plan114 · 2026-12-06
 
 审查基线 `d8cafb30ecafc2e54afc9e279405daaeb3711f2e`。Plan113 最终的 `export-and-history` 和 `cli-recovery` 同时结束，各用时 214 秒。两次 Plan113 CI 中，跨环境编号回执均用时 54 秒，JSONL 文件步骤分别用时 23 和 28 秒。固定其他步骤耗时与启动时刻，把这两个步骤交给原断线作业后，该作业估计用时 137 和 136 秒，整轮有约 14 和 26 秒的缩短空间。 [首轮 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47624306262) · [最终 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47624790248)
