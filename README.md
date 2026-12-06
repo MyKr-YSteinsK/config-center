@@ -326,6 +326,8 @@ The page reads the latest 50 history entries for the exact app, env and key. Eac
 
 If the page finds no configurations, check the names and whether you saved a configuration in that application and environment. If only the key is missing, check its case and any leading or trailing spaces. If the page cannot connect, check `$base/actuator/health` on the same port for `UP`. If the example update returns HTTP 409, compare the current version with `expectedVersion`. The example expects the initial v1 on a fresh H2 demo. [Check health on the default port](http://127.0.0.1:8080/actuator/health)
 
+If the connection fails when you query the same app, environment, and key again, the open tab keeps the last successful comparison and labels it **上次读取**. Click **查询** when the service is back. The page will show the latest result, including an empty result if the H2 server started with a fresh database. [Browser and CLI restart walkthrough](docs/project/DEMO.md#重启服务后继续导出)
+
 If the current configuration and the latest history entry disagree, the page reads both again once. If the second pair still disagrees, the page asks you to run a new search before showing a comparison. [Lookup recovery acceptance](docs/project/CURRENT_STATE.md#config-plan35--2026-12-02)
 
 Use **加载更早版本** to append up to 50 earlier entries to both selectors. Both keep their selections while earlier entries load. Submit the search again to refresh the current snapshot and select it as the target.

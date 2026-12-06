@@ -764,6 +764,12 @@ CI 的 `watch-recovery-and-capacity` 使用这条专项命令和同次构建的�
 
 持续故障用例将恢复窗口设为 3 秒，保持故障到进程自行退出。它核对退出码、原缓存和终止摘要中的 `lastHttpTraceId`，随后解除故障，用原缓存重启并核对已经保存的新值。原进程和重启的日志位于服务端模块的 `target/watch-export-500-*/`。 [Plan70 实测](CURRENT_STATE.md#config-plan70--2026-12-03)
 
+### 浏览器和 CLI 同时跨服务重启
+
+使用 [重启演练](DEMO.md#重启服务后继续导出) 的两种模式。夹具先保存、更新并回滚到 v3，确认导出客户端正在等待变更，再结束本轮 Java 服务进程。浏览器和导出客户端均保留到最后一次保存。重启时服务用原 HTTP 端口，CLI 实验的恢复窗口为 120 秒。
+
+从命令输出的 `Evidence` 进入本轮目录。H2 输出在 `docs/delete/Config-Plan121/h2-export-*/`，MySQL 输出沿用 `docs/delete/Config-Plan63/mysql-export-*/`。用 `history-offline.png` 看断线时的旧对照，`history-recovered.png` 和 `history-next-save.png` 分别记录恢复和下一次保存。`exporter/client-export.log` 可对上订阅进度、使用的上限和实际批次结果。MySQL 路径另外写出重启前、中、后及最后一次保存后的 SQL 与 HTTP 快照。 [本轮对照](CURRENT_STATE.md#config-plan121--2026-12-07)
+
 ### MySQL 服务重启
 
 构建两个 JAR 后，用 JDK 17、Python 3.11+ 和 PATH 中的 `mysqld`、`mysql`、`mysqladmin` 运行 `python -X utf8 -B config-center-server/src/test/fixtures/mysql_watch_restart.py`。脚本自建独立 loopback MySQL 和专用非 root 账户。它只重启应用 JVM，并用原地址接回同一个 CLI。CI 运行同一场景，使用 MySQL 作业的专用测试实例。

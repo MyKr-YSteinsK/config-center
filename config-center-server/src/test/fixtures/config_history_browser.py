@@ -1,6 +1,7 @@
 """Verify the history page against a packaged server and an isolated H2 database."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from functools import partial
 import hashlib
 import json
@@ -323,7 +324,7 @@ def paging_cursor(http_request, key, cursor):
     }
 
 
-def check_paginated_history(page, port, run):
+def check_paginated_history(page, port, run, requests):
     for version in range(1, 106):
         row = post_scoped(port, CONFIGS, key=PAGED_NAME, value=str(version), reason=f"版本 {version}").expect()
         assert (row["version"], row["value"]) == (version, str(version)), row
@@ -392,6 +393,18 @@ def check_paginated_history(page, port, run):
     search(page, PAGED_NAME)
     expect(page.locator("#target [data-version]")).to_have_text("v106")
     expect(target).to_have_value("")
+    expect(button).to_be_visible()
+    page.context.set_offline(True)
+    try:
+        check_disconnected_lookup(page, requests, PAGED_NAME)
+        expect(page.locator("#target-title")).to_have_text("上次读取的当前版本")
+    finally:
+        page.context.set_offline(False)
+    search(page, PAGED_NAME)
+    expect(page.locator("#lookup-status")).to_be_empty()
+    expect(button).to_be_visible()
+    print("An offline refresh left the last 50 versions available and suspended pagination until a fresh lookup.",
+          flush=True)
     blocked = []
 
     def hold_older_page(route):
@@ -424,6 +437,23 @@ def assert_lookup_pairs(requests, key, count, *, scope=SCOPE):
     history_query = {**list_query, "key": [key], "limit": ["50"]}
     assert [parse_qs(url.query) for url in urls if url.path == CONFIGS] == [list_query] * count, urls
     assert [parse_qs(url.query) for url in urls if url.path == HISTORY] == [history_query] * count, urls
+
+
+def check_disconnected_lookup(page, requests, key, *, scope=SCOPE):
+    start = len(requests)
+    selection = page.locator("#version").input_value()
+    target = page.locator("#target-version").input_value()
+    versions = page.locator("#history strong[data-version]").all_text_contents()
+    search(page, key)
+    expect(page.locator("#lookup-status")).to_contain_text("下方是上次成功查询的结果")
+    expect(page.locator("#lookup")).not_to_have_attribute("aria-busy", "true")
+    expect(page.locator("#results")).to_be_visible()
+    expect(page.locator("#version")).to_have_value(selection)
+    expect(page.locator("#target-version")).to_have_value(target)
+    expect(page.locator("#target-version option").first).to_have_text(f"上次读取 {versions[0]}")
+    expect(page.locator("#history strong[data-version]")).to_have_text(versions)
+    expect(page.locator("#load-older")).to_be_hidden()
+    assert_lookup_pairs(requests[start:], key, 1, scope=scope)
 
 
 def read_write_story(port):
@@ -549,7 +579,8 @@ def replay_walkthrough_writes(save, child, events):
     confirm_walkthrough_export(child, events, 3, 10, "Export after rollback", "http-200")
 
 
-def check_walkthrough_history(browser, port, run):
+@contextmanager
+def open_walkthrough_history(browser, port):
     page = browser.new_page(viewport={"width": 1440, "height": 900})
     requests, errors = [], []
     page.on("request", lambda req: requests.append((req.method, req.url, req.headers)))
@@ -560,6 +591,16 @@ def check_walkthrough_history(browser, port, run):
         assert response.ok, response.status
         page.locator('[name="app"]').fill(WALKTHROUGH_SCOPE["app"])
         page.locator('[name="env"]').fill(WALKTHROUGH_SCOPE["env"])
+        yield page, requests
+        assert all(method == "GET" and url.startswith(origin + "/") and "x-api-key" not in headers
+                   for method, url, headers in requests), requests
+        assert not errors, errors
+    finally:
+        page.close()
+
+
+def check_walkthrough_history(browser, port, run):
+    with open_walkthrough_history(browser, port) as (page, requests):
         latest = check_key_history(page, requests, WALKTHROUGH_KEY, [(3, "10"), (2, "20"), (1, "10")],
                                    scope=WALKTHROUGH_SCOPE)
         assert latest["action"] == "ROLLBACK" and WALKTHROUGH_REASON in latest["reason"], latest
@@ -570,11 +611,6 @@ def check_walkthrough_history(browser, port, run):
         page.get_by_role("button", name="将 v1 设为起始版本").click()
         version_comparison(page, 1, "10", "值相同，版本不同")
         assert_lookup_pairs(requests, WALKTHROUGH_KEY, 1, scope=WALKTHROUGH_SCOPE)
-        assert all(method == "GET" and url.startswith(origin + "/") and "x-api-key" not in headers
-                   for method, url, headers in requests), requests
-        assert not errors, errors
-    finally:
-        page.close()
 
 
 def check_export_walkthrough(browser, port, run, java, env):
@@ -734,6 +770,30 @@ def run_browser(browser, port, run, rows, history, java, env):
     print("Missing key, empty scope and a disconnected page showed distinct messages. Repeating the lookup recovered.",
           flush=True)
 
+    page.locator("#version").select_option("1")
+    page.locator("#target-version").select_option("2")
+    page.context.set_offline(True)
+    try:
+        check_disconnected_lookup(page, requests, CONFIG_NAME)
+        check_disconnected_lookup(page, requests, CONFIG_NAME)
+        expect(page.locator("#target [data-value]")).to_have_text("20")
+        page.locator("#target-version").select_option("")
+        expect(page.locator("#target-title")).to_have_text("上次读取的当前版本")
+
+        search(page, CONFIG_NAME.lower())
+        expect(page.locator("#lookup-status")).to_contain_text("无法连接配置中心")
+        expect(page.locator("#lookup-status")).not_to_contain_text("上次成功查询")
+        expect(page.locator("#results")).to_be_hidden()
+    finally:
+        page.context.set_offline(False)
+
+    search(page, CONFIG_NAME)
+    expect(page.locator("#results")).to_be_visible()
+    expect(page.locator("#target-title")).to_have_text("当前版本")
+    expect(page.locator("#lookup-status")).to_be_empty()
+    print("A same-key disconnect kept the last comparison and its selections. Changing keys hid it; retry restored current labels.",
+          flush=True)
+
     page.route("**/api/configs/history?*", lambda route: route.fulfill(
         status=503, headers={"X-Trace-Id": "plan30-read"}, content_type="application/json",
         body=json.dumps({"code": 5000, "message": "暂时无法读取历史"})))
@@ -770,7 +830,7 @@ def run_browser(browser, port, run, rows, history, java, env):
     compare_long_versions(page, rows, history)
     search(page, CONFIG_NAME)
     version_comparison(page, 2, "20", "值不同，版本不同")
-    check_paginated_history(page, port, run)
+    check_paginated_history(page, port, run, requests)
     check_value_diff(page, port, run)
     check_write_story(page, port)
     check_multiple_keys(page, port, run, requests, java, env)

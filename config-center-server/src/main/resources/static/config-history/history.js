@@ -22,13 +22,11 @@ const timeFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeSt
 let activeRequest;
 let view;
 
+class ConnectionError extends Error {}
+
 function showStatus(element, message, kind = "info") {
   element.textContent = message;
   element.dataset.kind = kind;
-}
-
-function readFailure(error) {
-  return error instanceof TypeError ? "无法连接配置中心。请确认本机服务已启动，再重试。" : error.message;
 }
 
 function decodeVersion(key, value, context) {
@@ -43,7 +41,12 @@ function responseError(response, message, traceId = response.headers.get("X-Trac
 
 async function readRows(path, params, signal) {
   const query = new URLSearchParams(params);
-  const response = await fetch(`${path}?${query}`, { cache: "no-store", signal });
+  const response = await fetch(`${path}?${query}`, { cache: "no-store", signal }).catch(error => {
+    if (error instanceof TypeError) {
+      throw new ConnectionError("无法连接配置中心。请确认本机服务已启动，再重试。");
+    }
+    throw error;
+  });
   let payload;
   try {
     payload = JSON.parse(await response.text(), decodeVersion);
@@ -178,9 +181,10 @@ function renderComparison() {
   const { scope, current } = view;
   const { selected, target } = versionsForComparison();
   const isCurrent = target === current;
+  const currentTitle = view.stale ? "上次读取的当前版本" : "当前版本";
   setSnapshot(selectedCard, selected, "createdAt", scope);
   setSnapshot(targetCard, target, isCurrent ? "updatedAt" : "createdAt", scope);
-  targetTitle.textContent = isCurrent ? "当前版本" : "对照历史";
+  targetTitle.textContent = isCurrent ? currentTitle : "对照历史";
   targetCard.classList.toggle("current", isCurrent);
   for (const item of historyList.children) {
     const isSelected = item.dataset.version === selected?.version;
@@ -221,6 +225,17 @@ function renderView(scope, current, history) {
   results.hidden = false;
 }
 
+function showStaleView() {
+  view.stale = true;
+  targetPicker.options[0].textContent = `上次读取 v${view.current.version}`;
+  loadOlder.hidden = true;
+  historyList.removeAttribute("aria-busy");
+  showStatus(historyStatus, "");
+  renderComparison();
+  results.hidden = false;
+  showStatus(lookupStatus, "无法连接配置中心。下方是上次成功查询的结果。请确认本机服务已启动，再重新查询。", "error");
+}
+
 versionPicker.addEventListener("change", renderComparison);
 targetPicker.addEventListener("change", renderComparison);
 valueDiff.addEventListener("toggle", () => {
@@ -229,7 +244,7 @@ valueDiff.addEventListener("toggle", () => {
   renderValueDiff(selected, target);
 });
 loadOlder.addEventListener("click", async () => {
-  if (activeRequest || !view?.beforeVersion) return;
+  if (activeRequest || !view?.beforeVersion || view.stale) return;
   const request = new AbortController();
   activeRequest = request;
   const { signal } = request;
@@ -244,7 +259,7 @@ loadOlder.addEventListener("click", async () => {
     appendHistory(older);
     showStatus(historyStatus, view.beforeVersion ? `已加载 ${older.length} 个更早版本。` : "已到最早版本。");
   } catch (error) {
-    if (!signal.aborted) showStatus(historyStatus, readFailure(error), "error");
+    if (!signal.aborted) showStatus(historyStatus, error.message, "error");
   } finally {
     if (activeRequest === request) {
       activeRequest = undefined;
@@ -264,7 +279,9 @@ lookup.addEventListener("submit", async event => {
   const env = lookup.elements.env.value;
   const key = lookup.elements.key.value;
   const scope = { app, env, key };
-  view = undefined;
+  if (view && (view.scope.app !== app || view.scope.env !== env || view.scope.key !== key)) {
+    view = undefined;
+  }
   results.hidden = true;
   lookup.setAttribute("aria-busy", "true");
   showStatus(lookupStatus, "正在查询当前配置和历史…");
@@ -279,6 +296,7 @@ lookup.addEventListener("submit", async event => {
       const current = rows.find(row => row.key === key && row.app === app && row.env === env);
       const latest = history[0];
       if (!current && !latest) {
+        view = undefined;
         showStatus(lookupStatus, rows.length === 0
           ? "该应用和环境下未找到配置。请核对应用和环境，或先保存一条配置再查询。"
           : "该应用和环境下未找到这个键。请核对键名的大小写和首尾空格。");
@@ -296,10 +314,16 @@ lookup.addEventListener("submit", async event => {
       }
       if (attempt === 0) showStatus(lookupStatus, "当前配置与最新历史未对齐，正在重新读取…");
     }
+    view = undefined;
     showStatus(lookupStatus, "当前配置与最新历史未对齐，请重新查询。", "error");
   } catch (error) {
     if (!signal.aborted) {
-      showStatus(lookupStatus, readFailure(error), "error");
+      if (error instanceof ConnectionError && view) {
+        showStaleView();
+      } else {
+        view = undefined;
+        showStatus(lookupStatus, error.message, "error");
+      }
     }
   } finally {
     if (activeRequest === request) {

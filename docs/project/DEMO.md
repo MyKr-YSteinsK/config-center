@@ -154,22 +154,23 @@ python -X utf8 -B config-center-server/src/test/fixtures/config_history_browser.
 
 ## 重启服务后继续导出
 
-上面的 H2 演示用内存存储。下面用独立 MySQL 再跑同一批数据，便于观察一件事：服务关掉再启动后，刚才的配置和历史还在，已经打开的导出程序也能重新收到变更。
-
-准备上面的两个 JAR、Python 与 Playwright，以及 PATH 中的 `mysqld`、`mysql` 和 `mysqladmin`。Windows 已安装 Edge 时使用下列命令。脚本创建独立的数据目录和本机端口，使用合成数据，结束后关闭本轮启动的进程。 [浏览器验收准备](../../README.md#browse-configuration-history)
+页面和导出客户端都保持打开。脚本在导出客户端等待变更时停掉测试服务，在原端口启动新的服务进程。用两个 JAR、Python 和 Playwright 运行下面的 H2 命令，观察内存库清空时两端各自怎么提示。全部数据由脚本生成，测试完成后会关闭本轮进程。 [浏览器验收准备](../../README.md#browse-configuration-history)
 
 ```powershell
-python -X utf8 -B config-center-server/src/test/fixtures/mysql_export_walkthrough.py --browser msedge
+python -X utf8 -B config-center-server/src/test/fixtures/mysql_export_walkthrough.py --h2
 ```
 
-| 场景 | 看到的结果 |
-| --- | --- |
-| 创建、保存、回滚 | 同一个 Java 导出进程依次导出 10、15、10 条。 |
-| 服务关掉 | 导出进程继续按已确认的 v3 导出 10 条。 |
-| 服务启动 | MySQL 和 HTTP 仍读到 v3 及三条原历史。浏览器显示回滚原因和从 20 恢复到 10 的差异。导出进程重新核对 v3，仍导出 10 条。 |
-| 再保存一次 | 当前配置变成 v4，数据库追加一条历史。原导出进程收到新上限，按原顺序导出前 8 条。 |
+PATH 上有 `mysqld`、`mysql` 和 `mysqladmin` 时，去掉 `--h2` 可用独立 MySQL 演练。脚本自行准备空测试库，并在重启应用时保留该库。两条命令都可加 `--browser msedge` 使用本机已安装的 Edge。
 
-脚本输出证据目录 `docs/delete/Config-Plan63/mysql-export-*/`，其中有重启前、停机期间、恢复后和最后一次保存后的数据对照，以及浏览器截图和进程日志。这条演示使用同一个 MySQL 实例，只重启 Java 服务。恢复等待上限设为 120 秒，便于覆盖本机构建包重新启动的时间。
+| 时点 | 历史页 | 导出客户端 |
+| --- | --- | --- |
+| 正常保存和回滚 | 三条历史，当前 v3。 | 同一批输入依次导出 10、15、10 条。 |
+| 服务停机 | 重新查询同一配置，页面标出上次成功读取的对照，原来选中的版本和逐行差异还能看。 | 报告连接失败，沿用已确认的 v3，继续导出 10 条。 |
+| H2 恢复 | 点击 **查询** 后显示该应用和环境下没有配置，旧对照清除。 | 订阅确认进度 0，报告上限配置缺失。已有进程仍按上一次可用的 v3 导出 10 条。 |
+| MySQL 恢复 | 点击 **查询** 后重新读到 v3 和三条历史，包括回滚原因。 | HTTP 304 确认原配置，仍按 v3 导出 10 条。 |
+| 再保存一次 | H2 显示新库的 v1，MySQL 显示 v4。 | 同一个进程读到新上限，按输入顺序导出前 8 条。 |
+
+平时遇到断线，可以保留历史页，在本机服务健康后重新点 **查询**。CLI 的 `confirmedCursor` 描述订阅读到了哪里，`Export result` 中的版本说明本批到底用了哪一份上限。 [日志和截图位置](RUNBOOK.md#浏览器和-cli-同时跨服务重启)
 
 ## 给部分用户开启导出去重
 

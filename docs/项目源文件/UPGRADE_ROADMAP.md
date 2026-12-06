@@ -61,6 +61,7 @@
 | 在 CI 核对恢复期间的一致读取 | Plan107 在现有 MySQL 恢复矩阵复跑 Plan106，并归档每次运行的合成报告与日志。 [报告入口](../project/RUNBOOK.md#从空库演示备份恢复与并发核对) |
 | 从 README 首次上手 | Plan108 把构建、本地演示、手动健康检查和 CI 结果放在首页。Plan119 用 Windows PowerShell 5.1 和 PowerShell 7 核对默认及替换端口、浏览器历史和空 H2 检查，再用独立 MySQL 验证重启与 CLI 恢复。 [上手入口](../../README.md#prerequisites-and-build) · [首次运行记录](../project/CURRENT_STATE.md#config-plan119--2026-12-06) |
 | 排查写入拒绝和断线 | Plan120 在同一份合成配置上对照无写权限、两个 409 的正文及两种失联结果。独立 MySQL 核对了回执与当前值、历史、订阅进度。 [排查步骤](../project/DEMO.md#排查写入拒绝和断线) · [验收](../project/CURRENT_STATE.md#config-plan120--2026-12-07) |
+| 浏览器和 CLI 跨服务重启 | Plan121 在同一标签页和导出进程里对照 H2 空库及 MySQL 同库恢复。同一配置在断线时仍显示已有对照，并标记为上次读取。 [重启演练](../project/DEMO.md#重启服务后继续导出) · [实际验收](../project/CURRENT_STATE.md#config-plan121--2026-12-07) |
 | 并行验收导出恢复 | Plan109 把 11 项实包检查分到独立的作业，继续复用同次构建。首次整轮 5 分 54 秒，全部 12 项通过。 [耗时与覆盖](../project/CURRENT_STATE.md#config-plan109--2026-12-06) |
 | 并行验收 MySQL 双库切换 | Plan110 把长短断线、恢复和原编号重试放入隔离的恢复作业。首轮 MySQL 集成用时 3 分 44 秒，整轮 5 分 26 秒，13 项全部通过。 [耗时与恢复证据](../project/CURRENT_STATE.md#config-plan110--2026-12-06) |
 | 并行验收真实 Watch 500 | Plan111 单独运行原专项，后续实包检查提前开跑。首轮 14 项全通过，两条专项结果及用量对照可查。 [报告与耗时](../project/CURRENT_STATE.md#config-plan111--2026-12-06) |
