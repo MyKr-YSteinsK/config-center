@@ -579,6 +579,18 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 CI 在 `export-files-and-receipts` 作业执行这条命令。失败归档中 `standalone-cli-*` 目录包含每种情况的诊断日志与已生成的 JSONL 文件。 [作业分配与实包核对](CURRENT_STATE.md#config-plan114--2026-12-06)
 
+### 读懂导出结束汇总
+
+文件辅助脚本把 `Export summary` 写到终端的标准错误，日志路径可写时也追加到所选日志。结果文件按输入顺序保存每批 JSON。逐行查顶层 `error` 可以找到每个错误批次。终端关闭时可以从日志查看汇总。
+
+| 汇总显示 | 如何判断 |
+| --- | --- |
+| `Published`，两批成功、零批有错 | 文件已完整替换，两批都产生了正常结果。 |
+| `Published`，两批成功、两批有错 | 四批结果均已写入。按摘要给出的输入行号，在结果文件同一行读取错误详情。 |
+| `File delivery failed` | 本次发布失败，已有文件继续代表上次成功交付。去日志查进程错误、行数差异或文件替换失败的原因。 |
+
+汇总列出前十个错误批次的输入行号，从 1 开始。输入空行也占一个位置。错误更多时，汇总给出剩余条数，结果文件保存每行的实际结果。开关评估退回默认行为时，只要已经产出该批记录，这批计为成功。用原 `export-jsonl`、中断重跑和并行文件验收可复核这些结果。 [本机前后对照](CURRENT_STATE.md#config-plan126--2026-12-07)
+
 ### 导出中断与整批重跑
 
 用 [导出失败演练](DEMO.md#导出失败后重跑) 核对文件发布。从 `Logs` 找到 `target/export-file-recovery-*/`，对照 `previous-results.jsonl` 和 `output/results.jsonl`。`startup-console.log` 与 `partial-console.log` 显示退出 1 时的提示。`export.log` 追加各次运行的诊断，包含启动时的连接拒绝、中途的 HTTP 503 恢复超时和该次的部分批次。相同命令成功重跑后，完整三批进入结果文件。

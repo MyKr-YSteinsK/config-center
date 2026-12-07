@@ -84,6 +84,7 @@ def play_pair(run, env, port, java, jar, order, *, shared):
             contents[name] = path.read_bytes()
             assert [json.loads(row) for row in contents[name].splitlines()] == [
                 {"version": 1, "ids": batch[:3]} for batch in BATCHES[name]], path
+            assert "Export summary: " not in diagnostics[name].read_text(encoding="utf-8"), diagnostics[name]
         assert {target: target.read_bytes() for target in observed} == observed
         print(f"{run.name}: both workers staged separate files before either publication.", flush=True)
 
@@ -95,6 +96,10 @@ def play_pair(run, env, port, java, jar, order, *, shared):
             published = targets[name]
             observed[published] = contents[name]
             assert {target: target.read_bytes() for target in observed} == observed, published
+            count = len(BATCHES[name])
+            summary = f"Export summary: Published {published}. Batch results: {count} succeeded, 0 returned errors, {count} total."
+            assert child.log.read_text(encoding="utf-8").splitlines()[-1:] == [summary], child.log
+            assert diagnostics[name].read_text(encoding="utf-8").splitlines()[-1:] == [summary], diagnostics[name]
             (run / f"published-after-{name}.jsonl").write_bytes(contents[name])
             print(f"{run.name}: {name} published all {len(BATCHES[name])} rows to {published.name}.", flush=True)
 

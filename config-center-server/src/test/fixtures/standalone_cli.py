@@ -510,27 +510,39 @@ def play_export_jsonl(port, command, run, env):
     source = run / "input.jsonl"
     output = run / "results.jsonl"
     wrapper = ROOT / "config-center-client/scripts/export_jsonl.py"
+    wrapper_args = [sys.executable, "-B", str(wrapper), "--input", str(source), "--output", str(output), "--log"]
     error = {"error": "expected a JSON array of string IDs"}
     first = {"version": 1, "ids": ["中文", "é", "中文"]}
     last = {"version": 1, "ids": ["末尾"]}
 
-    def export(stage, child_command, code, *, error_text=None):
+    def export(stage, child_command, code, *, batch_summary=None, error_text=None):
         diagnostics = run / f"export-jsonl-{stage}.log"
         process = subprocess.run(
-            [sys.executable, "-B", str(wrapper), "--input", str(source), "--output", str(output),
-             "--log", str(diagnostics), "--", *child_command],
+            [*wrapper_args, str(diagnostics), "--", *child_command],
             cwd=run, env={**env, "PYTHONIOENCODING": "utf-8"}, capture_output=True, timeout=55, check=False)
         assert process.returncode == code and not process.stdout, (stage, process, diagnostics)
+        console = process.stderr.decode("utf-8")
+        (summary,) = [line for line in console.splitlines() if line.startswith("Export summary: ")]
+        if code:
+            assert summary == f"Export summary: File delivery failed for {output}.", (stage, summary)
+        else:
+            assert summary == f"Export summary: Published {output}. Batch results: {batch_summary}", (stage, summary)
         if error_text is not None:
-            assert error_text in process.stderr.decode("utf-8"), (stage, process, diagnostics)
-        return diagnostics.read_text(encoding="utf-8")
+            assert error_text in console, (stage, process, diagnostics)
+        log = diagnostics.read_text(encoding="utf-8")
+        assert log.endswith(summary + "\n"), (stage, log)
+        if stage in ("healthy", "missing-limit", "mixed", "many-errors", "partial-output"):
+            print(f"{stage}: {summary}", flush=True)
+        return log
 
     source.write_bytes('["中文","é","中文","截断"]\n["末尾"]'.encode("utf-8-sig"))
-    log = export("healthy", command, 0)
+    two_successes = "2 succeeded, 0 returned errors, 2 total."
+    log = export("healthy", command, 0, batch_summary=two_successes)
     assert "Export policy " in log and "Export result " not in log, log
     assert [json.loads(line) for line in output.read_bytes().splitlines()] == [first, last]
 
-    log = export("missing-limit", missing_limit, 0)
+    log = export("missing-limit", missing_limit, 0,
+                 batch_summary="0 succeeded, 2 returned errors, 2 total. Errors on input lines 1, 2.")
     assert ("Export status: the returned configuration is unusable (export key missing). "
             "No usable limit. Batches return an error.") in log, log
     assert "Export result " not in log and "Export status:" not in output.read_text(encoding="utf-8"), log
@@ -538,8 +550,18 @@ def play_export_jsonl(port, command, run, env):
     print("Missing limit: human diagnostics stayed in the log and the JSONL contained two original error results.",
           flush=True)
 
+    fallback = {"version": 1, "ids": [], "deduplication": {"enabled": False, "error": "evaluation unavailable"}}
+    rows = [fallback, *([error] * 12)]
+    payload = "".join(f"Export result {json.dumps(row)}\n" for row in rows)
+    source.write_bytes(b"[]\n" * len(rows))
+    export("many-errors", [sys.executable, "-c", f"print({payload!r}, end='')"], 0,
+           batch_summary="1 succeeded, 12 returned errors, 13 total. "
+                         "Errors on input lines 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, plus 2 more in the results file.")
+    assert [json.loads(line) for line in output.read_bytes().splitlines()] == rows
+
     source.write_bytes('["中文","é","中文","截断"]\r\n["missing end"\r\r\n["末尾"]'.encode("utf-8"))
-    export("mixed", command, 0)
+    export("mixed", command, 0,
+           batch_summary="2 succeeded, 2 returned errors, 4 total. Errors on input lines 2, 3.")
     saved = output.read_bytes()
     assert [json.loads(line) for line in saved.splitlines()] == [first, error, error, last]
     assert saved.startswith(b'{"') and b"\r" not in saved and "中文".encode("utf-8") in saved
@@ -565,6 +587,10 @@ def play_export_jsonl(port, command, run, env):
     log = export("partial-output", partial, 7)
     assert 'Export result {"version":9,"ids":[]}' in log and "Exporter exited with status 7" in log, log
     assert output.read_bytes() == saved
+
+    malformed = [sys.executable, "-c", f"print({result_line!r}); print('Export result []')"]
+    export("invalid-result-object", malformed, 1, error_text="Expected an export result object.")
+    assert output.read_bytes() == saved and not list(run.glob(".export-*")), run
 
     source.write_bytes('["中文","é","中文","截断"]\n["末尾"]'.encode("utf-8"))
     replacement_error = f"Could not replace results file {output}"
@@ -592,16 +618,38 @@ def play_export_jsonl(port, command, run, env):
             holder.process.stdin.close()
             assert holder.wait(5) == 0
     assert output.read_bytes() == saved
-    log = export("replace", command, 0)
+    log = export("replace", command, 0, batch_summary=two_successes)
     assert log.count(replacement_error) == 1, log
     assert [json.loads(line) for line in output.read_bytes().splitlines()] == [first, last]
 
+    source.write_bytes(b"[]\n")
+    closed_log = run / "export-jsonl-closed-console.log"
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    with os.fdopen(write_end, "wb") as closed_console:
+        delivered = subprocess.run(
+            [*wrapper_args, str(closed_log), "--", sys.executable, "-c", f"print({result_line!r})"],
+            cwd=run, env=env, stdout=subprocess.PIPE, stderr=closed_console, timeout=15, check=False)
+        rejected = subprocess.run(
+            [*wrapper_args, str(closed_log), "--", *partial],
+            cwd=run, env=env, stdout=subprocess.PIPE, stderr=closed_console, timeout=15, check=False)
+    assert delivered.returncode == 0 and not delivered.stdout, delivered
+    assert rejected.returncode == 7 and not rejected.stdout, rejected
+    assert [json.loads(line) for line in output.read_bytes().splitlines()] == [{"version": 9, "ids": []}]
+    closed_summaries = [line for line in closed_log.read_text(encoding="utf-8").splitlines()
+                        if line.startswith("Export summary: ")]
+    assert closed_summaries == [
+        f"Export summary: Published {output}. Batch results: 1 succeeded, 0 returned errors, 1 total.",
+        f"Export summary: File delivery failed for {output}.",
+    ], closed_summaries
+
     for stage, content in (("empty", b""), ("bom-only", bytes.fromhex("efbbbf"))):
         source.write_bytes(content)
-        export(stage, command, 0)
+        export(stage, command, 0, batch_summary="0 succeeded, 0 returned errors, 0 total.")
         assert output.read_bytes() == b"", stage
     source.write_bytes(bytes.fromhex("efbb"))
-    export("incomplete-bom", command, 0)
+    export("incomplete-bom", command, 0,
+           batch_summary="0 succeeded, 1 returned errors, 1 total. Errors on input lines 1.")
     assert [json.loads(line) for line in output.read_bytes().splitlines()] == [error]
     assert not list(run.glob(".export-*")), run
     check_state(port, "After file exports", created, revision=1, versions=[(1, "3")])

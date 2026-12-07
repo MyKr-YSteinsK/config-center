@@ -43,11 +43,16 @@ def run_export(args, run, env, stage, exit_code):
     appended = diagnostics.read_bytes()
     assert appended.startswith(previous_log), (stage, diagnostics)
     log = appended[len(previous_log):].decode("utf-8")
+    output = run / "output/results.jsonl"
     if exit_code:
         failure = f"Exporter exited with status {exit_code}."
         assert failure in log and failure.encode() in process.stderr, (stage, diagnostics, console)
+        summary = f"Export summary: File delivery failed for {output}."
     else:
-        assert not process.stderr and not captured_results(log), (stage, diagnostics, console)
+        assert not captured_results(log), (stage, diagnostics)
+        summary = f"Export summary: Published {output}. Batch results: 3 succeeded, 0 returned errors, 3 total."
+    assert process.stderr.decode("utf-8").splitlines()[-1:] == [summary], (stage, console)
+    assert log.splitlines()[-1:] == [summary], (stage, diagnostics)
     return log
 
 
