@@ -404,6 +404,8 @@ To catch a database switch while Watch requests keep succeeding, add `--demo.wat
 
 The recovery window starts on the first recoverable failure in a logical round. It includes later failures, stale fallbacks and open-breaker refusals. The default is 30 seconds to start new recovery calls, with at least 1 second between failed calls and the next attempt. An in-flight call may finish its internal retries and timeouts after that window, or confirm on success unless the thread was cancelled. Budget exhaustion, terminal HTTP or protocol errors, and cancellation end the Watch session with a nonzero exit. The final status includes the confirmed cursor, pending sync status and end reason. [Reproduce recovery, H2 restart and budget exhaustion](docs/project/RUNBOOK.md#config-plan04-watch-演练)
 
+Watch logs the first recovery warning and reports changes in the request stage, progress, failure or trace ID. It skips consecutive identical warnings and reports how many it skipped as `suppressedRecoveryWarnings` when the round succeeds or the session ends. A successful `Watch round` line shows where the client caught up. [Reading recovery warnings](docs/project/RUNBOOK.md#怎样判断最后一次请求为什么失败)
+
 ### Rehearse a configuration change
 
 From the repository root, use JDK 17 and Python 3.11 or newer. On Linux or macOS, use `./mvnw` and `python3` for the same steps.

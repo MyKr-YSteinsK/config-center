@@ -68,10 +68,39 @@ class WatchCliTest {
         assertThat(cli.watchTimes).containsExactly(0L, 300L, 600L, 900L);
         assertThat(cli.sleeps).containsExactly(300L, 300L, 300L, 100L);
         assertThat(cli.cursors).containsExactly(0L, 0L, 0L, 0L);
-        assertThat(output).contains("WARN: Watch recovery pending (watch poll):", "reason=recovery-budget-exhausted",
-                        "confirmedCursor=unconfirmed, pendingSync=true",
-                        "recoveryElapsedMs=1000", "HTTP_503")
+        assertThat(output.getOut().lines().filter(line -> line.startsWith("WARN: Watch recovery pending")))
+                .containsExactly("WARN: Watch recovery pending (watch poll): observedRevision=unknown, "
+                        + "confirmedCursor=unconfirmed, pendingSync=true, source=http-200, "
+                        + "recoveryElapsedMs=0, failure=HTTP_503");
+        assertThat(output).contains("reason=recovery-budget-exhausted",
+                        "recoveryElapsedMs=1000, suppressedRecoveryWarnings=3, failure=HTTP_503")
                 .doesNotContain("Evaluating feature...", "failureStage=", "lastRequestFailure=");
+    }
+
+    @Test
+    void aConfirmedRoundResetsTheWarningEvenWhenTheRevisionAndFailureAreTheSame(CapturedOutput output)
+            throws Exception {
+        Fixture cli = new Fixture();
+        cli.initiallyConfirmOldConfig(1);
+        for (int recovery = 0; recovery < 2; recovery++) {
+            cli.watches.add(offline());
+            cli.watches.add(offline());
+            cli.watch(false, 1);
+            cli.list(ResponseEntity.status(304).eTag("W/\"old\"").build());
+        }
+
+        cli.run(3);
+
+        assertThat(cli.cursors).containsExactly(0L, 1L, 1L, 1L, 1L, 1L, 1L);
+        assertThat(cli.watchTimes).containsExactly(0L, 0L, 300L, 600L, 600L, 900L, 1200L);
+        assertThat(cli.configTimes).containsExactly(0L, 0L, 600L, 1200L);
+        assertThat(cli.cached().body).isEqualTo(OLD);
+        String progress = "observedRevision=1, confirmedCursor=1, pendingSync=false, source=etag-304";
+        String warning = "WARN: Watch recovery pending (watch poll): " + progress + ", recoveryElapsedMs=0, failure=HTTP_503";
+        String recovered = " complete: " + progress + ", recoveryElapsedMs=600, suppressedRecoveryWarnings=1";
+        assertThat(output.getOut().lines().filter(line -> line.startsWith("WARN: Watch recovery pending")
+                        || line.contains("suppressedRecoveryWarnings=")))
+                .containsExactly(warning, "Watch round 2/3" + recovered, warning, "Watch round 3/3" + recovered);
     }
 
     @ParameterizedTest
@@ -80,7 +109,7 @@ class WatchCliTest {
         Fixture cli = new Fixture();
         cli.initiallyConfirmOldConfig(1);
         cli.watch(true, 2);
-        cli.list(tracedFailure(500, "older-server-error"));
+        cli.list(tracedFailure(503, "older-server-error"));
         cli.list(traceAvailable ? tracedFailure(503, "latest-server-error") : offline());
         for (int attempt = 0; attempt < 2; attempt++) {
             cli.list(() -> { throw HttpRequestFailedException.circuitOpen("state=OPEN"); });
@@ -89,9 +118,14 @@ class WatchCliTest {
         assertThrows(RuntimeException.class, () -> cli.run(2));
 
         assertThat(cli.configTimes).containsExactly(0L, 0L, 0L, 300L, 600L, 900L);
+        assertThat(output.getOut().lines().filter(line -> line.startsWith("WARN: Watch recovery pending"))
+                .map(line -> line.substring(line.indexOf(", failure=") + ", failure=".length())))
+                .containsExactly("HTTP_503, traceId=older-server-error",
+                        traceAvailable ? "HTTP_503, traceId=latest-server-error" : "HTTP_503", "CIRCUIT_OPEN: state=OPEN");
         assertThat(output.getOut().lines().filter(line -> line.startsWith("Watch ended:"))).containsExactly(
                 "Watch ended: reason=recovery-budget-exhausted, observedRevision=2, confirmedCursor=1, pendingSync=true"
-                        + ", source=stale-cache, recoveryElapsedMs=1000, failure=CIRCUIT_OPEN: state=OPEN"
+                        + ", source=stale-cache, recoveryElapsedMs=1000, suppressedRecoveryWarnings=1"
+                        + ", failure=CIRCUIT_OPEN: state=OPEN"
                         + ", lastRequestFailure=HTTP_503"
                         + (traceAvailable ? ", lastHttpTraceId=latest-server-error" : ""));
     }
@@ -120,7 +154,8 @@ class WatchCliTest {
                 "Watch round 2/3 complete: observedRevision=2, confirmedCursor=2, pendingSync=false");
         assertThat(output.getOut().lines().filter(line -> line.startsWith("Watch ended:"))).containsExactly(
                 "Watch ended: reason=recovery-budget-exhausted, observedRevision=2, confirmedCursor=2, pendingSync=false"
-                        + ", source=http-200, recoveryElapsedMs=1000, failure=CIRCUIT_OPEN: state=OPEN"
+                        + ", source=http-200, recoveryElapsedMs=1000, suppressedRecoveryWarnings=" + (timesOut ? 2 : 3)
+                        + ", failure=CIRCUIT_OPEN: state=OPEN"
                         + (timesOut ? ", lastRequestFailure=Network request failed after 3 attempts (SocketTimeoutException)"
                             + ". The request timed out before the full response arrived." : ""));
     }
@@ -141,8 +176,10 @@ class WatchCliTest {
         assertThat(cli.cursors).containsExactly(0L, 1L, 1L);
         assertThat(cli.configTimes).containsExactly(0L, 0L, 900L);
         assertThat(cli.sleeps).containsExactly(300L, 100L);
-        assertThat(output).contains("reason=recovery-budget-exhausted, observedRevision=2, confirmedCursor=1, pendingSync=true",
-                "recoveryElapsedMs=1000");
+        assertThat(output).containsSubsequence("WARN: Watch recovery pending (watch poll):", "failure=HTTP_503",
+                "WARN: Watch recovery pending (watch refresh):", "failure=HTTP_503",
+                "reason=recovery-budget-exhausted, observedRevision=2, confirmedCursor=1, pendingSync=true",
+                "recoveryElapsedMs=1000").doesNotContain("suppressedRecoveryWarnings=");
     }
 
     @Test

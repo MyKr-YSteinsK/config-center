@@ -529,6 +529,8 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 查看 `Watch ended`。恢复窗口用尽时，`failure` 显示末次失败。如果它显示 `CIRCUIT_OPEN`，程序当时已暂停发请求。本轮有实际请求失败时，同一行的 `lastRequestFailure` 会显示最近一次的原因。末次请求本身失败时，原因直接在 `failure`。成功确认一轮后，后续恢复重新记录自己的失败原因。
 
+首次失败会打印 `WARN: Watch recovery pending`。后面的警告在请求阶段、订阅进度、失败原因和追踪号都相同时合并。变化时会再打印一行。成功确认的 `Watch round` 或终止的 `Watch ended` 会用 `suppressedRecoveryWarnings` 汇总本轮省略的警告。断路器暂停期间也会检查是否到重试时间，实际请求数可以从故障代理的请求记录核对。 [警告和实际请求对照](CURRENT_STATE.md#config-plan125--2026-12-07)
+
 | 摘要里的原因 | 优先检查 |
 | --- | --- |
 | `ConnectException` | 服务是否在运行，地址和端口是否一致。 |
@@ -553,7 +555,7 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 ### 导出状态和实际批次
 
-运行 [导出状态演练](DEMO.md#看懂导出客户端的状态) 后，从 `Evidence` 找到 `docs/delete/Config-Plan122/export-notices-*/` 下的日志。两个 JVM 日志对应原地址上的两次服务启动。用 `client-export.log` 对照 `Export status`、`Export result` 和 `confirmedCursor`，核对恢复后的配置读到了哪里，以及每批用了哪个上限。连续等待恢复时只播报一次导出状态，原 Watch 失败明细继续记录。 [前后实测](CURRENT_STATE.md#config-plan122--2026-12-07)
+运行 [导出状态演练](DEMO.md#看懂导出客户端的状态) 后，从 `Evidence` 找到 `docs/delete/Config-Plan122/export-notices-*/` 下的日志。两个 JVM 日志对应原地址上的两次服务启动。用 `client-export.log` 对照 `Export status`、`Export result` 和 `confirmedCursor`，核对恢复后的配置读到了哪里，以及每批用了哪个上限。连续等待恢复时会播报一次导出状态。Watch 会另记实际失败和暂停请求的变化，恢复后汇总重复警告。 [前后实测](CURRENT_STATE.md#config-plan122--2026-12-07)
 
 ### 批次处理期间更新上限
 

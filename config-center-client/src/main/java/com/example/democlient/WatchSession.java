@@ -27,6 +27,8 @@ final class WatchSession {
     private HttpRequestFailedException lastFailure;
     private HttpRequestFailedException lastRequestFailure;
     private String lastHttpTraceId;
+    private RecoveryWarning lastRecoveryWarning;
+    private long suppressedRecoveryWarnings;
     private String terminalFailureStage;
 
     WatchSession(ConfigClient client, String configUrl, LongFunction<String> watchUrl,
@@ -61,11 +63,13 @@ final class WatchSession {
             for (long completed = 0; rounds == null || completed < rounds; completed++) {
                 completeRound();
                 System.out.println("Watch round " + (completed + 1) + count + " complete: "
-                        + progress() + recoveryTime());
+                        + progress() + recoverySummary());
                 recoveryStartedAt = null;
                 lastFailure = null;
                 lastRequestFailure = null;
                 lastHttpTraceId = null;
+                lastRecoveryWarning = null;
+                suppressedRecoveryWarnings = 0;
             }
             reportEnd("completed", null);
         } catch (InterruptedException cancelled) {
@@ -155,9 +159,19 @@ final class WatchSession {
         if (failure.getStatusCode() != null) {
             lastHttpTraceId = failure.traceId();
         }
-        System.out.println("WARN: Watch recovery pending (" + stage.replace('-', ' ') + "): " + progress()
-                + recoveryTime() + ", failure=" + failure.displayMessage());
+        reportRecoveryWarning(stage, failure);
         timing.sleeper().sleepNanos(Math.min(timing.retryIntervalNanos(), remainingNanos()));
+    }
+
+    private void reportRecoveryWarning(String stage, HttpRequestFailedException failure) {
+        var warning = new RecoveryWarning(stage, progress(), failure.displayMessage());
+        if (warning.equals(lastRecoveryWarning)) {
+            suppressedRecoveryWarnings++;
+            return;
+        }
+        lastRecoveryWarning = warning;
+        System.out.println("WARN: Watch recovery pending (" + warning.stage().replace('-', ' ') + "): " + warning.progress()
+                + recoveryTime() + ", failure=" + warning.failure());
     }
 
     private long remainingNanos() {
@@ -174,6 +188,11 @@ final class WatchSession {
 
     private String recoveryTime() {
         return recoveryStartedAt == null ? "" : ", recoveryElapsedMs=" + TimeUnit.NANOSECONDS.toMillis(elapsedNanos());
+    }
+
+    private String recoverySummary() {
+        return recoveryTime() + (suppressedRecoveryWarnings == 0 ? ""
+                : ", suppressedRecoveryWarnings=" + suppressedRecoveryWarnings);
     }
 
     private String progress() {
@@ -193,7 +212,7 @@ final class WatchSession {
                 recoveryDetails += ", lastHttpTraceId=" + lastHttpTraceId;
             }
         }
-        System.out.println("Watch ended: reason=" + reason + ", " + progress() + recoveryTime()
+        System.out.println("Watch ended: reason=" + reason + ", " + progress() + recoverySummary()
                 + (failure == null ? "" : ", failure=" + HttpRequestFailedException.displayMessage(failure))
                 + (terminalFailureStage == null ? "" : ", failureStage=" + terminalFailureStage)
                 + recoveryDetails);
@@ -211,6 +230,8 @@ final class WatchSession {
             System.out.println(hint + (http.traceId() == null ? "" : " Use the trace ID above to check the server log."));
         }
     }
+
+    private record RecoveryWarning(String stage, String progress, String failure) {}
 
     record Timing(long timeoutNanos, long retryIntervalNanos, LongSupplier nanoTime, Sleeper sleeper) {
         Timing {

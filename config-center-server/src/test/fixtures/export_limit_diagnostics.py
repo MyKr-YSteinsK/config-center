@@ -59,8 +59,9 @@ def exercise(java, run, jar):
         offset = wait_for_watch_outage(child, port, 3)
         with child.log.open("rb") as log:
             log.seek(offset)
-            wait_for_watch_progress(child, log, "WARN: Watch recovery pending (watch poll):",
-                                    "confirmedCursor=3, pendingSync=false")
+            paused = wait_for_watch_progress(child, log, "WARN: Watch recovery pending (watch poll):",
+                                             "failure=CIRCUIT_OPEN: state=OPEN")
+            assert "confirmedCursor=3, pendingSync=false" in paused, paused
         check_status(child, events, OUTAGE)
         assert cache.read_bytes() == before
         check_export_batch(child, events, "Service unavailable", old_policy)

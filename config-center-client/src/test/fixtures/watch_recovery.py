@@ -200,6 +200,7 @@ def verify(proxy, exit_code, text, config, *, recovery_seconds):
     assert proxy.config_status[:2] == [200, 304], proxy.config_status
     assert proxy.watches[0] == (0, True, 3 if proxy.scenario == "restart" else 1), proxy.watches
     assert proxy.watches[1][0] == proxy.watches[0][2], proxy.watches
+    summary = None
     if proxy.scenario == "recover":
         assert exit_code == 0 and [row["value"] for row in config] == ["recovered"]
         assert "Evaluating feature..." in text and '"enabled" : true' in text
@@ -209,7 +210,8 @@ def verify(proxy, exit_code, text, config, *, recovery_seconds):
         assert len(proxy.fault_times) == 3 and proxy.recovered_at - proxy.fault_times[-1] >= 4.8
         assert "Using stale configuration" in text and "CIRCUIT_OPEN: state=OPEN" in text
         assert "observedRevision=2, confirmedCursor=1, pendingSync=true, source=stale-cache" in text
-        assert "Watch round 2/5 complete: observedRevision=2, confirmedCursor=2, pendingSync=false" in text
+        (summary,) = (line for line in text.splitlines() if line.startswith("Watch round 2/5 complete:"))
+        assert "observedRevision=2, confirmedCursor=2, pendingSync=false" in summary, summary
         print(f"Breaker probe sent {proxy.recovered_at - proxy.fault_times[-1]:.3f}s after the last 503")
     elif proxy.scenario == "restart":
         assert exit_code == 0 and [row["value"] for row in config] == ["after-restart"]
@@ -221,7 +223,11 @@ def verify(proxy, exit_code, text, config, *, recovery_seconds):
     else:
         assert exit_code != 0 and [row["value"] for row in config] == ["old"]
         assert proxy.update_versions == [2] and proxy.watches[1:] == [(1, True, 2)]
+        assert proxy.config_status == [200, 304], proxy.config_status
+        if recovery_seconds <= 3 and proxy.scenario in ("503", "timeout"):
+            assert len(proxy.fault_times) == 3, proxy.fault_times
         (ended,) = (line for line in text.splitlines() if line.startswith("Watch ended:"))
+        summary = ended
         match = re.search(r"reason=recovery-budget-exhausted, observedRevision=2, confirmedCursor=1, "
                           r"pendingSync=true, source=stale-cache, recoveryElapsedMs=(\d+)", ended)
         assert match and "Evaluating feature..." not in text
@@ -234,6 +240,15 @@ def verify(proxy, exit_code, text, config, *, recovery_seconds):
         if proxy.scenario == "timeout":
             assert "The request timed out before the full response arrived." in detail, ended
         print(f"{proxy.scenario}: recovery window and in-flight retries ended after {elapsed}ms")
+
+    if summary is not None:
+        warnings = [re.sub(r", recoveryElapsedMs=\d+(?=, failure=)", "", line, count=1)
+                    for line in text.splitlines() if line.startswith("WARN: Watch recovery pending")]
+        assert len(warnings) >= 2 and all(first != second for first, second in zip(warnings, warnings[1:])), warnings
+        hidden = re.search(r", suppressedRecoveryWarnings=([1-9]\d*)", summary)
+        assert hidden, summary
+        print(f"{proxy.scenario}: {len(warnings)} warning lines, {hidden[1]} repeated warnings summarized, "
+              f"{len(proxy.fault_times)} failed configuration requests at the proxy")
 
 
 def exercise(scenario, recovery_seconds):
