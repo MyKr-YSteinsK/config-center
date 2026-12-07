@@ -879,6 +879,14 @@ CI 的 `watch-recovery-and-capacity` 使用这条专项命令和同次构建的�
 
 用 CLI 的追踪号可在服务端 DEBUG 日志区分两种 429。普通频率拒绝记录 `Rate limit rejected request`，对应 `config_center_rate_limit_blocked`。等待位拒绝记录 `Watch waiting limit rejected request`，对应 `config_center_watch_rejected`。夹具另用原有 Watch HTTP 入口检查同来源的短突发与默认命名空间等待位。等待位阶段用 60 秒参数维持已登记请求。每个阶段各用正常保存检查通知并独立查询 MySQL。日志、指标与请求对照保存在 `docs/delete/Config-Plan59/`。 [实测验收](CURRENT_STATE.md#config-plan59--2026-12-03)
 
+### 多个客户端同时重连
+
+构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/watch_group_recovery.py`。两轮各启动一个空 H2 服务和五个 CLI，共用同一个 loopback 代理。保留服务端默认限流与等待位上限，演练用 3 秒 Watch。代理确认五个客户端都遇到连接中断后放行，期间保存两个键。
+
+第一轮只让五个客户端补读。第二轮先放两个普通列表请求，再放五个补读。额度会随时间补充，实际 429 数量取决于到达时刻。收到 429 的客户端沿用原终止行为，保留旧缓存。成功的客户端核对两个最新值并再次占用等待位，退出后两类等待位指标均清零。
+
+`Evidence:` 下的 `requests.json`、`disconnects.json` 和 `result.json` 可对照客户端请求、追踪号、确认进度及指标。CI 在 `watch-recovery-and-capacity` 执行，失败日志在 `watch-capacity-and-startup-logs`。 [本机验收](CURRENT_STATE.md#config-plan138--2026-12-07)
+
 ### 同时启动与保存后的 429
 
 沿用同一组打包和本机 MySQL 工具，从仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/mysql_watch_rate_limit_hints.py`。夹具先把六个新 CLI 的首次读请求同时放行，再将五个真实的首次补读与一个普通读取放在同一批请求里，最后在五个 Watch 已登记时保存一次并让 CLI 立即继续轮询。服务端沿用默认限流，CLI 请求 10 秒等待。加 `--baseline` 可以核对 Plan59 的旧客户端输出。

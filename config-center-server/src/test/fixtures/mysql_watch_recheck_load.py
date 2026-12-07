@@ -47,9 +47,14 @@ class TraceHandler(BaseHTTPRequestHandler):
         try:
             with traffic.condition:
                 if path == WATCH:
+                    since = int(query["sinceVersion"][0])
+                    if since == traffic.disconnect_since:
+                        traffic.disconnects.append({"client": name, "since": since})
+                        self.close_connection = True
+                        return
                     traffic.polls[name] += 1
                     traffic.arrivals[traffic.polls[name]][name] = {
-                        "at": time.perf_counter(), "since": int(query["sinceVersion"][0])}
+                        "at": time.perf_counter(), "since": since}
                     traffic.condition.notify_all()
                 poll = traffic.polls[name]
                 if path == CONFIGS:
@@ -115,6 +120,8 @@ class WatchTraffic(ThreadingHTTPServer):
         self.held = set()
         self.held_lists = set()
         self.stopping = False
+        self.disconnect_since = None
+        self.disconnects = []
 
     def wait_for(self, ready, label):
         self.condition.wait_for(lambda: self.stopping or self.errors or ready(), timeout=40)
@@ -176,6 +183,8 @@ def trace_proxy(run, names, port, *, upstream_timeout=8):
         proxy.server_close()
         write_json(run / "requests.json", proxy.requests)
         write_json(run / "watch-arrivals.json", proxy.arrivals)
+        if proxy.disconnects:
+            write_json(run / "disconnects.json", proxy.disconnects)
 
 
 def start_cli(stack, run, java, env, proxy, name, enabled, rounds, *, scope=SCOPE, timeout_seconds=WATCH_SECONDS):

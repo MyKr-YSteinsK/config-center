@@ -1510,14 +1510,14 @@ def demo_server_port(server):
         yield port
 
 
-def local_h2_process(java, run, *server_options, port=0, name="server"):
+def local_h2_process(java, run, *server_options, port=0, name="server", rate_limited=False):
     excluded = ("SPRING_", "SERVER_", "SECURITY_", "LOGGING_", "MANAGEMENT_", "RATE_LIMIT_", "CONFIG_WATCH_",
                 "CONFIG_CENTER_", "DEMO_", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS")
     env = {name: value for name, value in os.environ.items() if not name.upper().startswith(excluded)}
     env["JAVA_TOOL_OPTIONS"] = f'-Djava.io.tmpdir="{run.as_posix()}" -Dfile.encoding=UTF-8'
     command = [str(java), "-jar", str(JAR), "--spring.config.location=classpath:/",
                "--spring.profiles.active=local", "--server.address=127.0.0.1", f"--server.port={port}",
-               "--rate-limit.enabled=false", f"--security.api-keys[0].key={KEY}",
+               f"--rate-limit.enabled={str(rate_limited).lower()}", f"--security.api-keys[0].key={KEY}",
                f"--security.api-keys[0].app={SCOPE['app']}", f"--security.api-keys[0].env={SCOPE['env']}",
                *server_options]
     server = LoggedProcess(command, run / f"{name}.log", stage=f"standalone H2 {name}", cwd=run,

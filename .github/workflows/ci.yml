@@ -105,6 +105,11 @@ jobs:
         if: ${{ !cancelled() && steps.packaged-jars.outcome == 'success' }}
         run: python3 -B config-center-server/src/test/fixtures/watch_rate_limit.py --check-cli
 
+      - name: Verify five Watch clients reconnect under the default rate limits
+        if: ${{ !cancelled() && steps.packaged-jars.outcome == 'success' }}
+        timeout-minutes: 4
+        run: python3 -X utf8 -B config-center-server/src/test/fixtures/watch_group_recovery.py
+
       - name: Verify export startup waits for a confirmed 200 or matching 304
         if: ${{ !cancelled() && steps.packaged-jars.outcome == 'success' }}
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-startup-confirmation
@@ -117,6 +122,8 @@ jobs:
           path: |
             target/watch-capacity-*/*.log
             target/watch-limit-*/*.log
+            target/watch-group-recovery-*/**/*.log
+            target/watch-group-recovery-*/**/*.json
             target/standalone-cli-*/*.log
             target/standalone-cli-*/export-*/*.log
           if-no-files-found: ignore
