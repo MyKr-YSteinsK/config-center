@@ -82,6 +82,24 @@ python -X utf8 -B config-center-server/src/test/fixtures/export_file_recovery.py
 
 看终端摘要时，`Selected scope` 是本次选中的应用、环境和配置键。结果文件每行的 `version` 是实际用来处理这批记录的配置版本。若想现场手动保存、导出和查看网页历史，可接着使用本机操作演示。 [读懂导出汇总](RUNBOOK.md#读懂导出结束汇总) · [手动操作](DEMO.md)
 
+## 演示限流恢复后的五份导出
+
+构建两个 JAR 后，在仓库根目录运行下面的命令。脚本启动临时 H2 服务和五个 Java 导出进程。两个进程在补读时遇到 429，脚本重启它们，并在它们读取配置时把导出上限保存为第 3 版。 [构建与环境检查](../../README.md#prerequisites-and-build)
+
+```powershell
+python -X utf8 -B config-center-server/src/test/fixtures/watch_group_restart.py
+```
+
+出现 `PASS` 后，在文件管理器打开开头 `Evidence:` 所指的目录。
+
+| 打开什么 | 可以怎么讲 |
+| --- | --- |
+| `result.json` | “只有遇到 429 的两个进程换了编号。其他三个继续订阅，在新配置保存后读到了新版。” |
+| 重启进程目录里的 `client.log` 和 `restart.log` | “第一次退出时只确认到旧配置。重启时输入已经在等，读到新版后才产出结果。” |
+| `input.jsonl` 和 `exports/` | “三个批次分别输入 36、34、7 条。五份输出每行都记录第 3 版，前两批各截到 30 条，最后一批保留原有的 7 条，ID 顺序与输入一致。” |
+
+如果要对照数据库，在有本机 MySQL 工具时加 `--mysql`。该模式使用新建的隔离数据库，并把当前值、历史和订阅进度放入 `result.json`。 [运行手册](RUNBOOK.md#只重启被限流的客户端) · [实测记录](CURRENT_STATE.md#config-plan141--2026-12-08)
+
 ## 下载演示材料
 
 打开 `export-recovery-demo` 里的 `README.md`，按其中的顺序比较原输入、两份结果和实际配置历史。用 `build.json` 对照此次 CI 的提交和两个 JAR 的指纹。 [三份材料的下载入口](#面试演示索引)

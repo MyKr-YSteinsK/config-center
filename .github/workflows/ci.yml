@@ -171,7 +171,7 @@ jobs:
         timeout-minutes: 3
         run: python3 -X utf8 -B config-center-server/src/test/fixtures/watch_multi_key_recovery.py
 
-      - name: Restart only Watch clients rejected during a refresh and verify the next save
+      - name: Restart only rejected Watch clients and compare all five real exports
         if: ${{ !cancelled() && steps.packaged-jars.outcome == 'success' }}
         timeout-minutes: 3
         run: python3 -X utf8 -B config-center-server/src/test/fixtures/watch_group_restart.py
@@ -199,6 +199,7 @@ jobs:
             target/watch-multi-key-*/*.json
             target/watch-group-restart-*/**/*.log
             target/watch-group-restart-*/**/*.json
+            target/watch-group-restart-*/**/*.jsonl
             docs/delete/Config-Plan04/timeout-*/*.log
           if-no-files-found: ignore
 

@@ -1,8 +1,11 @@
-"""Restart just the Watch clients rejected with 429 while the others follow another save."""
+"""Compare the files from five live exporters after restarting only the two rejected with 429."""
 
 import argparse
 from contextlib import ExitStack
+import io
+import json
 from pathlib import Path
+import runpy
 import tempfile
 import time
 
@@ -11,7 +14,10 @@ from jar_process import resolve_java
 from mysql_watch_default_limits import ORDINARY_LIMIT, list_requests, verify_reason
 from mysql_watch_recheck_load import start_cli, trace_proxy
 from mysql_watch_restart import FIXTURE_KEY, LIMIT, MODE, check_snapshot, config_rows, server_process, watch_environment
-from standalone_cli import CACHE_FILE, CLIENT_JAR, FEATURES, KEY, SCOPE, USER, local_h2_process, post_scoped, print_jar_hashes
+from standalone_cli import (
+    CACHE_FILE, CLIENT_JAR, FEATURES, KEY, SCOPE, USER, check_export_batch, local_h2_process,
+    post_scoped, print_jar_hashes, read_export_event,
+)
 from watch_group_recovery import CLIENTS, LIST, START, assert_cache, forward_refreshes, progress, save
 from watch_rate_limit import METRICS, observe
 from write_diagnostics import assert_closed
@@ -23,9 +29,41 @@ WATCH_SECONDS = 6
 FULL_REFILL_SECONDS = 5.1
 MIDDLE = {LIMIT: [(2, "20"), *START[LIMIT]], MODE: START[MODE]}
 FINAL = {LIMIT: [(3, "30"), *MIDDLE[LIMIT]], MODE: START[MODE]}
+RESULT_PREFIX = b"Export result "
+EXPORT_BATCHES = (
+    [f"记录-{number:02d}" for number in range(36, 0, -1)],
+    [f"sample-{number:02d}" for number in range(34)],
+    ["终点-2", "短批-1", "终点-2", "短批-3", "短批-4", "短批-5", "短批-6"],
+)
+
+
+def queue_input(child, payload):
+    child.process.stdin.write(payload)
+    child.process.stdin.flush()
+
+
+def collect_files(run, clients, offsets, expected):
+    script = ROOT / "config-center-client/scripts/export_jsonl.py"
+    write_results = runpy.run_path(str(script))["write_results"]
+    destination = run / "exports"
+    destination.mkdir()
+    files = {}
+    for name, child in clients.items():
+        path = destination / f"{name}.jsonl"
+        with child.log.open("rb") as source, path.open("wb") as output:
+            source.seek(offsets[name])
+            assert write_results(source, output, io.BytesIO()) == (len(expected), 0, [])
+        assert [json.loads(row) for row in path.read_bytes().splitlines()] == expected, path
+        files[name] = path.relative_to(run).as_posix()
+    return files
 
 
 def exercise(run, port, sql, java, env, api_key, server_log):
+    input_file = run / "input.jsonl"
+    input_file.write_text("".join(json.dumps(batch, ensure_ascii=False) + "\n" for batch in EXPORT_BATCHES),
+                          encoding="utf-8", newline="\n")
+    payload = input_file.read_bytes()
+    expected_exports = [{"version": 3, "ids": batch[:30]} for batch in EXPORT_BATCHES]
     save(port, START, api_key=api_key)
     post_scoped(port, FEATURES, api_key=api_key, name="smoke-feature", enabled=True,
                 rolloutPercentage=0, allowlist=[USER]).expect()
@@ -41,7 +79,8 @@ def exercise(run, port, sql, java, env, api_key, server_log):
     time.sleep(1.1)
     with trace_proxy(run, CLIENTS, port, upstream_timeout=WATCH_SECONDS + 4) as proxy, ExitStack() as children:
         originals = {name: start_cli(children, run, java, env, proxy, name, False, 4, scope=SCOPE,
-                                     timeout_seconds=WATCH_SECONDS) for name in CLIENTS}
+                                     timeout_seconds=WATCH_SECONDS, export_key=LIMIT) for name in CLIENTS}
+        events = {name: children.enter_context(child.log.open("rb")) for name, child in originals.items()}
         pids = {name: child.process.pid for name, child in originals.items()}
         proxy.ready(1, 0)
         assert all(row["status"] == 200 and row["validator"] is None for row in list_requests(proxy, 0, 5))
@@ -53,6 +92,9 @@ def exercise(run, port, sql, java, env, api_key, server_log):
         old_bytes = {name: cache.read_bytes() for name, cache in caches.items()}
         assert {row["client"]: (row["status"], row["validator"]) for row in list_requests(proxy, 1, 5)} == {
             name: (304, tag) for name, tag in old_tags.items()}
+        for name, child in originals.items():
+            check_export_batch(child, events[name], f"{name} before either save",
+                               {"version": 1, "ids": EXPORT_BATCHES[0][:10]}, batch=EXPORT_BATCHES[0])
 
         time.sleep(FULL_REFILL_SECONDS)
         with proxy.condition:
@@ -76,6 +118,10 @@ def exercise(run, port, sql, java, env, api_key, server_log):
         assert proxy.ready(3, 3, count=3).keys() == live
         middle_tags = {name: assert_cache(caches[name], middle_rows) for name in live}
         assert all(middle_tags[name] != old_tags[name] for name in live)
+        for name in sorted(live):
+            check_export_batch(originals[name], events[name], f"{name} after the first save",
+                               {"version": 2, "ids": EXPORT_BATCHES[0][:20]}, batch=EXPORT_BATCHES[0])
+        export_offsets = {name: events[name].tell() for name in live}
         record_metrics("after-two-failures", (2, 0, 0, 0))
         for name, trace in blocked.items():
             child = originals[name]
@@ -83,6 +129,7 @@ def exercise(run, port, sql, java, env, api_key, server_log):
             ending = progress(child, "Watch ended:", f"traceId={trace}, failureStage=watch-refresh")
             assert "observedRevision=3, confirmedCursor=2, pendingSync=true" in ending
             assert caches[name].read_bytes() == old_bytes[name]
+            assert sum(line.startswith(RESULT_PREFIX) for line in child.log.read_bytes().splitlines()) == 1
             verify_reason(server_log, trace, ORDINARY_LIMIT)
 
         time.sleep(FULL_REFILL_SECONDS)
@@ -92,8 +139,12 @@ def exercise(run, port, sql, java, env, api_key, server_log):
             proxy.held_lists[2] = set(blocked)
             proxy.held_lists[3] = set(blocked)
         replacements = {name: start_cli(children, run, java, env, proxy, name, False, 2, scope=SCOPE,
-                                        timeout_seconds=WATCH_SECONDS, restart=True) for name in blocked}
+                                        timeout_seconds=WATCH_SECONDS, restart=True, export_key=LIMIT) for name in blocked}
         assert all(child.process.pid != pids[name] for name, child in replacements.items())
+        for name, child in replacements.items():
+            events[name] = children.enter_context(child.log.open("rb"))
+            export_offsets[name] = 0
+            queue_input(child, payload)
         with proxy.condition:
             proxy.wait_for(lambda: proxy.list_arrivals[2] == set(CLIENTS), "both restart reads to arrive")
         assert all(caches[name].read_bytes() == old_bytes[name] for name in blocked)
@@ -101,6 +152,9 @@ def exercise(run, port, sql, java, env, api_key, server_log):
         record_metrics("waiting-during-restart", (2, 0, 3, 1))
         latest_trace = save(port, {LIMIT: FINAL[LIMIT]}, api_key=api_key)[LIMIT]
         saved_at = time.perf_counter()
+        for child in replacements.values():
+            assert not any(line.startswith((RESULT_PREFIX, b"Export policy "))
+                           for line in child.log.read_bytes().splitlines()), child.log
         with proxy.condition:
             del proxy.held_lists[2]
             proxy.condition.notify_all()
@@ -124,13 +178,20 @@ def exercise(run, port, sql, java, env, api_key, server_log):
         assert {name: row["since"] for name, row in proxy.arrivals[3].items()} == {
             **dict.fromkeys(live, 3), **dict.fromkeys(blocked, 0)}
         assert all(originals[name].process.poll() is None and originals[name].process.pid == pids[name] for name in live)
+        final_clients = {**originals, **replacements}
+        for name in sorted(live):
+            queue_input(final_clients[name], payload)
+        for name, child in final_clients.items():
+            actual = [read_export_event(child, events[name], RESULT_PREFIX) for _ in expected_exports]
+            assert actual == expected_exports, (name, actual, child.log)
         proxy.allow(4, port)
         record_metrics("waiting-after-confirmation", (2, 0, 5, 1))
-        final_clients = {**originals, **replacements}
         final_pids = {name: child.process.pid for name, child in final_clients.items()}
+        proxy.ready(5, 4)
+        for child in final_clients.values():
+            child.process.stdin.close()
         for child in final_clients.values():
             assert child.wait(15) == 0
-            progress(child, "Watch ended:", "confirmedCursor=4, pendingSync=false")
         proxy.replies(4, 4)
         record_metrics("after-exit", (2, 0, 0, 0))
         confirmations = list_requests(proxy, 3, 5)
@@ -144,11 +205,15 @@ def exercise(run, port, sql, java, env, api_key, server_log):
         **{name: (304, final_tags[name]) for name in blocked},
     }
     assert all(final_tags[name] != old_tags[name] for name in CLIENTS)
+    files = collect_files(run, final_clients, export_offsets, expected_exports)
     write_json(run / "result.json", {"rejected": blocked, "competingReaders": [reader.trace for reader in readers],
                                     "firstSave": middle_trace, "saveDuringRestart": latest_trace,
                                     "originalPids": pids, "finalPids": final_pids,
+                                    "export": {"input": input_file.name, "files": files, "version": 3,
+                                               "batchCounts": [30, 30, 7], "queuedBeforeConfirmation": sorted(blocked)},
                                     "metrics": metrics, "initial": initial, "final": final})
-    print("PASS: two rejected clients restarted, all five confirmed revision 4, and no waiters remained.", flush=True)
+    print("PASS: restarted only two clients; all five files used version 3 with 30, 30 and 7 IDs; no waiters remained.",
+          flush=True)
 
 
 def main():

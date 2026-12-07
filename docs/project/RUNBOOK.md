@@ -913,6 +913,8 @@ CI 的 `watch-recovery-and-capacity` 使用这条专项命令和同次构建的�
 
 加 `--mysql` 可用新建的隔离 MySQL 同时核对配置、历史和命名空间进度。CI 在 `cli-recovery` 跑 H2 版。运行输出 `Evidence:` 所指的 `result.json`、`requests.json` 和子目录日志记录原进程、重启后的进程、请求、缓存及等待位。 [实测验收](CURRENT_STATE.md#config-plan140--2026-12-07)
 
+同一演练还给五个导出进程送入 `input.jsonl`。两个重启进程在等待首次读取时收到输入，确认新版之后才产出结果。五份 `exports/cli-*.jsonl` 各有三行，使用第 3 版上限，按输入顺序分别输出 30、30、7 条。夹具复用文件导出脚本的结果提取，将原进程和重启进程实际生成的结果写入文件。 [现场讲解](INTERVIEW.md#演示限流恢复后的五份导出) · [实测验收](CURRENT_STATE.md#config-plan141--2026-12-08)
+
 ## Config-Plan03 实包复现
 
 在第一个终端运行 `clean verify`，用 JDK 17 启动本轮 JAR。H2 适合从空库快速复现。已准备独占测试库时，按 README 设置 MySQL 连接、非 root 账户和 `CONFIG_CENTER_API_KEY`，把 `local` 改为 `mysql`。本轮实测使用后者。

@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 from statistics import median
+import subprocess
 import tempfile
 import threading
 import time
@@ -189,7 +190,7 @@ def trace_proxy(run, names, port, *, upstream_timeout=8):
 
 
 def start_cli(stack, run, java, env, proxy, name, enabled, rounds, *, scope=SCOPE, timeout_seconds=WATCH_SECONDS,
-              restart=False):
+              restart=False, export_key=None):
     home = run / name
     if not restart:
         home.mkdir()
@@ -199,9 +200,14 @@ def start_cli(stack, run, java, env, proxy, name, enabled, rounds, *, scope=SCOP
     command.extend((f"--demo.watch.rounds={rounds}", "--demo.watch.readTimeoutMarginMs=60000",
                     "--demo.http.readTimeoutMs=10000",
                     f"--demo.watch.recheckOnIdle={str(enabled).lower()}"))
+    if export_key is not None:
+        command.append(f"--demo.export.key={export_key}")
     log = home / ("restart.log" if restart else "client.log")
-    return stack.enter_context(LoggedProcess(command, log, stage=name, cwd=home, env=env,
-                                             stop_timeout=8))
+    child = stack.enter_context(LoggedProcess(command, log, stage=name, cwd=home, env=env, stop_timeout=8,
+                                              stdin=subprocess.PIPE if export_key is not None else None))
+    if export_key is not None:
+        stack.callback(child.process.stdin.close)
+    return child
 
 
 def save(port, key, value, previous=None):
