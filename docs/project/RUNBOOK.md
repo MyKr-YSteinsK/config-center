@@ -539,6 +539,10 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-limit-repair`。同一导出进程先遇到无效上限，再收到有效更新、无效更新和回滚。核对 `confirmedCursor` 与 `Export result` 的版本：确认收到新配置后，导出仍可能保留上一次可用的上限。 [Plan74 实测](CURRENT_STATE.md#config-plan74--2026-12-04)
 
+### 导出状态和实际批次
+
+运行 [导出状态演练](DEMO.md#看懂导出客户端的状态) 后，从 `Evidence` 找到 `docs/delete/Config-Plan122/export-notices-*/` 下的日志。两个 JVM 日志对应原地址上的两次服务启动。用 `client-export.log` 对照 `Export status`、`Export result` 和 `confirmedCursor`，核对恢复后的配置读到了哪里，以及每批用了哪个上限。连续等待恢复时只播报一次导出状态，原 Watch 失败明细继续记录。 [前后实测](CURRENT_STATE.md#config-plan122--2026-12-07)
+
 ### 批次处理期间更新上限
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-limit-switch`。夹具暂缓第一批的去重判断回包，将相同数据送入下一批，再调高上限。待客户端确认新上限后放行，核对先后两批分别使用的版本。用回滚重复同一顺序，对照四批记录和配置历史。 [Plan76 实测](CURRENT_STATE.md#config-plan76--2026-12-04)
@@ -791,7 +795,7 @@ CI 的 `watch-recovery-and-capacity` 使用这条专项命令和同次构建的�
 ### 如何读懂进度和时间
 
 - `Invalid --demo.baseUrl` 提示检查地址协议、主机和端口。已有地址被拒绝连接时，先确认服务已启动，再核对端口。主机名无法解析时，核对 `--demo.baseUrl` 的主机名。
-- `Export status` 会指出回退到旧缓存或新值不可用时，导出实际沿用的配置版本。新启导出只有旧缓存时先等服务确认。恢复后的 `Export policy` 和下一条 `Export result` 用于核对新版本是否真正生效。 [实测记录](CURRENT_STATE.md#config-plan44--2026-12-02)
+- `Export status` 说明暂时不可达、配置缺失、上限不可用或已恢复，并显示实际沿用或采用的版本与上限。新启导出只有旧缓存时先等服务确认。每批实际生效的版本看 `Export result`。 [实测与日志](#导出状态和实际批次)
 - Watch 因 HTTP 或协议错误终止时，`failureStage=initial-fetch` 表示首次读配置失败，`watch-poll` 表示长轮询失败，`watch-refresh` 表示收到观察后的配置补读失败。该字段定位客户端请求阶段。仅凭摘要里的 `429` 无法区分服务端普通限流与 Watch 等待位已满。
 - `observedRevision` 是 Watch 的观察值。长轮询超时时返回的是注册时的 revision。`confirmedCursor` 是在该观察之后成功读取所覆盖的下界。列表可能已经包含更晚的写入，下轮仍从确认的观察值追赶。
 - `source=http-200` 表示读取成功。`source=etag-304` 表示服务端验证了这次发送的具体 ETag，客户端可采用对应缓存。`source=stale-cache` 表示瞬时失败后暂用旧值，待同步的观察仍保留。`cacheHit` 包括两类缓存使用，`etag304` 只计验证成功。

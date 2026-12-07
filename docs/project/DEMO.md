@@ -172,6 +172,23 @@ PATH 上有 `mysqld`、`mysql` 和 `mysqladmin` 时，去掉 `--h2` 可用独立
 
 平时遇到断线，可以保留历史页，在本机服务健康后重新点 **查询**。CLI 的 `confirmedCursor` 描述订阅读到了哪里，`Export result` 中的版本说明本批到底用了哪一份上限。 [日志和截图位置](RUNBOOK.md#浏览器和-cli-同时跨服务重启)
 
+## 看懂导出客户端的状态
+
+脚本在本机启动一套临时 H2 和一个 Java 导出进程。进程启动后用同一批数据验证断线、重启后缺少上限、上限无效和恢复四种情况。准备两个 JAR 后，在仓库根运行。 [构建说明](../../README.md#prerequisites-and-build)
+
+```powershell
+python -X utf8 -B config-center-server/src/test/fixtures/export_limit_diagnostics.py
+```
+
+| 终端出现的状态 | 本批用了什么 |
+| --- | --- |
+| `configuration temporarily unavailable` | 服务暂时读不到，沿用第 3 版，上限 10。 |
+| `export key missing` | 服务已返回空配置，仍用第 3 版，上限 10。 |
+| `configuration version 1 has an invalid export limit` | 新库第 1 版的上限超过 `1..2147483647`，仍用第 3 版，上限 10。 |
+| `configuration confirmed` | 读到可用的第 2 版，导出前 8 条。 |
+
+启动后还没有可用上限时，服务返回缺失或无效的配置会让对应批次返回错误。只读到旧磁盘缓存时，首批继续等服务确认。每批实际使用的版本看 `Export result`，提示看 `Export status`。用文件导出时，前者进入结果文件，后者进入日志。 [验收和日志位置](RUNBOOK.md#导出状态和实际批次)
+
 ## 给部分用户开启导出去重
 
 两位测试用户提交同一批含重复 ID 的记录。我们先保留原来的导出方式，再给名单里的用户开启去重，然后把普通用户的开放比例设为 50%，最后撤回。整个过程用同一个导出程序，每批最多导出 5 条。

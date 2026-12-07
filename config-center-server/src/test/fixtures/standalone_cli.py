@@ -396,7 +396,9 @@ def play_export_limit_repair(port, command, run, env):
             assert read_export_event(child, events, b"Export policy ") == policy, child.log
             if version == 3:
                 wait_for_watch_progress(child, events, "Export status:",
-                                        "still using version 2 because the new value is unusable.")
+                                        "configuration version 3 has an invalid export limit. "
+                                        "Enter digits for a value from 1 to 2147483647. "
+                                        "Using last usable version 2 (limit 12).")
             wait_for_watch_progress(child, events, "Watch round ",
                                     f"observedRevision={version}, confirmedCursor={version}, pendingSync=false")
             cached_etag(cache, (version, value))
@@ -503,6 +505,7 @@ def play_export_jsonl(port, command, run, env):
     created = seed(port, "3")
     assert config_value(created.expect()) == (1, "3"), created
     ordinary = [*command, "--demo.watch.enabled=false"]
+    missing_limit = [*command, f"--demo.export.key={CONFIG_KEY}-missing", "--demo.watch.timeoutSeconds=2"]
     command = [*command, f"--demo.export.key={CONFIG_KEY}", "--demo.watch.timeoutSeconds=2"]
     source = run / "input.jsonl"
     output = run / "results.jsonl"
@@ -526,6 +529,14 @@ def play_export_jsonl(port, command, run, env):
     log = export("healthy", command, 0)
     assert "Export policy " in log and "Export result " not in log, log
     assert [json.loads(line) for line in output.read_bytes().splitlines()] == [first, last]
+
+    log = export("missing-limit", missing_limit, 0)
+    assert ("Export status: the returned configuration is unusable (export key missing). "
+            "No usable limit. Batches return an error.") in log, log
+    assert "Export result " not in log and "Export status:" not in output.read_text(encoding="utf-8"), log
+    assert [json.loads(line) for line in output.read_bytes().splitlines()] == [{"error": "export key missing"}] * 2
+    print("Missing limit: human diagnostics stayed in the log and the JSONL contained two original error results.",
+          flush=True)
 
     source.write_bytes('["中文","é","中文","截断"]\r\n["missing end"\r\r\n["末尾"]'.encode("utf-8"))
     export("mixed", command, 0)
@@ -755,7 +766,8 @@ def play_export_recovery(port, command, run, env, proxy):
         assert config_value(updated.expect()) == v2
         committed = check_state(port, "Committed update", updated, revision=2, versions=[v2, v1])
         wait_for_watch_progress(child, events, "Export status:",
-                                "using version 1 while waiting for a fresh configuration.", expect_no_policy=True)
+                                "configuration temporarily unavailable. Using last usable version 1 (limit 10).",
+                                expect_no_policy=True)
         wait_for_watch_progress(child, events, "WARN: Watch recovery pending (watch refresh):",
                                 "observedRevision=2, confirmedCursor=1, pendingSync=true, source=stale-cache",
                                 expect_no_policy=True)
@@ -790,7 +802,9 @@ def play_export_recovery(port, command, run, env, proxy):
         read_export_event(child, events, b"Export policy ", expected=reason)
         print(f"Rejected policy: {reason['error']}", flush=True)
         wait_for_watch_progress(child, events, "Export status:",
-                                "still using version 2 because the new value is unusable.")
+                                "configuration version 3 has an invalid export limit. "
+                                "Enter digits for a value from 1 to 2147483647. "
+                                "Using last usable version 2 (limit 20).")
         wait_for_watch_progress(child, events, "Watch round ",
                                 "observedRevision=3, confirmedCursor=3, pendingSync=false, source=http-200")
         check_export_batch(child, events, "Confirmed revision 3 with last valid key version 2", active)
@@ -1406,19 +1420,24 @@ def play_export_dual_recovery(port, java, isolated_jar, run, env, *, flag_first,
     return final_config, history
 
 
-@contextmanager
-def serve_local_h2(java, run, *server_options):
+def local_h2_process(java, run, *server_options, port=0, name="server"):
     excluded = ("SPRING_", "SERVER_", "SECURITY_", "LOGGING_", "MANAGEMENT_", "RATE_LIMIT_", "CONFIG_WATCH_",
                 "CONFIG_CENTER_", "DEMO_", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS")
     env = {name: value for name, value in os.environ.items() if not name.upper().startswith(excluded)}
     env["JAVA_TOOL_OPTIONS"] = f'-Djava.io.tmpdir="{run.as_posix()}" -Dfile.encoding=UTF-8'
     command = [str(java), "-jar", str(JAR), "--spring.config.location=classpath:/",
-               "--spring.profiles.active=local", "--server.address=127.0.0.1", "--server.port=0",
+               "--spring.profiles.active=local", "--server.address=127.0.0.1", f"--server.port={port}",
                "--rate-limit.enabled=false", f"--security.api-keys[0].key={KEY}",
                f"--security.api-keys[0].app={SCOPE['app']}", f"--security.api-keys[0].env={SCOPE['env']}",
                *server_options]
-    server = LoggedProcess(command, run / "server.log", stage="standalone H2 server", cwd=run,
+    server = LoggedProcess(command, run / f"{name}.log", stage=f"standalone H2 {name}", cwd=run,
                            env=env, stop_timeout=15)
+    return server, env
+
+
+@contextmanager
+def serve_local_h2(java, run, *server_options):
+    server, env = local_h2_process(java, run, *server_options)
     with server.serving(80) as port:
         yield port, env
 

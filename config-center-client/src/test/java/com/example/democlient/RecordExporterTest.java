@@ -90,7 +90,7 @@ class RecordExporterTest {
         exporter.accept("refresh", stale);
 
         assertThat(buffer.toString(StandardCharsets.UTF_8))
-                .contains("Export status: using version 7 while waiting for a fresh configuration.");
+                .contains("Export status: configuration temporarily unavailable. Using last usable version 7 (limit 3).");
         assertThat(lastResult("[\"扣\",\"b\",\"扣\",\"a\"]")).isEqualTo(
                 mapper.readTree("{\"version\":7,\"ids\":[\"扣\",\"b\",\"扣\"]}"));
     }
@@ -105,9 +105,39 @@ class RecordExporterTest {
     @Test
     void reportsMissingKeyAndRecoversAfterAValidRead() throws Exception {
         exporter.accept("initial", read(List.of(row("limit ", 1, "5")), false, false));
+        assertThat(buffer.toString(StandardCharsets.UTF_8)).contains("No usable limit. Batches return an error.");
         assertThat(lastResult("[\"a\"]").path("error").textValue()).isEqualTo("export key missing");
         exporter.accept("refresh", read(List.of(row("limit", 1, "1")), false, false));
         assertThat(lastResult("[\"a\",\"b\"]")).isEqualTo(mapper.readTree("{\"version\":1,\"ids\":[\"a\"]}"));
+    }
+
+    @Test
+    void distinguishesAnOutageFromAnUnusableLimitAndReportsTheActiveLimit() throws Exception {
+        exporter.accept("initial", read(List.of(row("limit", 7, "3")), false, false));
+        exporter.recoveryPending();
+        exporter.recoveryPending();
+        exporter.accept("refresh", read(List.of(row("limit", 7, "3")), true, false));
+        exporter.accept("refresh", read(List.of(), false, false));
+        assertThat(lastResult("[\"a\",\"b\",\"c\",\"d\"]"))
+                .isEqualTo(mapper.readTree("{\"version\":7,\"ids\":[\"a\",\"b\",\"c\"]}"));
+
+        var invalid = List.of(row("limit", 8, "0"));
+        exporter.accept("refresh", read(invalid, false, false));
+        exporter.accept("refresh", read(invalid, true, true));
+        assertThat(lastResult("[\"a\",\"b\",\"c\",\"d\"]"))
+                .isEqualTo(mapper.readTree("{\"version\":7,\"ids\":[\"a\",\"b\",\"c\"]}"));
+
+        exporter.accept("refresh", read(List.of(row("limit", 9, "1")), false, false));
+        assertThat(lastResult("[\"a\",\"b\"]")).isEqualTo(mapper.readTree("{\"version\":9,\"ids\":[\"a\"]}"));
+        assertThat(buffer.toString(StandardCharsets.UTF_8).lines()
+                .filter(line -> line.startsWith("Export status: ")).toList()).containsExactly(
+                "Export status: configuration temporarily unavailable. Using last usable version 7 (limit 3).",
+                "Export status: the returned configuration is unusable (export key missing). "
+                        + "Using last usable version 7 (limit 3).",
+                "Export status: configuration version 8 has an invalid export limit. "
+                        + "Enter digits for a value from 1 to 2147483647. "
+                        + "Using last usable version 7 (limit 3).",
+                "Export status: configuration confirmed. Using version 9 (limit 1).");
     }
 
     @ParameterizedTest

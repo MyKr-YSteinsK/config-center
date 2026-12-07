@@ -121,7 +121,7 @@ final class WatchSession {
         var read = client.readConfigs(configUrl);
         ReliableHttp.checkInterrupted();
         currentConfig = read.result();
-        output.print(label, currentConfig);
+        output.accept(label, currentConfig);
         if (read.fallbackFailure() != null) {
             System.out.println("Using stale configuration; waiting to sync.");
             throw read.fallbackFailure();
@@ -144,6 +144,7 @@ final class WatchSession {
 
         if (recoveryStartedAt == null) {
             recoveryStartedAt = timing.nanoTime().getAsLong();
+            output.recoveryPending();
         }
         lastFailure = failure;
         if (failure.getStatusCode() != null) {
@@ -226,7 +227,9 @@ final class WatchSession {
 
     @FunctionalInterface
     interface ConfigOutput {
-        void print(String label, ConfigClient.FetchResult result) throws JsonProcessingException;
+        void accept(String label, ConfigClient.FetchResult result) throws JsonProcessingException;
+
+        default void recoveryPending() {}
     }
 
     private static final class RecoveryBudgetExhausted extends RuntimeException {

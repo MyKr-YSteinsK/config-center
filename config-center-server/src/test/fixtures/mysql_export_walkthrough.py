@@ -129,7 +129,8 @@ def exercise(browser, run, sql, environment):
                 expect(page.locator("#results")).to_be_hidden()
                 log = child.log.read_text(encoding="utf-8")
                 assert 'Export policy {"error":"export key missing"}' in log
-                assert "Export status: still using version 3 because the new value is unusable." in log
+                assert ("Export status: the returned configuration is unusable (export key missing). "
+                        "Using last usable version 3 (limit 10).") in log
                 check_export_batch(child, events, "Export after H2 reset", {"version": 3, "ids": EXPORT_IDS[:10]})
                 version, earlier = 1, []
                 print("H2 recovery showed no history and confirmed revision 0. The exporter retained usable v3.",

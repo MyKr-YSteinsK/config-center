@@ -25,7 +25,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.Executors;
 
-final class RecordExporter {
+final class RecordExporter implements WatchSession.ConfigOutput {
     private final String key;
     private final ExportDeduplication deduplication;
     private final ObjectReader json;
@@ -33,6 +33,7 @@ final class RecordExporter {
     private final PrintStream output;
     private final CountDownLatch firstRead = new CountDownLatch(1);
     private volatile Policy policy;
+    private ReadState readState = ReadState.INITIAL;
 
     RecordExporter(String key, ObjectMapper mapper, PrintStream output, ExportDeduplication deduplication) {
         this.key = key;
@@ -68,17 +69,24 @@ final class RecordExporter {
         }
     }
 
-    void accept(String label, ConfigClient.FetchResult result) throws JsonProcessingException {
-        Policy retained = policy;
+    @Override
+    public void recoveryPending() {
+        if (readState == ReadState.UNAVAILABLE) return;
+        readState = ReadState.UNAVAILABLE;
+        if (policy == null) {
+            status("waiting for a confirmed configuration from the server.");
+        } else {
+            status("configuration temporarily unavailable. " + lastUsableLimit(policy));
+        }
+    }
+
+    @Override
+    public void accept(String label, ConfigClient.FetchResult result) throws JsonProcessingException {
         if (result.fromCache() && !result.notModified()) {
-            if (retained == null || retained.error() != null) {
-                output.println("Export status: waiting for a confirmed configuration from the server.");
-            } else {
-                output.println("Export status: using version " + retained.version()
-                        + " while waiting for a fresh configuration.");
-            }
+            recoveryPending();
             return;
         }
+        Policy retained = policy;
         Policy candidate = selectPolicy(json.readTree(result.body()).get("data"));
         boolean keepCurrent = candidate.error() != null && retained != null && retained.error() == null;
         if (!keepCurrent) {
@@ -87,10 +95,35 @@ final class RecordExporter {
         print("Export policy ", candidate.error() == null
                 ? Map.of("version", candidate.version(), "limit", candidate.limit())
                 : Map.of("error", candidate.error()));
-        if (keepCurrent) {
-            output.println("Export status: still using version " + retained.version() + " because the new value is unusable.");
+        if (candidate.error() != null) {
+            if (readState != ReadState.REJECTED || !result.notModified()) {
+                String problem = candidate.version() > 0
+                        ? "configuration version " + candidate.version() + " has an invalid export limit. "
+                          + "Enter digits for a value from 1 to " + Integer.MAX_VALUE + ". "
+                        : "the returned configuration is unusable (" + candidate.error() + "). ";
+                status(problem + lastUsableLimit(policy));
+            }
+            readState = ReadState.REJECTED;
+        } else {
+            if (readState == ReadState.UNAVAILABLE || readState == ReadState.REJECTED) {
+                status("configuration confirmed. Using " + describe(candidate) + ".");
+            }
+            readState = ReadState.CONFIRMED;
         }
         firstRead.countDown();
+    }
+
+    private void status(String message) {
+        output.println("Export status: " + message);
+    }
+
+    private static String lastUsableLimit(Policy current) {
+        if (current.error() != null) return "No usable limit. Batches return an error.";
+        return "Using last usable " + describe(current) + ".";
+    }
+
+    private static String describe(Policy current) {
+        return "version " + current.version() + " (limit " + current.limit() + ")";
     }
 
     private Policy selectPolicy(JsonNode rows) {
@@ -109,7 +142,7 @@ final class RecordExporter {
                     // A decimal limit must fit in a Java int.
                 }
             }
-            return Policy.rejected("export limit must be a positive integer");
+            return new Policy(version.longValue(), 0, "export limit must be a positive integer");
         }
         return Policy.rejected("export key missing");
     }
@@ -185,6 +218,8 @@ final class RecordExporter {
             super(new IOException("could not write export output"));
         }
     }
+
+    private enum ReadState { INITIAL, CONFIRMED, UNAVAILABLE, REJECTED }
 
     private record Policy(long version, int limit, String error) {
         static Policy rejected(String reason) { return new Policy(0, 0, reason); }
