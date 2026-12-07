@@ -33,7 +33,7 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 | --- | --- | --- |
 | `build-test` | 服务端 H2、客户端单测，以及打包 | `surefire-reports`、`jacoco-report` |
 | `watch-recovery-and-capacity` | 真实 HTTP 500 后导出恢复、持续失败后重启、名额回收、两类 429 的客户端诊断、同时与错峰补读、导出启动确认 | `watch-export-500-surefire`、`watch-export-500-logs`、`watch-capacity-and-startup-logs` |
-| `cli-recovery` | CLI 启动、缓存、订阅和文件输出 | `standalone-cli-logs` |
+| `cli-recovery` | CLI 启动、缓存、订阅、限流后按进程恢复和文件输出 | `standalone-cli-logs` |
 | `export-and-history` | 环境隔离、开关、回执、面试流程与 Chromium 历史页 | `flag-rollout-demo`、`export-cli-logs`、`config-history-browser` |
 | `export-recovery` | 导出配置切换、读失败后的重试与恢复 | `export-recovery-logs` |
 | `export-files-and-receipts` | 开关断线、跨环境回执与回滚、JSONL 文件成功与失败路径 | `export-files-and-receipts-logs` |
@@ -904,6 +904,14 @@ CI 的 `watch-recovery-and-capacity` 使用这条专项命令和同次构建的�
 从终止摘要取追踪号，核对服务端是请求频率拒绝还是等待位已满。前者等流量缓下来，后者等现有请求超时或收到通知，释放等待位。使用相同服务地址、`app`、`env` 和用户目录重启命令行，以便读到原缓存。首次读取可能是确认已有缓存的 304，也可能是带回当前内容的 200。订阅从 0 重新确认，下一轮使用刚确认的变更编号。导出时可核对 `Export policy` 的版本和上限，再提交待处理的批次。
 
 在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/mysql_watch_manual_restart.py` 可用隔离 MySQL 验证这两条路径。夹具使用默认请求频率限制，将测试命名空间的等待位设为 1 以独立触发容量拒绝。每组从一次真实 429 退出开始，用原缓存启动新进程，最后保存一次并核对导出的记录及数据库。请求序列、追踪号、缓存和 SQL 位于 `docs/delete/Config-Plan61/`。 [实测验收](CURRENT_STATE.md#config-plan61--2026-12-03)
+
+### 只重启被限流的客户端
+
+同一批客户端中只有部分退出时，让仍在订阅的进程继续运行。用追踪号确认是请求频率限制，并等额度恢复。只重启退出的进程，沿用相同服务地址、`app`、`env` 和用户目录。核对首次读取是否带回当前值，再看它们能否继续订阅，并与一直在线的客户端确认相同的进度。
+
+构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/watch_group_restart.py`。测试额度容量为 5，每秒补充 1 次。第一次保存唤醒五个客户端，两个普通读取先占用额度，两个客户端在补读时收到真实 429 并退出。第二次保存发生在这两个客户端重新请求当前值、另外三个仍在等更新时。
+
+加 `--mysql` 可用新建的隔离 MySQL 同时核对配置、历史和命名空间进度。CI 在 `cli-recovery` 跑 H2 版。运行输出 `Evidence:` 所指的 `result.json`、`requests.json` 和子目录日志记录原进程、重启后的进程、请求、缓存及等待位。 [实测验收](CURRENT_STATE.md#config-plan140--2026-12-07)
 
 ## Config-Plan03 实包复现
 

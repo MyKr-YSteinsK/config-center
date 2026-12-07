@@ -188,16 +188,19 @@ def trace_proxy(run, names, port, *, upstream_timeout=8):
             write_json(run / "disconnects.json", proxy.disconnects)
 
 
-def start_cli(stack, run, java, env, proxy, name, enabled, rounds, *, scope=SCOPE, timeout_seconds=WATCH_SECONDS):
+def start_cli(stack, run, java, env, proxy, name, enabled, rounds, *, scope=SCOPE, timeout_seconds=WATCH_SECONDS,
+              restart=False):
     home = run / name
-    home.mkdir()
+    if not restart:
+        home.mkdir()
     command = client_command(java, CLIENT_JAR, proxy.server_port, prefix=f"/{name}", scope=scope, home=home)
     if timeout_seconds is not None:
         command.append(f"--demo.watch.timeoutSeconds={timeout_seconds}")
     command.extend((f"--demo.watch.rounds={rounds}", "--demo.watch.readTimeoutMarginMs=60000",
                     "--demo.http.readTimeoutMs=10000",
                     f"--demo.watch.recheckOnIdle={str(enabled).lower()}"))
-    return stack.enter_context(LoggedProcess(command, home / "client.log", stage=name, cwd=home, env=env,
+    log = home / ("restart.log" if restart else "client.log")
+    return stack.enter_context(LoggedProcess(command, log, stage=name, cwd=home, env=env,
                                              stop_timeout=8))
 
 

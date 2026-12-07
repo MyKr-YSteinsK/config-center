@@ -1,0 +1,189 @@
+"""Restart just the Watch clients rejected with 429 while the others follow another save."""
+
+import argparse
+from contextlib import ExitStack
+from pathlib import Path
+import tempfile
+import time
+
+from identity_upgrade import private_mysql, wait_until
+from jar_process import resolve_java
+from mysql_watch_default_limits import ORDINARY_LIMIT, list_requests, verify_reason
+from mysql_watch_recheck_load import start_cli, trace_proxy
+from mysql_watch_restart import FIXTURE_KEY, LIMIT, MODE, check_snapshot, config_rows, server_process, watch_environment
+from standalone_cli import CACHE_FILE, CLIENT_JAR, FEATURES, KEY, SCOPE, USER, local_h2_process, post_scoped, print_jar_hashes
+from watch_group_recovery import CLIENTS, LIST, START, assert_cache, forward_refreshes, progress, save
+from watch_rate_limit import METRICS, observe
+from write_diagnostics import assert_closed
+from write_outcome import CONFIGS, JAR, ROOT, request
+from write_receipt_restore import instance_identity, write_json
+
+
+WATCH_SECONDS = 6
+FULL_REFILL_SECONDS = 5.1
+MIDDLE = {LIMIT: [(2, "20"), *START[LIMIT]], MODE: START[MODE]}
+FINAL = {LIMIT: [(3, "30"), *MIDDLE[LIMIT]], MODE: START[MODE]}
+
+
+def exercise(run, port, sql, java, env, api_key, server_log):
+    save(port, START, api_key=api_key)
+    post_scoped(port, FEATURES, api_key=api_key, name="smoke-feature", enabled=True,
+                rolloutPercentage=0, allowlist=[USER]).expect()
+    initial = check_snapshot(port, sql, START, 2, scope=SCOPE)
+    caches = {name: run / name / CACHE_FILE for name in CLIENTS}
+    metrics = {}
+
+    def record_metrics(label, expected):
+        wait_until(lambda: observe(port) == expected, 5, label)
+        metrics[label] = dict(zip(METRICS, expected))
+
+    # The snapshot above spent one list token and one Watch token. The test refills one per second.
+    time.sleep(1.1)
+    with trace_proxy(run, CLIENTS, port, upstream_timeout=WATCH_SECONDS + 4) as proxy, ExitStack() as children:
+        originals = {name: start_cli(children, run, java, env, proxy, name, False, 4, scope=SCOPE,
+                                     timeout_seconds=WATCH_SECONDS) for name in CLIENTS}
+        pids = {name: child.process.pid for name, child in originals.items()}
+        proxy.ready(1, 0)
+        assert all(row["status"] == 200 and row["validator"] is None for row in list_requests(proxy, 0, 5))
+        time.sleep(FULL_REFILL_SECONDS)
+        proxy.allow(1, port)
+        proxy.ready(2, 2)
+        proxy.replies(1, 2, changed=True)
+        old_tags = {name: assert_cache(cache, initial["http"]["current"]) for name, cache in caches.items()}
+        old_bytes = {name: cache.read_bytes() for name, cache in caches.items()}
+        assert {row["client"]: (row["status"], row["validator"]) for row in list_requests(proxy, 1, 5)} == {
+            name: (304, tag) for name, tag in old_tags.items()}
+
+        time.sleep(FULL_REFILL_SECONDS)
+        with proxy.condition:
+            proxy.held_lists[2] = set(CLIENTS)
+        proxy.allow(2, port)
+        record_metrics("waiting-before-first-save", (0, 0, 5, 1))
+        middle_trace = save(port, {LIMIT: MIDDLE[LIMIT]}, api_key=api_key)[LIMIT]
+        with proxy.condition:
+            proxy.wait_for(lambda: proxy.list_arrivals[2] == set(CLIENTS), "five refreshes after the first save")
+        proxy.replies(2, 3, changed=True)
+        readers = [request(port, "GET", LIST) for _ in range(2)]
+        middle_rows = readers[0].expect()
+        assert readers[1].expect() == middle_rows
+        assert config_rows(middle_rows) == [(key, *versions[0]) for key, versions in MIDDLE.items()]
+        refreshes = forward_refreshes(proxy, staggered=False)
+        assert {row["client"] for row in refreshes} == set(CLIENTS)
+        assert all(row["status"] in (200, 429) and row["validator"] == old_tags[row["client"]] for row in refreshes)
+        blocked = {row["client"]: row["trace"] for row in refreshes if row["status"] == 429}
+        assert len(blocked) == 2, refreshes
+        live = set(CLIENTS) - blocked.keys()
+        assert proxy.ready(3, 3, count=3).keys() == live
+        middle_tags = {name: assert_cache(caches[name], middle_rows) for name in live}
+        assert all(middle_tags[name] != old_tags[name] for name in live)
+        record_metrics("after-two-failures", (2, 0, 0, 0))
+        for name, trace in blocked.items():
+            child = originals[name]
+            assert child.wait(15) == 1
+            ending = progress(child, "Watch ended:", f"traceId={trace}, failureStage=watch-refresh")
+            assert "observedRevision=3, confirmedCursor=2, pendingSync=true" in ending
+            assert caches[name].read_bytes() == old_bytes[name]
+            verify_reason(server_log, trace, ORDINARY_LIMIT)
+
+        time.sleep(FULL_REFILL_SECONDS)
+        with proxy.condition:
+            offset = len(proxy.requests)
+            proxy.list_arrivals[2].difference_update(blocked)
+            proxy.held_lists[2] = set(blocked)
+            proxy.held_lists[3] = set(blocked)
+        replacements = {name: start_cli(children, run, java, env, proxy, name, False, 2, scope=SCOPE,
+                                        timeout_seconds=WATCH_SECONDS, restart=True) for name in blocked}
+        assert all(child.process.pid != pids[name] for name, child in replacements.items())
+        with proxy.condition:
+            proxy.wait_for(lambda: proxy.list_arrivals[2] == set(CLIENTS), "both restart reads to arrive")
+        assert all(caches[name].read_bytes() == old_bytes[name] for name in blocked)
+        proxy.allow(3, port)
+        record_metrics("waiting-during-restart", (2, 0, 3, 1))
+        latest_trace = save(port, {LIMIT: FINAL[LIMIT]}, api_key=api_key)[LIMIT]
+        saved_at = time.perf_counter()
+        with proxy.condition:
+            del proxy.held_lists[2]
+            proxy.condition.notify_all()
+            proxy.wait_for(lambda: proxy.list_arrivals[3] == set(CLIENTS), "refreshes and restart confirmations")
+            proxy.wait_for(lambda: sum(row["path"] == CONFIGS for row in proxy.requests[offset:]) == 5,
+                           "five reads of the latest values")
+            reads = [row for row in proxy.requests[offset:] if row["path"] == CONFIGS]
+        assert {row["client"]: (row["round"], row["status"], row["validator"]) for row in reads} == {
+            **{name: (3, 200, middle_tags[name]) for name in live},
+            **{name: (2, 200, old_tags[name]) for name in blocked},
+        }, reads
+        assert all(row["started"] >= saved_at for row in reads if row["client"] in blocked)
+
+        # The five latest reads spent the list quota. The two restarted clients still have to confirm it.
+        time.sleep(FULL_REFILL_SECONDS)
+        with proxy.condition:
+            del proxy.held_lists[3]
+            proxy.condition.notify_all()
+        proxy.ready(4, 4)
+        proxy.replies(3, 4, changed=True)
+        assert {name: row["since"] for name, row in proxy.arrivals[3].items()} == {
+            **dict.fromkeys(live, 3), **dict.fromkeys(blocked, 0)}
+        assert all(originals[name].process.poll() is None and originals[name].process.pid == pids[name] for name in live)
+        proxy.allow(4, port)
+        record_metrics("waiting-after-confirmation", (2, 0, 5, 1))
+        final_clients = {**originals, **replacements}
+        final_pids = {name: child.process.pid for name, child in final_clients.items()}
+        for child in final_clients.values():
+            assert child.wait(15) == 0
+            progress(child, "Watch ended:", "confirmedCursor=4, pendingSync=false")
+        proxy.replies(4, 4)
+        record_metrics("after-exit", (2, 0, 0, 0))
+        confirmations = list_requests(proxy, 3, 5)
+        assert not proxy.errors, proxy.errors
+
+    assert_closed(proxy.server_port)
+    final = check_snapshot(port, sql, FINAL, 4, scope=SCOPE)
+    final_tags = {name: assert_cache(cache, final["http"]["current"]) for name, cache in caches.items()}
+    assert {row["client"]: (row["status"], row["validator"]) for row in confirmations} == {
+        **{name: (200, middle_tags[name]) for name in live},
+        **{name: (304, final_tags[name]) for name in blocked},
+    }
+    assert all(final_tags[name] != old_tags[name] for name in CLIENTS)
+    write_json(run / "result.json", {"rejected": blocked, "competingReaders": [reader.trace for reader in readers],
+                                    "firstSave": middle_trace, "saveDuringRestart": latest_trace,
+                                    "originalPids": pids, "finalPids": final_pids,
+                                    "metrics": metrics, "initial": initial, "final": final})
+    print("PASS: two rejected clients restarted, all five confirmed revision 4, and no waiters remained.", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mysql", action="store_true", help="use a new isolated native MySQL instance")
+    args = parser.parse_args()
+    if not __debug__ or not JAR.is_file() or not CLIENT_JAR.is_file():
+        parser.error("Build both JARs and run with Python assertions enabled.")
+    target = ROOT / "target"
+    target.mkdir(exist_ok=True)
+    run = Path(tempfile.mkdtemp(prefix="watch-group-restart-", dir=target))
+    print(f"Evidence: {run}", flush=True)
+    java = resolve_java()
+    print_jar_hashes(CLIENT_JAR)
+    options = ["--rate-limit.refill-per-second=1",
+               "--logging.level.com.example.configcenter.web.RateLimitInterceptor=DEBUG"]
+    with ExitStack() as database:
+        sql, identity, key = None, None, KEY
+        if args.mysql:
+            directory = run / "mysql"
+            sql, environment, _ = database.enter_context(private_mysql(directory))
+            identity = instance_identity(sql, environment, directory)
+            assert sql.select("SHOW TABLES") == [], identity
+            write_json(run / "mysql-instance.json", identity)
+            env, key = watch_environment(environment, run), FIXTURE_KEY
+            server = server_process(java, run, env, "server", scope=SCOPE, rate_limited=True)
+            server.command.extend(options)
+        else:
+            server, env = local_h2_process(java, run, *options, rate_limited=True)
+        with server.serving(80) as port:
+            exercise(run, port, sql, java, env, key, server.log)
+        assert_closed(port)
+    if identity is not None:
+        assert_closed(identity["port"])
+
+
+if __name__ == "__main__":
+    main()

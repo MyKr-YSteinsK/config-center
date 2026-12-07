@@ -13,7 +13,7 @@ from mysql_watch_default_limits import ORDINARY_LIMIT, REFILL_SECONDS, list_requ
 from mysql_watch_recheck_load import start_cli, trace_proxy
 from mysql_watch_restart import LIMIT, MODE, check_snapshot
 from standalone_cli import (
-    CACHE_FILE, CLIENT_JAR, FEATURES, SCOPE, USER, config_value, local_h2_process, post_scoped,
+    CACHE_FILE, CLIENT_JAR, FEATURES, KEY, SCOPE, USER, config_value, local_h2_process, post_scoped,
     print_jar_hashes, wait_for_watch_progress,
 )
 from watch_rate_limit import METRICS, observe
@@ -35,18 +35,21 @@ def progress(child, prefix, marker):
         return wait_for_watch_progress(child, lines, prefix, marker)
 
 
-def assert_cache(path, snapshot):
+def assert_cache(path, rows):
     (entry,) = json.loads(path.read_bytes()).values()
-    assert json.loads(entry["body"])["data"] == snapshot["http"]["current"], path
+    assert json.loads(entry["body"])["data"] == rows, path
     assert entry["etag"], path
     return entry["etag"]
 
 
-def save(port, history):
+def save(port, history, *, api_key=KEY):
+    traces = {}
     for name, [(version, value), *_] in history.items():
         expected = {"expectedVersion": version - 1} if version > 1 else {}
-        reply = post_scoped(port, CONFIGS, key=name, value=value, **expected).expect()
-        assert config_value(reply) == (version, value), reply
+        reply = post_scoped(port, CONFIGS, api_key=api_key, key=name, value=value, **expected)
+        assert config_value(reply.expect()) == (version, value), reply
+        traces[name] = reply.trace
+    return traces
 
 
 def forward_refreshes(proxy, *, staggered):
@@ -91,7 +94,7 @@ def exercise(port, run, java, env, log, *, competing_reads, staggered=False):
                                "observedRevision=2, confirmedCursor=2, pendingSync=false, source=etag-304")
             assert "Network request failed after 3 attempts" in warning, warning
             cache = run / name / CACHE_FILE
-            old_etags[name] = assert_cache(cache, initial)
+            old_etags[name] = assert_cache(cache, initial["http"]["current"])
             old_bytes[name] = cache.read_bytes()
 
         save(port, LATEST)
@@ -145,7 +148,7 @@ def exercise(port, run, java, env, log, *, competing_reads, staggered=False):
             else:
                 assert code == 0
                 progress(child, "Watch ended:", "confirmedCursor=4, pendingSync=false")
-                assert assert_cache(cache, during) != old_etags[name]
+                assert assert_cache(cache, during["http"]["current"]) != old_etags[name]
             client_results[name] = {"exit": code, "confirmedRevision": 2 if name in blocked else 4,
                                     "confirmedAfterMs": confirmed_ms.get(name)}
         wait_until(lambda: observe(port) == (len(blocked), 0, 0, 0), 5, "all Watch slots to be released")
