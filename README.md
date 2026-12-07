@@ -40,6 +40,7 @@ If the script lists missing JARs, run the Maven Wrapper command it prints from t
 | --- | --- |
 | Start the server yourself and check that it responds | [Local H2 startup](#quick-start-h2) |
 | Show a file export, an interrupted run, and a successful retry from an empty database | [File recovery walkthrough in Chinese](docs/project/INTERVIEW.md#从空库演示导出中断和恢复) |
+| Present the export files and configuration history without running the demo | [Download the demo evidence](docs/project/INTERVIEW.md#下载演示材料) |
 | Save an example configuration and compare versions in a browser | [Hands-on walkthrough in Chinese](docs/project/DEMO.md) |
 | Keep data after a restart | [MySQL with Docker Compose](#persistent-start-mysql--docker-compose) · [MySQL restart walkthrough](docs/project/DEMO.md#重启服务后继续导出) |
 | Diagnose a rejected save or a connection that closed before the reply | [Write troubleshooting walkthrough](docs/project/DEMO.md#排查写入拒绝和断线) |

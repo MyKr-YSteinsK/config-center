@@ -1541,9 +1541,13 @@ def copy_client_jar(run):
 
 
 def print_jar_hashes(isolated_jar):
+    hashes = {}
     for label, path in (("Server", JAR), ("Client", isolated_jar)):
         with path.open("rb") as artifact:
-            print(f"{label} JAR SHA-256: {hashlib.file_digest(artifact, 'sha256').hexdigest()}", flush=True)
+            digest = hashlib.file_digest(artifact, "sha256").hexdigest()
+        hashes[label.lower()] = digest
+        print(f"{label} JAR SHA-256: {digest}", flush=True)
+    return hashes
 
 
 def play_export_startup_confirmation(java, run):

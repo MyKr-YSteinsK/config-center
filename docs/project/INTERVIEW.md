@@ -44,6 +44,12 @@ python -X utf8 -B config-center-server/src/test/fixtures/export_file_recovery.py
 
 看终端摘要时，`Selected scope` 是本次选中的应用、环境和配置键。结果文件每行的 `version` 是实际用来处理这批记录的配置版本。若想现场手动保存、导出和查看网页历史，可接着使用本机操作演示。 [读懂导出汇总](RUNBOOK.md#读懂导出结束汇总) · [手动操作](DEMO.md)
 
+## 下载演示材料
+
+登录 GitHub，打开要展示的提交对应的成功 CI，在运行页的 **Artifacts** 下载 `export-recovery-demo`。解压后先打开 `README.md`，按其中的顺序比较原输入、两份结果和实际配置历史。现场用文本编辑器即可查看。用 `build.json` 对照此次 CI 的提交和两个 JAR 的指纹。 [GitHub Actions](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml)
+
+在本机运行上面的文件恢复演示时，`Demo evidence:` 会给出同一套材料的目录。
+
 ## 演示没启动时怎么查
 
 三分钟演示和文件恢复演示都在终端显示失败原因和下一步。

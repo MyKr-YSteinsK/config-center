@@ -2,7 +2,10 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
+import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -217,6 +220,33 @@ def exercise(java, jar, run, env, port):
     return listen_port
 
 
+def write_demo_evidence(run, jar_hashes):
+    evidence = run / "demo-evidence"
+    evidence.mkdir()
+    for source, destination in (
+            ("input.jsonl", "input.jsonl"),
+            ("previous-results.jsonl", "previous-results.jsonl"),
+            ("output/results.jsonl", "recovered-results.jsonl"),
+            ("config-history.json", "config-history.json")):
+        shutil.copyfile(run / source, evidence / destination)
+
+    build = {"jarSha256": jar_hashes}
+    source_sha = os.environ.get("GITHUB_SHA", "")
+    if os.environ.get("GITHUB_ACTIONS") == "true" and re.fullmatch(r"[a-f0-9]{40}", source_sha):
+        build["sourceCommit"] = source_sha
+    (evidence / "build.json").write_text(json.dumps(build, indent=2) + "\n", encoding="utf-8")
+    (evidence / "README.md").write_text(
+        "# 配置变更、导出中断与恢复\n\n"
+        "用文本编辑器打开下面的文件。每个 JSONL 文件的一行代表一批合成数据。\n\n"
+        "1. `input.jsonl` 是两次成功交付共同使用的三批输入。\n"
+        "2. `previous-results.jsonl` 每批 2 条，采用第 1 版配置。演练验证了连接被拒绝和中途收到 503 时，已交付的文件都原样保留。\n"
+        "3. `recovered-results.jsonl` 每批 3 条，原命令在恢复后一次交付了全部三批。\n"
+        "4. `config-history.json` 来自演练结束前的 HTTP 读回。历史只有第 2 版和第 1 版，各有保存原因。\n"
+        "5. `build.json` 记录本次使用的两个 JAR 的 SHA-256。由 GitHub Actions 运行时也记录检出的提交。\n",
+        encoding="utf-8")
+    return evidence
+
+
 def main():
     if not __debug__:
         raise SystemExit("Run with Python assertions enabled.")
@@ -228,7 +258,7 @@ def main():
     run = Path(tempfile.mkdtemp(prefix="export-file-recovery-", dir=target))
     print(f"Logs: {run}", flush=True)
     jar = copy_client_jar(run)
-    print_jar_hashes(jar)
+    jar_hashes = print_jar_hashes(jar)
     server, env = local_h2_process(java, run)
     with demo_server_port(server) as port:
         health = request(port, "GET", "/actuator/health")
@@ -241,7 +271,7 @@ def main():
         with socket.socket() as connection:
             connection.settimeout(1)
             assert connection.connect_ex(("127.0.0.1", closed_port)) != 0, closed_port
-    print("Open previous-results.jsonl, output/results.jsonl and config-history.json in the Logs directory.", flush=True)
+    print(f"Demo evidence: {write_demo_evidence(run, jar_hashes)}", flush=True)
     print("PASS: both failures kept the last complete JSONL; retry published all rows and released both ports.", flush=True)
 
 

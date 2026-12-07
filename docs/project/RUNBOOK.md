@@ -599,7 +599,7 @@ CI 在 `export-files-and-receipts` 作业执行这条命令。失败归档中 `s
 
 服务退出后，从 `config-history.json` 可查看恢复时独立读回的当前配置、历史与订阅进度。两次写入的版本、值和原因可以与前后的结果文件一起展示。 [从空库开始的面试演示](INTERVIEW.md#从空库演示导出中断和恢复)
 
-CI 在 `export-files-and-receipts` 用同次构建的 JAR 运行这条演练。失败时可从 `export-files-and-receipts-logs` 取回该目录的诊断、新旧结果及输入样本。 [本机排障对照](CURRENT_STATE.md#config-plan127--2026-12-07)
+CI 在 `export-files-and-receipts` 用同次构建的 JAR 运行这条演练，成功后提供 `export-recovery-demo` 下载，内含合成样本、前后结果、历史、讲解顺序和构建指纹。失败时可从 `export-files-and-receipts-logs` 取回该目录的诊断、新旧结果及输入样本。 [下载方法](INTERVIEW.md#下载演示材料) · [本机排障对照](CURRENT_STATE.md#config-plan127--2026-12-07)
 
 ### 并行导出文件
 
