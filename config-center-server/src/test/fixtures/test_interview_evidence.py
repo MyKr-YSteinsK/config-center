@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from bundle_interview_evidence import assemble
-from verify_interview_evidence import DEMO_FILES, DEMOS, verify
+from verify_interview_evidence import DEMO_FILES, DEMOS, WATCH_DEMO, WATCH_EXPORTS, file_checksums, verify
 
 
 COMMIT = "1" * 40
@@ -29,6 +29,34 @@ class InterviewEvidenceTest(unittest.TestCase):
             file.write_text("fixture data\n", encoding="utf-8")
         for demo in DEMOS:
             self.write_build(self.source, demo, COMMIT)
+        watch = self.source / WATCH_DEMO
+        batches = [[f"id-{index}" for index in range(size)] for size in (36, 34, 7)]
+        self.write_lines(watch / "input.jsonl", batches)
+        for name in WATCH_EXPORTS.values():
+            self.write_lines(watch / name, [{"version": 3, "ids": batch[:30]} for batch in batches])
+        rejected = {"cli-2": "a" * 32, "cli-4": "b" * 32}
+        (watch / "result.json").write_text(json.dumps({
+            "export": {"input": "input.jsonl", "files": WATCH_EXPORTS, "version": 3, "batchCounts": [30, 30, 7]},
+            "rejected": rejected,
+        }), encoding="utf-8")
+        (watch / "requests.json").write_text(json.dumps([
+            {"client": client, "status": 429, "path": "/api/configs", "trace": trace}
+            for client, trace in rejected.items()
+        ]), encoding="utf-8")
+        (watch / "recovery.log").write_text("".join(
+            f"{client}/client.log Watch ended: reason=terminal-error, observedRevision=3, "
+            f"failure=HTTP_429_TOO_MANY_REQUESTS, traceId={trace}, failureStage=watch-refresh\n"
+            for client, trace in rejected.items()
+        ), encoding="utf-8")
+
+    def write_lines(self, path, rows):
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    def refresh_manifest(self):
+        path = self.bundle / "manifest.json"
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest["files"] = file_checksums(self.bundle)
+        path.write_text(json.dumps(manifest), encoding="utf-8")
 
     def write_build(self, directory, demo, commit, *, server_hash=HASHES["server"]):
         build = {"sourceCommit": commit}
@@ -73,6 +101,51 @@ class InterviewEvidenceTest(unittest.TestCase):
         name = "watch-restart-demo/exports/cli-5.jsonl"
         (self.bundle / name).write_text("changed file\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, f"Checksum mismatch for {name}"):
+            verify(self.bundle)
+
+    def test_rehashed_export_mismatches_name_file_line_and_position(self):
+        assemble(self.source, self.bundle, COMMIT)
+        name = f"{WATCH_DEMO}/exports/cli-5.jsonl"
+        path = self.bundle / name
+        good = path.read_text(encoding="utf-8").splitlines()
+        for kind, message in (
+                ("version", rf"Version mismatch in {name}, line 2"),
+                ("count", rf"ID count mismatch in {name}, line 2.*Expected 30, found 29"),
+                ("order", rf"ID mismatch in {name}, line 2, position 1"),
+                ("batch", rf"Batch count mismatch in {name}.*Expected 3, found 2")):
+            with self.subTest(kind=kind):
+                rows = [json.loads(line) for line in good]
+                if kind == "version":
+                    rows[1]["version"] = 2
+                elif kind == "count":
+                    rows[1]["ids"].pop()
+                elif kind == "order":
+                    ids = rows[1]["ids"]
+                    ids[0], ids[1] = ids[1], ids[0]
+                else:
+                    rows.pop()
+                self.write_lines(path, rows)
+                self.refresh_manifest()
+                with self.assertRaisesRegex(ValueError, message):
+                    verify(self.bundle)
+
+    def test_rehashed_wrong_client_in_429_request_is_rejected(self):
+        assemble(self.source, self.bundle, COMMIT)
+        path = self.bundle / WATCH_DEMO / "requests.json"
+        rows = json.loads(path.read_text(encoding="utf-8"))
+        rows[0]["client"] = "cli-1"
+        path.write_text(json.dumps(rows), encoding="utf-8")
+        self.refresh_manifest()
+        with self.assertRaisesRegex(ValueError, rf"429 trace mismatch for cli-2 .*{WATCH_DEMO}/requests.json"):
+            verify(self.bundle)
+
+    def test_rehashed_wrong_trace_in_recovery_log_is_rejected(self):
+        assemble(self.source, self.bundle, COMMIT)
+        path = self.bundle / WATCH_DEMO / "recovery.log"
+        log = path.read_text(encoding="utf-8")
+        path.write_text(log.replace("b" * 32, "c" * 32), encoding="utf-8")
+        self.refresh_manifest()
+        with self.assertRaisesRegex(ValueError, rf"429 trace mismatch for cli-4 .*{WATCH_DEMO}/recovery.log"):
             verify(self.bundle)
 
 

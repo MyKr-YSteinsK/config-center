@@ -7,12 +7,18 @@ from pathlib import Path
 import re
 
 
+WATCH_DEMO = "watch-restart-demo"
+WATCH_EXPORTS = {f"cli-{index}": f"exports/cli-{index}.jsonl" for index in range(1, 6)}
+WATCH_RECOVERY_LINE = re.compile(
+    r"(cli-[1-5])/client\.log Watch ended: reason=terminal-error, .*"
+    r"failure=HTTP_429_TOO_MANY_REQUESTS, traceId=([a-f0-9]{32}), failureStage=watch-refresh"
+)
 DEMOS = {
     "export-recovery-demo": ("input.jsonl", "previous-results.jsonl", "recovered-results.jsonl", "config-history.json"),
     "write-reply-demo": ("requests.json", "http.json", "mysql.json"),
     "flag-rollout-demo": ("input.jsonl", "rollout-results.jsonl", "flag-history.json", "config-history.json"),
-    "watch-restart-demo": ("input.jsonl", "requests.json", "result.json", "watch-arrivals.json", "recovery.log",
-                           *(f"exports/cli-{index}.jsonl" for index in range(1, 6))),
+    WATCH_DEMO: ("input.jsonl", "requests.json", "result.json", "watch-arrivals.json", "recovery.log",
+                 *WATCH_EXPORTS.values()),
 }
 DEMO_FILES = tuple(f"{demo}/{name}" for demo, names in DEMOS.items() for name in ("README.md", "build.json", *names))
 BUNDLE_FILES = ("README.md", "verify.py", *DEMO_FILES)
@@ -27,12 +33,14 @@ def required_file(directory, name):
     return path
 
 
-def read_object(directory, name):
+def read_json(directory, name):
     path = required_file(directory, name)
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"))
     except (ValueError, RecursionError) as error:
         raise ValueError(f"Invalid JSON in {name}.") from error
+def read_object(directory, name):
+    value = read_json(directory, name)
     if not isinstance(value, dict):
         raise ValueError(f"Expected a JSON object in {name}.")
     return value
@@ -77,6 +85,83 @@ def file_checksums(directory):
     return sums
 
 
+def read_json_lines(directory, name):
+    with required_file(directory, name).open("rb") as contents:
+        for number, line in enumerate(contents, start=1):
+            try:
+                yield json.loads(line.decode("utf-8"))
+            except (ValueError, RecursionError) as error:
+                raise ValueError(f"Invalid JSONL in {name}, line {number}.") from error
+
+
+def verify_watch_exports(directory, report):
+    source = f"{WATCH_DEMO}/input.jsonl"
+    batches = list(read_json_lines(directory, source))
+    if len(batches) != 3:
+        raise ValueError(f"Expected 3 input batches in {source}, found {len(batches)}.")
+    for number, (batch, size) in enumerate(zip(batches, (36, 34, 7)), start=1):
+        if not isinstance(batch, list) or len(batch) != size or any(not isinstance(item, str) for item in batch):
+            raise ValueError(f"Expected {size} string IDs in {source}, line {number}.")
+    expected = [batch[:30] for batch in batches]
+    for output in WATCH_EXPORTS.values():
+        name = f"{WATCH_DEMO}/{output}"
+        rows = list(read_json_lines(directory, name))
+        if len(rows) != len(expected):
+            raise ValueError(f"Batch count mismatch in {name}. Expected {len(expected)}, found {len(rows)}.")
+        for number, (row, ids) in enumerate(zip(rows, expected), start=1):
+            location = f"{name}, line {number}"
+            if not isinstance(row, dict):
+                raise ValueError(f"Expected an export result object in {location}.")
+            version = row.get("version")
+            if type(version) is not int or version != 3:
+                raise ValueError(f"Version mismatch in {location}. Expected 3, found {version!r}.")
+            actual = row.get("ids")
+            if not isinstance(actual, list):
+                raise ValueError(f"Expected an IDs array in {location}.")
+            if len(actual) != len(ids):
+                raise ValueError(f"ID count mismatch in {location}. Expected {len(ids)}, found {len(actual)}.")
+            for index, (received, wanted) in enumerate(zip(actual, ids), start=1):
+                if received != wanted:
+                    raise ValueError(f"ID mismatch in {location}, position {index}.")
+    summary = report.get("export")
+    if not isinstance(summary, dict) or summary.get("files") != WATCH_EXPORTS or summary.get("input") != "input.jsonl":
+        raise ValueError(f"Export paths mismatch in {WATCH_DEMO}/result.json.")
+    if summary.get("version") != 3 or summary.get("batchCounts") != [len(ids) for ids in expected]:
+        raise ValueError(f"Export version or batch counts mismatch in {WATCH_DEMO}/result.json.")
+
+
+def verify_watch_traces(directory, report):
+    rejected = report.get("rejected")
+    if not isinstance(rejected, dict) or len(rejected) != 2 or rejected.keys() - WATCH_EXPORTS.keys():
+        raise ValueError(f"Expected two rejected clients in {WATCH_DEMO}/result.json.")
+    for client, trace in rejected.items():
+        hex_value(trace, 32, f"429 trace for {client} in {WATCH_DEMO}/result.json")
+    if len(set(rejected.values())) != 2:
+        raise ValueError(f"Duplicate 429 trace in {WATCH_DEMO}/result.json.")
+
+    request_name = f"{WATCH_DEMO}/requests.json"
+    requests = read_json(directory, request_name)
+    if not isinstance(requests, list) or any(not isinstance(row, dict) for row in requests):
+        raise ValueError(f"Expected a list of HTTP request objects in {request_name}.")
+    requests_429 = [(row.get("client"), row.get("trace")) for row in requests
+                    if row.get("status") == 429 and row.get("path") == "/api/configs"]
+    log_name = f"{WATCH_DEMO}/recovery.log"
+    log_traces = []
+    for number, line in enumerate(required_file(directory, log_name).read_text(encoding="utf-8").splitlines(), start=1):
+        if "Watch ended: reason=terminal-error" in line:
+            match = WATCH_RECOVERY_LINE.fullmatch(line)
+            if not match:
+                raise ValueError(f"Invalid 429 recovery record in {log_name}, line {number}.")
+            log_traces.append(match.groups())
+    for name, traces in ((request_name, requests_429), (log_name, log_traces)):
+        for client, trace in rejected.items():
+            count = traces.count((client, trace))
+            if count != 1:
+                raise ValueError(f"429 trace mismatch for {client} ({trace}) in {name}. Expected one match, found {count}.")
+        if len(traces) != len(rejected):
+            raise ValueError(f"Unexpected extra 429 records in {name}.")
+
+
 def verify(directory, expected_commit=None):
     manifest = read_object(directory, "manifest.json")
     commit = hex_value(manifest.get("sourceCommit"), 40, "source commit in manifest.json")
@@ -91,6 +176,9 @@ def verify(directory, expected_commit=None):
     for name, digest in file_checksums(directory).items():
         if digest != recorded[name]:
             raise ValueError(f"Checksum mismatch for {name}.")
+    report = read_object(directory, f"{WATCH_DEMO}/result.json")
+    verify_watch_exports(directory, report)
+    verify_watch_traces(directory, report)
     return commit
 
 
@@ -105,6 +193,7 @@ def main():
     except (OSError, ValueError) as error:
         raise SystemExit(f"Verification failed. {error}") from None
     print(f"PASS: {len(DEMOS)} demos, {len(BUNDLE_FILES)} file checksums, one build at {commit}.")
+    print("PASS: five Watch exports use version 3 and preserve 30, 30, and 7 IDs; both 429 traces match.")
 
 
 if __name__ == "__main__":
