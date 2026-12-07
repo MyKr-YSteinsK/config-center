@@ -23,11 +23,11 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 | 只验证服务端 | `.\mvnw.cmd -q -B -pl config-center-server test` |
 | 只验证客户端 | `.\mvnw.cmd -q -B -pl config-center-client test` |
 | 验证持久层 | 启动独立 `config_center_it` 后运行 `.\mvnw.cmd -q -B -Pmysql-it verify`，结果在服务端 `target/failsafe-reports/` |
-| 验证候选提交的远端环境 | [Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) 以 SHA 核对同一次运行的十六项作业 |
+| 验证候选提交的远端环境 | [Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) 以 SHA 核对同一次运行的十七项作业 |
 
 ### 查看 GitHub CI
 
-`build-test` 运行两模块 Maven 验证，交付本次构建的两个 JAR，以及 Surefire 和 JaCoCo 报告。构建成功后，`watch-recovery-and-capacity`、四项 CLI 与导出检查、`mysql-restart` 和八项备份恢复检查下载同次运行的 JAR，并行执行。`mysql-integration` 从工作流开始就独立运行。 [耗时与报告对照](CURRENT_STATE.md#config-plan116--2026-12-06)
+`build-test` 运行两模块 Maven 验证，交付本次构建的两个 JAR，以及 Surefire 和 JaCoCo 报告。构建成功后，`watch-recovery-and-capacity`、四项 CLI 与导出检查、`mysql-write-reply`、`mysql-restart` 和八项备份恢复检查下载同次运行的 JAR，并行执行。`mysql-integration` 从工作流开始就独立运行。 [既有作业耗时与报告对照](CURRENT_STATE.md#config-plan116--2026-12-06)
 
 | 作业 | 主要验收 | 报告与失败产物 |
 | --- | --- | --- |
@@ -38,6 +38,7 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 | `export-recovery` | 导出配置切换、读失败后的重试与恢复 | `export-recovery-logs` |
 | `export-files-and-receipts` | 开关断线、跨环境回执与回滚、JSONL 文件成功与失败路径 | `export-files-and-receipts-logs` |
 | `mysql-integration` | 六组 MySQL 迁移、持久化、一致性和回执用例 | `mysql-failsafe-reports`、`mysql-integration-reports` |
+| `mysql-write-reply` | 配置保存丢回复、原编号重放，以及前后 SQL 对照 | `write-reply-demo` |
 | `mysql-restart` | 同库重启后 CLI 续订，以及原编号回执与导出 | `mysql-restart-reports` |
 | `mysql-flag-restore (matching-version)` | 版本仍匹配时，源库备份后的原编号可在恢复库补写一次 | `mysql-flag-restore-matching-version-reports` |
 | `mysql-flag-restore (version-conflict)` | 恢复后已有更新时，旧请求因版本冲突而拒绝，读回并换新编号后才能保存 | `mysql-flag-restore-version-conflict-reports` |
@@ -480,6 +481,8 @@ python -X utf8 -B config-center-server/src/test/fixtures/write_diagnostics.py --
 ```
 
 输出中的 `Evidence` 给出本轮目录，位于 `docs/delete/Config-Plan120/`。看 `report.json` 的 `writes` 核对调用方结果、请求追踪号、编号和服务实际回复，用 `snapshots` 核对当前值、历史、订阅进度与 MySQL 回执。准备阶段使用的密钥只用于本轮服务。 [本机验收结果](CURRENT_STATE.md#config-plan120--2026-12-07)
+
+MySQL 演练还会打印 `Demo evidence:`，给出适合展示的五个文件。CI 的 `mysql-write-reply` 用同次构建的服务端 JAR，在该作业的独立空库中运行同一套断线和重试检查，成功后提供 `write-reply-demo` 下载。 [讲解与下载](INTERVIEW.md#下载保存断线与原回执演示)
 
 在 `server.log` 搜索报告的 `trace`。服务端请求日志记录了 403、两种 409 和已经保存但没送达的 200。演练中未转发的请求没有服务端记录。对照 `replayed` 和当时的读回，复查重发是首次保存还是取回以前的回执。
 

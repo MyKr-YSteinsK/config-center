@@ -175,6 +175,10 @@ class Exercise:
         return reply
 
     def readback(self, name, label):
+        state = self.readback_state(name, label)
+        return state["current"], state["history"], state["revision"]
+
+    def readback_state(self, name, label):
         # Each request opens a new connection. This reader never consults the drop proxy.
         current = request(self.port, "GET", f"{CONFIGS}/{quote(name)}?{self.query}")
         history = request(self.port, "GET", f"{CONFIGS}/history?{self.query}&key={quote(name)}")
@@ -189,6 +193,7 @@ class Exercise:
         print(f"Reader {label}: HTTP={current.status}/{history.status}/{watch.status}"
               f" traces={current.trace}/{history.trace}/{watch.trace}"
               f" current={current_value} history={entries} revision={revision}")
+        state = {"current": current_value, "history": entries, "revision": revision}
         if self.sql:
             # Only names generated inside this fixture reach these read-only queries.
             assert re.fullmatch(r"[a-z0-9-]+", self.app) and re.fullmatch(r"[a-z0-9-]+", name)
@@ -203,7 +208,8 @@ class Exercise:
             assert db_history == [list(map(str, entry)) for entry in entries]
             assert db_revision == [[str(revision)]]
             print(f"Independent SQL {label}: current={db_row} history={db_history} revision={db_revision}")
-        return current_value, entries, revision
+            state["sql"] = {"current": db_row, "history": db_history, "revision": db_revision}
+        return state
 
     def run(self):
         for scenario in ("committed", "not-arrived", "later-write", "ambiguous"):

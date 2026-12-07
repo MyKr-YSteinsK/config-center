@@ -1,5 +1,17 @@
 # 当前状态
 
+## Config-Plan133 · 2026-12-07
+
+审查基线 `6335bcd1278f7bbb0e11fe26b6559e9cdf7a8cb5`。复用 Plan120 的写入排障演练，将请求、HTTP 回执、独立 MySQL 查询和构建信息存入五个可直接打开的文件。CI 的 `mysql-write-reply` 使用同次构建的服务端 JAR 和该作业独立的空测试库，成功后上传 `write-reply-demo`。 [下载与讲解](INTERVIEW.md#下载保存断线与原回执演示)
+
+| 场景 | 本机实测 |
+| --- | --- |
+| 请求没送达 | 调用方断线，库中仍为 v2，原编号没有回执。原请求重发得到 HTTP 200、`replayed=false`，首次保存 v3、值 20。 |
+| 保存成功后丢失回复 | 调用方同样断线。代理实际收到 HTTP 200，MySQL 已保存 v4、值 25 和原编号回执。 |
+| 后续另存 v5，再重试原编号 | 重试得到 HTTP 200、`replayed=true`，业务数据与 v4 的原回执逐项相同。SQL 对照确认重放前后均为 v5、值 30，五条历史、订阅进度 5 和两条回执保持一致。 |
+
+本机用 JDK 17.0.12、独立 MySQL 8.0.46 从空的 `config_center_it` 实跑，确认非 root 账户、V1–V5 迁移和测试端口回收。服务端 JAR SHA-256 与 Plan130 一致。另用隔离 H2 复跑写入排障和原无编号断线场景。五份材料经独立复核，归档及转录位于 Git 忽略目录 `docs/delete/Config-Plan133/`。
+
 ## Config-Plan132 · 2026-12-07
 
 审查基线 `6a7b8821bb58d6a4080f29f01ef9abfa46e31ab2`。文件恢复演练在校验三批结果、核对配置历史并关闭测试端口后，生成一份六个文件的演示材料。使用合成输入、前后两份结果、历史、讲解顺序和构建指纹。GitHub Actions 在成功的 `export-files-and-receipts` 作业上传 `export-recovery-demo`，并在材料内记录该次构建的源码提交。 [下载方法](INTERVIEW.md#下载演示材料)

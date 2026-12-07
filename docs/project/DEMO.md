@@ -336,6 +336,8 @@ python -X utf8 -B config-center-server/src/test/fixtures/standalone_cli.py --sce
 
 在输出里先找 `Caller` 和 `Injector`。前者显示调用方断开，后者记录服务端已成功保存。再看 `replayed=true` 的两行，那里分别列出重试返回的版本、当前版本和历史。最后一次重试返回的是旧的 v2，导出仍使用当前 v3。这三条历史对应创建、带编号的保存和回滚。
 
+要对照 MySQL 里的原回执和实际历史，可以打开另一轮从空库开始的演练。材料同时展示了请求没送达和保存后丢回信，包含原编号重试前后的 SQL 读回。 [下载保存断线与原回执演示](INTERVIEW.md#下载保存断线与原回执演示)
+
 ## 排查写入拒绝和断线
 
 用同一个合成配置 `write-diagnostics / dev / batch-limit` 演练权限不足、版本冲突和没收到回复。先把服务端打包，再从仓库根运行。脚本自己启动本机 H2 和一次性故障代理。结束后会关闭它们。 [构建说明](../../README.md#prerequisites-and-build) · [隔离 MySQL 与报告位置](RUNBOOK.md#config-plan120-写入故障排查)

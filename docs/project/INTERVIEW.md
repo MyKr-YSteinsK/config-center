@@ -50,6 +50,18 @@ python -X utf8 -B config-center-server/src/test/fixtures/export_file_recovery.py
 
 在本机运行上面的文件恢复演示时，`Demo evidence:` 会给出同一套材料的目录。
 
+## 下载保存断线与原回执演示
+
+登录 GitHub，在目标提交的成功 CI 运行页下载 `write-reply-demo`。解压后用文本编辑器打开 `README.md`。材料来自一轮从空库开始的隔离 MySQL 实验。 [GitHub Actions](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml)
+
+| 打开什么 | 可以怎么讲 |
+| --- | --- |
+| `requests.json` 和 `http.json` | “调用方两次都没收到回复。第一笔请求没送达，重发才保存第 3 版。第二笔请求已经保存第 4 版，故障代理丢掉了回信。” |
+| `http.json` 里的 `replay` | “后来另一次保存把当前值升为第 5 版。我用第二笔的原编号和原内容重试，拿回的是第 4 版原结果。两次 HTTP 请求的追踪号各自独立。” |
+| `mysql.json` 的 `before-replay` 与 `after-replay` | “重试前后，数据库的当前值都为第 5 版的 30，五条历史、订阅进度和两条成功回执都相同。” |
+
+在本机运行隔离 MySQL 演练时，`Demo evidence:` 会打印材料目录。`build.json` 记录服务端 JAR 指纹、MySQL 版本和迁移，CI 生成的材料还记录源码提交。 [本机运行方式](RUNBOOK.md#config-plan120-写入故障排查)
+
 ## 演示没启动时怎么查
 
 三分钟演示和文件恢复演示都在终端显示失败原因和下一步。

@@ -11,8 +11,8 @@ import socket
 import tempfile
 
 from identity_upgrade import private_mysql, versions
-from write_outcome import CONFIGS, ENV, JAR, ROOT, TRACE, Exercise, drop, request, server
-from write_receipt_restore import instance_identity, write_json
+from write_outcome import CONFIGS, ENV, JAR, ROOT, TRACE, Exercise, MysqlReadback, drop, request, server
+from write_receipt_restore import ci_identity, instance_identity, write_json
 
 
 APP = "write-diagnostics"
@@ -68,11 +68,11 @@ def exercise(port, key, other_key, sql):
         return record(stage, sent, request(port, "POST", CONFIGS, body, sent), **expected)
 
     def snapshot(stage, version):
-        current, history, revision = writer.readback(NAME, stage)
+        observed = writer.readback_state(NAME, stage)
+        current, history, revision = observed["current"], observed["history"], observed["revision"]
         expected = list(enumerate(VALUES[:version], start=1))[::-1]
         assert current == expected[0] and [entry[:2] for entry in history] == expected, (stage, current, history)
         assert revision == version, (stage, revision)
-        observed = {"current": current, "history": history, "revision": revision}
         if sql is not None:
             receipts = read_receipts(sql)
             assert {number: value["data"] for number, value in receipts.items()} == saved_receipts, (stage, receipts)
@@ -127,7 +127,58 @@ def exercise(port, key, other_key, sql):
     send("unapproved-replay", committed, headers("unapproved-replay", number=AFTER_SAVE, api_key=other_key),
          status=403, code=4031, message=FORBIDDEN)
     assert snapshot("after-unapproved-replay", 5) == current
-    return {"writes": writes, "snapshots": snapshots}
+    requests = {
+        "not-delivered": {"method": "POST", "path": CONFIGS,
+                          "number": BEFORE_DELIVERY, "body": json.loads(pending)},
+        "lost-reply": {"method": "POST", "path": CONFIGS,
+                       "number": AFTER_SAVE, "body": json.loads(committed)},
+    }
+    return {"requests": requests, "writes": writes, "snapshots": snapshots}
+
+
+def write_demo_evidence(run, result, digest, identity, *, ci_commit=None):
+    evidence = run / "demo-evidence"
+    evidence.mkdir()
+    write_json(evidence / "requests.json", result["requests"])
+    stages = ("not-delivered", "retry-not-delivered", "lost-reply", "later-update", "replay")
+    write_json(evidence / "http.json", {stage: result["writes"][stage] for stage in stages})
+    database = {}
+    for label, stage in (
+            ("before-not-delivered", "other-update"),
+            ("after-not-delivered", "after-not-delivered"),
+            ("after-first-save", "after-retry-not-delivered"),
+            ("after-lost-reply", "after-lost-reply"),
+            ("before-replay", "later-update"),
+            ("after-replay", "after-replay")):
+        snapshot = result["snapshots"][stage]
+        rows = snapshot["sql"]
+        ((version, value),) = rows["current"]
+        ((revision,),) = rows["revision"]
+        database[label] = {
+            "config_item": {"version": int(version), "value": value},
+            "config_item_history": [
+                {"version": int(version), "value": value, "action": action, "reason": reason}
+                for version, value, action, _, reason in rows["history"]],
+            "config_namespace_revision": int(revision),
+            "write_receipt": snapshot["sql_receipts"],
+        }
+    write_json(evidence / "mysql.json", database)
+    build = {"serverJarSha256": digest, "mysqlVersion": identity["version"], "flyway": identity["migrations"]}
+    if ci_commit is not None:
+        build["sourceCommit"] = ci_commit
+    write_json(evidence / "build.json", build)
+    (evidence / "README.md").write_text(
+        "# 保存成功但没收到回复\n\n"
+        "用文本编辑器打开这次隔离 MySQL 演练的合成数据。\n\n"
+        "1. 打开 `requests.json` 看两次断线各用的请求编号和内容。两次重试都保留对应的编号和原内容。\n"
+        "2. 打开 `http.json`。两次断线时调用方都没收到回复。第一个请求没有送达服务，重发才保存第 3 版。"
+        "第二个请求已经保存第 4 版，故障代理拿到的 HTTP 200 没有送到调用方。\n"
+        "3. 一笔新的保存把当前配置升为第 5 版。用第二个请求的原编号重试，`replayed` 为 `true`，取回第 4 版原结果。\n"
+        "4. 打开 `mysql.json`，比较 `before-replay` 和 `after-replay`。"
+        "当前值仍是第 5 版的 30，五条历史、订阅进度和两条回执都相同。\n"
+        "5. `build.json` 记录服务端 JAR 的 SHA-256、MySQL 版本和迁移。CI 演练也记录检出的提交。\n",
+        encoding="utf-8")
+    return evidence
 
 
 def check_server_log(log, writes):
@@ -151,14 +202,20 @@ def assert_closed(port):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mysql", action="store_true", help="start a private native MySQL instance instead of H2")
+    databases = parser.add_mutually_exclusive_group()
+    databases.add_argument("--mysql", action="store_true", help="start a private native MySQL instance instead of H2")
+    databases.add_argument("--ci-mysql", action="store_true", help="use the dedicated MySQL service in GitHub Actions")
     args = parser.parse_args()
     if not __debug__:
         parser.error("Run with Python assertions enabled.")
     if not JAR.is_file():
         parser.error("Build the server JAR with the Maven Wrapper first.")
-    profile = "mysql" if args.mysql else "local"
-    parent = ROOT / "docs/delete/Config-Plan120"
+    if args.ci_mysql and (os.environ.get("GITHUB_ACTIONS") != "true"
+                          or os.environ.get("GITHUB_JOB") != "mysql-write-reply"
+                          or os.environ.get("CONFIG_CENTER_DB_USERNAME") != "config_center_it"):
+        parser.error("Use --ci-mysql only with the dedicated CI job and MySQL account.")
+    profile = "mysql" if args.mysql or args.ci_mysql else "local"
+    parent = ROOT / ("target" if args.ci_mysql else "docs/delete/Config-Plan120")
     parent.mkdir(parents=True, exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix=f"write-diagnostics-{profile}-", dir=parent))
     print(f"Evidence: {run}", flush=True)
@@ -174,11 +231,16 @@ def main():
                "--logging.level.org.springframework.web.servlet.DispatcherServlet=DEBUG",
                f"--security.api-keys[1].key={other_key}", f"--security.api-keys[1].app={APP}",
                "--security.api-keys[1].env=qa")
-    database = private_mysql(run / "mysql") if args.mysql else nullcontext((None, {}, None))
+    if args.ci_mysql:
+        database = nullcontext((MysqlReadback(os.environ), os.environ, None))
+    elif args.mysql:
+        database = private_mysql(run / "mysql")
+    else:
+        database = nullcontext((None, {}, None))
     identity = None
     with database as (sql, env, _):
         if sql is not None:
-            identity = instance_identity(sql, env, run / "mysql")
+            identity = ci_identity(sql, env) if args.ci_mysql else instance_identity(sql, env, run / "mysql")
             assert sql.select("SHOW TABLES") == [], identity
             names = ("CONFIG_CENTER_DB_URL", "CONFIG_CENTER_DB_USERNAME",
                      "CONFIG_CENTER_DB_PASSWORD", "CONFIG_CENTER_API_KEY")
@@ -190,11 +252,14 @@ def main():
                 assert [(row[0], row[2]) for row in migration_rows] == [(str(i), "1") for i in range(1, 6)]
                 identity["migrations"] = [row[0] for row in migration_rows]
         assert_closed(port)
-    if identity:
+    if args.mysql:
         assert_closed(identity["port"])
     check_server_log(run / "server.log", result["writes"])
     write_json(run / "report.json", {"profile": profile, "server_sha256": digest,
                                      "http_port": port, "database": identity, **result})
+    if identity is not None:
+        ci_commit = os.environ["GITHUB_SHA"] if args.ci_mysql else None
+        print(f"Demo evidence: {write_demo_evidence(run, result, digest, identity, ci_commit=ci_commit)}", flush=True)
     print("PASS: current v5 and replayed v4 were verified; the five history rows stayed intact.", flush=True)
 
 

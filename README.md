@@ -44,6 +44,7 @@ If the script lists missing JARs, run the Maven Wrapper command it prints from t
 | Save an example configuration and compare versions in a browser | [Hands-on walkthrough in Chinese](docs/project/DEMO.md) |
 | Keep data after a restart | [MySQL with Docker Compose](#persistent-start-mysql--docker-compose) · [MySQL restart walkthrough](docs/project/DEMO.md#重启服务后继续导出) |
 | Diagnose a rejected save or a connection that closed before the reply | [Write troubleshooting walkthrough](docs/project/DEMO.md#排查写入拒绝和断线) |
+| Show that retrying a saved write returns its original result without another write | [Download the lost-reply demonstration with MySQL evidence](docs/project/INTERVIEW.md#下载保存断线与原回执演示) |
 | Check how backups, saved replies, and concurrent writes are tested | [MySQL recovery reports](docs/project/RUNBOOK.md#从空库演示备份恢复与并发核对) |
 
 For automated results, open a run of [GitHub Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) and check its commit SHA. The job list shows build, client, and MySQL checks. The Artifacts section includes the recovery reports described in the runbook. For local results by scenario, see [current verification](docs/project/CURRENT_STATE.md).

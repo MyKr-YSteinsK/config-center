@@ -466,6 +466,43 @@ jobs:
           path: config-center-server/target/failsafe-reports/TEST-*.xml
           if-no-files-found: error
 
+  mysql-write-reply:
+    needs: build-test
+    runs-on: ubuntu-latest
+    env: *mysql-it-env
+    services: *mysql-it-services
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Download the packaged server and client JARs
+        uses: actions/download-artifact@v8
+        with:
+          name: packaged-jars
+
+      - name: Verify a lost reply and replay using isolated MySQL
+        id: write-reply
+        shell: bash
+        run: |
+          python3 -X utf8 -B config-center-server/src/test/fixtures/write_diagnostics.py --ci-mysql
+          evidence=(target/write-diagnostics-mysql-*/demo-evidence)
+          [[ ${#evidence[@]} == 1 && -d "${evidence[0]}" ]]
+          printf 'directory=%s\n' "${evidence[0]}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the successful write reply demonstration
+        uses: actions/upload-artifact@v6
+        with:
+          name: write-reply-demo
+          path: ${{ steps.write-reply.outputs.directory }}
+          if-no-files-found: error
+
   mysql-restart:
     needs: build-test
     runs-on: ubuntu-latest
