@@ -39,6 +39,7 @@ If the script says to build both JARs first, finish the build above and run the 
 | What you want to see | Start here |
 | --- | --- |
 | Start the server yourself and check that it responds | [Local H2 startup](#quick-start-h2) |
+| Show a file export, an interrupted run, and a successful retry from an empty database | [File recovery walkthrough in Chinese](docs/project/INTERVIEW.md#从空库演示导出中断和恢复) |
 | Save an example configuration and compare versions in a browser | [Hands-on walkthrough in Chinese](docs/project/DEMO.md) |
 | Keep data after a restart | [MySQL with Docker Compose](#persistent-start-mysql--docker-compose) · [MySQL restart walkthrough](docs/project/DEMO.md#重启服务后继续导出) |
 | Diagnose a rejected save or a connection that closed before the reply | [Write troubleshooting walkthrough](docs/project/DEMO.md#排查写入拒绝和断线) |

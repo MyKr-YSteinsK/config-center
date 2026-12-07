@@ -25,7 +25,24 @@ python -X utf8 -B config-center-server/src/test/fixtures/interview_demo.py
 
 如果面试官想看浏览器里的版本差异，可接手动演示。想了解服务重启后怎样保留配置，可接隔离 MySQL 的重启实测。 [历史页上手](DEMO.md) · [MySQL 重启](DEMO.md#重启服务后继续导出)
 
-想展示导出文件怎样交给下游程序时，可从空库用同一输入导出两份文件，现场对照 3 条和 5 条结果，再用配置历史说明两个版本的来源。 [文件交付演示](DEMO.md#从空库导出两份结果文件)
+## 从空库演示导出中断和恢复
+
+这条演示用一份输入完成首次导出、上调配置、遇到中断和恢复后重跑。准备 JDK 17 和 Python 3.11 或更新版本。构建两个 JAR 后，在仓库根目录运行。 [构建与环境检查](../../README.md#prerequisites-and-build)
+
+```powershell
+python -X utf8 -B config-center-server/src/test/fixtures/export_file_recovery.py
+```
+
+脚本会在本机临时端口启动 Java 服务，使用新建的 H2 内存库，并准备三批样例数据。运行中出现的缺配置、坏输入和断线都是这组演练安排的。等终端出现 `PASS`，复制开头 `Logs:` 后的路径到文件管理器。测试服务和代理已关闭，下面的文件可直接打开。
+
+| 顺序 | 打开什么 | 可以怎么讲 |
+| --- | --- | --- |
+| 1. 首次交付 | `previous-results.jsonl` | “我先把每批上限设为 2。文件有三行，每行是一批，版本都是 1，每批有 2 条。” |
+| 2. 保存新上限后中断 | `startup-console.log`、`partial-console.log`，以及 `export.log` 中的 `lastRequestFailure` | “上限已经加到 3。一次连接被拒绝，另一次生成首批后订阅持续收到 HTTP 503。两次都退出 1，原来交付的文件按字节核对完全相同。” |
+| 3. 恢复后重跑 | `retry-console.log` 和 `output/results.jsonl` | “恢复原地址后，我按原命令重新执行。摘要显示选中的配置和三批成功，文件一次更新完成，每批都是版本 2、3 条记录。” |
+| 4. 对照配置历史 | `config-history.json` | “服务读回的当前值是 3，历史只有两次保存，上限从 2 变成 3。我可以指出每次保存的原因。导出失败和重跑期间，配置版本没有再增加。” |
+
+看终端摘要时，`Selected scope` 是本次选中的应用、环境和配置键。结果文件每行的 `version` 是实际用来处理这批记录的配置版本。若想现场手动保存、导出和查看网页历史，可接着使用本机操作演示。 [读懂导出汇总](RUNBOOK.md#读懂导出结束汇总) · [手动操作](DEMO.md)
 
 ## 演示回滚后的旧回执与当前导出
 

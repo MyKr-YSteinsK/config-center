@@ -359,6 +359,7 @@ jobs:
             target/standalone-cli-*/*.log
             target/standalone-cli-*/*.jsonl
             target/export-file-recovery-*/*.log
+            target/export-file-recovery-*/config-history.json
             target/export-file-recovery-*/*.jsonl
             target/export-file-recovery-*/output/*.jsonl
           if-no-files-found: ignore

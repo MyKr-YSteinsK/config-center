@@ -73,6 +73,8 @@ def exercise(java, jar, run, env, port):
     old_results = [{"version": 1, "ids": ids[:2], "deduplication": decision} for ids in IDS]
     current_results = [{"version": 2, "ids": ids, "deduplication": decision} for ids in IDS]
 
+    list_route = CONFIGS + "?" + urlencode(SCOPE)
+    assert request(port, "GET", list_route).expect() == []
     assert post_scoped(port, FEATURES, name=EXPORT_FLAG, enabled=True, rolloutPercentage=0,
                        allowlist=list(USERS)).expect()["version"] == 1
     history_route = FEATURES + "/history?" + urlencode({**SCOPE, "name": EXPORT_FLAG})
@@ -80,15 +82,15 @@ def exercise(java, jar, run, env, port):
     old_home = run / "previous-client"
     old_home.mkdir()
     local_args = [*wrapper, *client_command(java, jar, port, home=old_home), *settings]
-    list_route = CONFIGS + "?" + urlencode(SCOPE)
-    assert request(port, "GET", list_route).expect() == []
     run_export(local_args, run, env, "missing-limit", 0,
                batches="0 succeeded, 3 returned errors, 3 total. Errors on input lines 1, 2, 3.")
     missing = output.read_bytes()
     assert [json.loads(row) for row in missing.splitlines()] == [{"error": "export key missing"}] * 3
     assert request(port, "GET", list_route).expect() == [] and source.read_bytes() == input_bytes
     (run / "missing-limit-results.jsonl").write_bytes(missing)
-    created = write_config(port, value="2")
+    initial_reason = "Set the export limit to two"
+    update_reason = "Raise the export limit to three"
+    created = write_config(port, value="2", reason=initial_reason)
     assert created.expect()["version"] == 1
     run_export(local_args, run, env, "limit-added", 0)
     assert source.read_bytes() == input_bytes
@@ -118,7 +120,7 @@ def exercise(java, jar, run, env, port):
     previous_hash = hashlib.sha256(previous).hexdigest()
     wait_until(lambda: pending_waiters(port) == 0, 8, "previous export Watch to release")
 
-    saved = write_config(port, value="3", expectedVersion=1)
+    saved = write_config(port, value="3", expectedVersion=1, reason=update_reason)
     saved.expect()
     versions = [(2, "3"), (1, "2")]
     state = check_state(port, "Before failed attempts", saved, revision=2, versions=versions)
@@ -205,9 +207,14 @@ def exercise(java, jar, run, env, port):
         assert [json.loads(row) for row in published.splitlines()] == current_results, output
         assert source.read_bytes() == input_bytes and list(output.parent.iterdir()) == [output], run
         assert request(port, "GET", history_route).expect() == flags
-        assert check_state(port, "After retry", saved, revision=2, versions=versions) == state
+        current, history, watch = check_state(port, "After retry", saved, revision=2, versions=versions)
+        assert (current, history, watch) == state
+        assert [row["reason"] for row in history] == [update_reason, initial_reason], history
         wait_until(lambda: pending_waiters(port) == 0, 8, "retried export Watch to release")
         print("Retry: identical command, initial HTTP 304, exit 0, all three v2 rows in input order.", flush=True)
+    (run / "config-history.json").write_text(
+        json.dumps({"current": current, "history": history, "watch": watch}, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8")
     return listen_port
 
 
@@ -225,12 +232,17 @@ def main():
     java = resolve_java()
     server, env = local_h2_process(java, run)
     with server.serving(80) as port:
+        health = request(port, "GET", "/actuator/health")
+        assert health.status == 200 and health.body["status"] == "UP", health
+        assert health.body["components"]["db"]["details"]["database"] == "H2", health
+        print(f"Isolated H2 service is UP at http://127.0.0.1:{port}.", flush=True)
         proxy_port = exercise(java, jar, run, env, port)
     assert server.process.poll() is not None
     for closed_port in (port, proxy_port):
         with socket.socket() as connection:
             connection.settimeout(1)
             assert connection.connect_ex(("127.0.0.1", closed_port)) != 0, closed_port
+    print("Open previous-results.jsonl, output/results.jsonl and config-history.json in the Logs directory.", flush=True)
     print("PASS: both failures kept the last complete JSONL; retry published all rows and released both ports.", flush=True)
 
 
