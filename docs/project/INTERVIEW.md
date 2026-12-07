@@ -11,8 +11,9 @@
 | 文件导到一半中断，之前交付的结果怎么办 | `export-recovery-demo` | 对照旧文件每批 2 条、恢复后每批 3 条。 [讲解顺序](#下载演示材料) |
 | 已经保存但没收到回信，重试会写第二次吗 | `write-reply-demo` | 对照旧回执返回第 4 版、MySQL 当前仍是第 5 版。 [讲解顺序](#下载保存断线与原回执演示) |
 | 怎样分批开放一个功能并撤回 | `flag-rollout-demo` | 对照名单用户的输出、两个相邻分桶以及撤回后的历史。 [讲解顺序](#下载灰度去重与撤回演示) |
+| 只重启被限流的进程后，导出会用哪一版 | `watch-restart-demo` | 对照两次 429 的恢复日志、进程编号和五份新版导出。 [讲解顺序](#演示限流恢复后的五份导出) |
 
-想离线确认材料是否完整，可在解压目录运行 `python -B verify.py`，需要 Python 3.11 或更新版本。它会指出缺失或改动的文件，并检查三个场景的提交和 JAR 指纹。完整提交可从 `manifest.json` 对照 GitHub 上的 CI。
+想离线确认材料是否完整，可在解压目录运行 `python -B verify.py`，需要 Python 3.11 或更新版本。它会指出缺失或改动的文件，并检查四个场景的提交和 JAR 指纹。完整提交可从 `manifest.json` 对照 GitHub 上的 CI。
 
 ## 简历亮点与面试追问
 
@@ -84,6 +85,8 @@ python -X utf8 -B config-center-server/src/test/fixtures/export_file_recovery.py
 
 ## 演示限流恢复后的五份导出
 
+下载合集后，可直接打开 `watch-restart-demo/README.md`，按顺序查看恢复日志、请求和五份实际结果。 [下载入口](#面试演示索引)
+
 构建两个 JAR 后，在仓库根目录运行下面的命令。脚本启动临时 H2 服务和五个 Java 导出进程。两个进程在补读时遇到 429，脚本重启它们，并在它们读取配置时把导出上限保存为第 3 版。 [构建与环境检查](../../README.md#prerequisites-and-build)
 
 ```powershell
@@ -102,13 +105,13 @@ python -X utf8 -B config-center-server/src/test/fixtures/watch_group_restart.py
 
 ## 下载演示材料
 
-打开 `export-recovery-demo` 里的 `README.md`，按其中的顺序比较原输入、两份结果和实际配置历史。用 `build.json` 对照此次 CI 的提交和两个 JAR 的指纹。 [三份材料的下载入口](#面试演示索引)
+打开 `export-recovery-demo` 里的 `README.md`，按其中的顺序比较原输入、两份结果和实际配置历史。用 `build.json` 对照此次 CI 的提交和两个 JAR 的指纹。 [合集下载入口](#面试演示索引)
 
 在本机运行上面的文件恢复演示时，`Demo evidence:` 会给出同一套材料的目录。
 
 ## 下载保存断线与原回执演示
 
-打开 `write-reply-demo` 里的 `README.md`。材料来自一轮从空库开始的隔离 MySQL 实验。 [三份材料的下载入口](#面试演示索引)
+打开 `write-reply-demo` 里的 `README.md`。材料来自一轮从空库开始的隔离 MySQL 实验。 [合集下载入口](#面试演示索引)
 
 | 打开什么 | 可以怎么讲 |
 | --- | --- |
@@ -120,7 +123,7 @@ python -X utf8 -B config-center-server/src/test/fixtures/watch_group_restart.py
 
 ## 下载灰度去重与撤回演示
 
-打开 `flag-rollout-demo` 里的 `README.md`。`input.jsonl` 保存三个用户都提交的同一批 15 条合成记录。打开 `rollout-results.jsonl`，每行是一位用户在某个开关版本的 HTTP 评估与真实 Java 导出。 [三份材料的下载入口](#面试演示索引)
+打开 `flag-rollout-demo` 里的 `README.md`。`input.jsonl` 保存三个用户都提交的同一批 15 条合成记录。打开 `rollout-results.jsonl`，每行是一位用户在某个开关版本的 HTTP 评估与真实 Java 导出。 [合集下载入口](#面试演示索引)
 
 | 开关版本 | 名单里的试点用户 | 桶 49 的普通用户 | 桶 50 的普通用户 |
 | --- | ---: | ---: | ---: |

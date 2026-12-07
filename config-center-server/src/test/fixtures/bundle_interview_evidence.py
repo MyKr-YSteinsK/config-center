@@ -1,4 +1,4 @@
-"""Assemble the three downloaded CI demos into a single interview bundle."""
+"""Assemble the downloaded CI demos into a single interview bundle."""
 
 import argparse
 import json
@@ -16,6 +16,7 @@ BUNDLE_README = """# config-center 面试演示合集
 | 导出中断后，旧文件会怎样 | `export-recovery-demo/` | 对照恢复前后每批 2 条和 3 条的结果。 |
 | 保存成功却丢了回信，重试会再写一次吗 | `write-reply-demo/` | 原编号取回第 4 版回执，MySQL 仍是第 5 版。 |
 | 一个功能怎样分批开启并撤回 | `flag-rollout-demo/` | 对照三个用户的导出结果以及开关历史。 |
+| 部分进程被限流后怎样恢复 | `watch-restart-demo/` | 对照两个重启进程及按新版生成的五份文件。 |
 
 每个目录内的 `README.md` 给出讲解顺序。用文本编辑器就能查看文件。
 
@@ -28,7 +29,7 @@ BUNDLE_README = """# config-center 面试演示合集
 python -B verify.py
 ```
 
-看到 `PASS` 表示三个场景来自同一构建，文件与清单一致。
+看到 `PASS` 表示四个场景的提交和构建指纹一致，文件与清单相符。
 要对照 GitHub 上的某次验收，可再加 `--commit` 和该次运行页显示的完整提交 SHA。
 """
 
@@ -41,7 +42,7 @@ def assemble(source, destination, commit):
         staging.mkdir()
         for name in checks.DEMO_FILES:
             target = staging / name
-            target.parent.mkdir(exist_ok=True)
+            target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(checks.required_file(source, name), target)
         jar_hashes = checks.demo_jar_hashes(staging, commit)
         (staging / "README.md").write_text(BUNDLE_README, encoding="utf-8")
@@ -53,7 +54,7 @@ def assemble(source, destination, commit):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", required=True, type=Path, help="directory containing the three downloaded demos")
+    parser.add_argument("--source", required=True, type=Path, help="directory containing the downloaded demos")
     parser.add_argument("--output", required=True, type=Path, help="new directory for the assembled bundle")
     parser.add_argument("--commit", required=True, help="full commit SHA from the CI run")
     args = parser.parse_args()

@@ -11,6 +11,8 @@ DEMOS = {
     "export-recovery-demo": ("input.jsonl", "previous-results.jsonl", "recovered-results.jsonl", "config-history.json"),
     "write-reply-demo": ("requests.json", "http.json", "mysql.json"),
     "flag-rollout-demo": ("input.jsonl", "rollout-results.jsonl", "flag-history.json", "config-history.json"),
+    "watch-restart-demo": ("input.jsonl", "requests.json", "result.json", "watch-arrivals.json", "recovery.log",
+                           *(f"exports/cli-{index}.jsonl" for index in range(1, 6))),
 }
 DEMO_FILES = tuple(f"{demo}/{name}" for demo, names in DEMOS.items() for name in ("README.md", "build.json", *names))
 BUNDLE_FILES = ("README.md", "verify.py", *DEMO_FILES)

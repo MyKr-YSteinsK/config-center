@@ -174,7 +174,14 @@ jobs:
       - name: Restart only rejected Watch clients and compare all five real exports
         if: ${{ !cancelled() && steps.packaged-jars.outcome == 'success' }}
         timeout-minutes: 3
-        run: python3 -X utf8 -B config-center-server/src/test/fixtures/watch_group_restart.py
+        run: python3 -X utf8 -B config-center-server/src/test/fixtures/watch_group_restart.py --evidence-dir target/watch-restart-demo
+
+      - name: Upload selective restart evidence
+        uses: actions/upload-artifact@v6
+        with:
+          name: watch-restart-demo
+          path: target/watch-restart-demo/
+          if-no-files-found: error
 
       - name: Verify mixed export inputs and handling of a closed result pipe
         if: ${{ !cancelled() && steps.packaged-jars.outcome == 'success' }}
@@ -416,7 +423,7 @@ jobs:
           if-no-files-found: ignore
 
   interview-evidence:
-    needs: [export-and-history, export-files-and-receipts, mysql-write-reply]
+    needs: [export-and-history, export-files-and-receipts, mysql-write-reply, cli-recovery]
     runs-on: ubuntu-latest
 
     steps:
@@ -440,6 +447,12 @@ jobs:
         with:
           name: flag-rollout-demo
           path: target/interview-inputs/flag-rollout-demo
+
+      - name: Download selective restart evidence
+        uses: actions/download-artifact@v8
+        with:
+          name: watch-restart-demo
+          path: target/interview-inputs/watch-restart-demo
 
       - name: Verify the bundle checks, then assemble this run's interview evidence
         shell: bash

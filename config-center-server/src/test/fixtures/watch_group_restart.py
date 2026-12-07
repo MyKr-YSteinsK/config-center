@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import runpy
+import shutil
 import tempfile
 import time
 
@@ -15,7 +16,7 @@ from mysql_watch_default_limits import ORDINARY_LIMIT, list_requests, verify_rea
 from mysql_watch_recheck_load import start_cli, trace_proxy
 from mysql_watch_restart import FIXTURE_KEY, LIMIT, MODE, check_snapshot, config_rows, server_process, watch_environment
 from standalone_cli import (
-    CACHE_FILE, CLIENT_JAR, FEATURES, KEY, SCOPE, USER, check_export_batch, local_h2_process,
+    CACHE_FILE, CLIENT_JAR, FEATURES, KEY, SCOPE, USER, check_export_batch, demo_build_info, local_h2_process,
     post_scoped, print_jar_hashes, read_export_event,
 )
 from watch_group_recovery import CLIENTS, LIST, START, assert_cache, forward_refreshes, progress, save
@@ -216,9 +217,33 @@ def exercise(run, port, sql, java, env, api_key, server_log):
           flush=True)
 
 
+def write_demo_evidence(run, destination, jar_hashes):
+    destination.mkdir(parents=True)
+    for name in ("input.jsonl", "requests.json", "result.json", "watch-arrivals.json"):
+        shutil.copyfile(run / name, destination / name)
+    shutil.copytree(run / "exports", destination / "exports")
+    with (destination / "recovery.log").open("w", encoding="utf-8", newline="\n") as recovery:
+        for name in CLIENTS:
+            for filename in ("client.log", "restart.log"):
+                log = run / name / filename
+                if log.is_file():
+                    for line in log.read_text(encoding="utf-8").splitlines():
+                        if line.startswith(("Watch ended: reason=terminal-error", "Export policy ")):
+                            recovery.write(f"{name}/{filename} {line}\n")
+    write_json(destination / "build.json", demo_build_info(jar_hashes))
+    (destination / "README.md").write_text("""# 限流恢复后的五份导出
+
+1. 在 `result.json` 对照原进程和最终进程编号。只有两次补读遇到 429 的客户端重启。
+2. 打开 `recovery.log` 查看两条终止记录与各进程实际采用的导出上限。可用追踪号在 `requests.json` 找到拒绝的请求。
+3. 比较 `input.jsonl` 和 `exports/` 下五份结果。三批输入分别有 36、34、7 条，每份结果按第 3 版上限依次导出 30、30、7 条，顺序与输入一致。
+4. 用 `watch-arrivals.json` 和 `result.json` 核对五个客户端确认进度 4，退出后等待位归零。`build.json` 记录构建指纹，CI 产物还包含完整提交 SHA。
+""", encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mysql", action="store_true", help="use a new isolated native MySQL instance")
+    parser.add_argument("--evidence-dir", type=Path, help="new directory for the portable demo files")
     args = parser.parse_args()
     if not __debug__ or not JAR.is_file() or not CLIENT_JAR.is_file():
         parser.error("Build both JARs and run with Python assertions enabled.")
@@ -227,7 +252,7 @@ def main():
     run = Path(tempfile.mkdtemp(prefix="watch-group-restart-", dir=target))
     print(f"Evidence: {run}", flush=True)
     java = resolve_java()
-    print_jar_hashes(CLIENT_JAR)
+    jar_hashes = print_jar_hashes(CLIENT_JAR)
     options = ["--rate-limit.refill-per-second=1",
                "--logging.level.com.example.configcenter.web.RateLimitInterceptor=DEBUG"]
     with ExitStack() as database:
@@ -248,6 +273,8 @@ def main():
         assert_closed(port)
     if identity is not None:
         assert_closed(identity["port"])
+    if args.evidence_dir is not None:
+        write_demo_evidence(run, args.evidence_dir, jar_hashes)
 
 
 if __name__ == "__main__":

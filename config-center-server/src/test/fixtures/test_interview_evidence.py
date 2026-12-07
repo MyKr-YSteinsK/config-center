@@ -70,7 +70,7 @@ class InterviewEvidenceTest(unittest.TestCase):
 
     def test_changed_file_names_the_demo(self):
         assemble(self.source, self.bundle, COMMIT)
-        name = "export-recovery-demo/input.jsonl"
+        name = "watch-restart-demo/exports/cli-5.jsonl"
         (self.bundle / name).write_text("changed file\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, f"Checksum mismatch for {name}"):
             verify(self.bundle)
