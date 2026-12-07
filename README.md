@@ -455,6 +455,8 @@ Read `results.jsonl` after exit code 0. The helper checks for one result per inp
 
 The helper reports `Export summary` on standard error and appends it to the diagnostic log. `Published` confirms that the complete results file is ready and lists the totals for successful batches and batches that returned errors. The summary lists the first ten input line numbers with errors and the number of any further errors. Match result rows to input lines to find every error. `File delivery failed` means this attempt produced no new results file. [Read the summary](docs/project/RUNBOOK.md#读懂导出结束汇总)
 
+Fix a malformed batch at its input line. For `export key missing`, read back the exact application, environment and key, then create the limit if it is absent. [One walkthrough for all three cases](docs/project/DEMO.md#导出失败后重跑)
+
 If the server is unreachable or Watch runs out of recovery time, look for `Watch ended` in the latest part of `export.log`. When `failure` reads `CIRCUIT_OPEN`, `lastRequestFailure` shows the latest request that failed during that recovery window, when available. A failed run can log rows it generated before stopping. After the service is healthy, rerun the same command with the same input. It processes the file from the first batch and replaces the results only after the complete run succeeds. [Interrupted export walkthrough](docs/project/DEMO.md#导出失败后重跑)
 
 If replacement fails, the terminal and the diagnostics file name the results path. On Windows, close any program holding that file open, then retry the same export. The previous results remain available during the failed attempt. [File replacement verification](docs/project/CURRENT_STATE.md#config-plan83--2026-12-04)

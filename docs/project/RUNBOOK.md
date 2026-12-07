@@ -593,9 +593,9 @@ CI 在 `export-files-and-receipts` 作业执行这条命令。失败归档中 `s
 
 ### 导出中断与整批重跑
 
-用 [导出失败演练](DEMO.md#导出失败后重跑) 核对文件发布。从 `Logs` 找到 `target/export-file-recovery-*/`，对照 `previous-results.jsonl` 和 `output/results.jsonl`。`startup-console.log` 与 `partial-console.log` 显示退出 1 时的提示。`export.log` 追加各次运行的诊断，包含启动时的连接拒绝、中途的 HTTP 503 恢复超时和该次的部分批次。相同命令成功重跑后，完整三批进入结果文件。
+用 [导出失败演练](DEMO.md#导出失败后重跑) 核对三种排障操作。从 `Logs` 找到 `target/export-file-recovery-*/`。先读 `missing-limit-results.jsonl` 并核对缺失的上限，再用 `bad-line-input.jsonl` 和 `bad-line-results.jsonl` 定位输入第 2 行。两种情况修复后各交付三批。断线阶段用 `startup-console.log` 和 `partial-console.log` 核对退出 1，再验证原地址健康并执行原命令。对照 `previous-results.jsonl` 和 `output/results.jsonl` 可读到原上限和恢复后的上限。`export.log` 保留各次摘要和中断前已生成的首批。
 
-CI 在 `export-files-and-receipts` 用同次构建的 JAR 运行这条演练。失败时可从 `export-files-and-receipts-logs` 取回该目录的诊断、新旧结果及输入样本。 [本机前后对照](CURRENT_STATE.md#config-plan123--2026-12-07)
+CI 在 `export-files-and-receipts` 用同次构建的 JAR 运行这条演练。失败时可从 `export-files-and-receipts-logs` 取回该目录的诊断、新旧结果及输入样本。 [本机排障对照](CURRENT_STATE.md#config-plan127--2026-12-07)
 
 ### 并行导出文件
 

@@ -1,4 +1,4 @@
-"""Verify that the JSONL helper preserves the last complete export and can be retried."""
+"""Rehearse missing configuration, malformed input and interrupted JSONL exports."""
 
 import hashlib
 import json
@@ -32,7 +32,7 @@ def captured_results(log):
     return [json.loads(line.removeprefix(prefix)) for line in log.splitlines() if line.startswith(prefix)]
 
 
-def run_export(args, run, env, stage, exit_code):
+def run_export(args, run, env, stage, exit_code, *, batches="3 succeeded, 0 returned errors, 3 total."):
     diagnostics = run / "export.log"
     previous_log = diagnostics.read_bytes() if diagnostics.exists() else b""
     process = subprocess.run(args, cwd=run, env={**env, "PYTHONIOENCODING": "utf-8"},
@@ -50,9 +50,10 @@ def run_export(args, run, env, stage, exit_code):
         summary = f"Export summary: File delivery failed for {output}."
     else:
         assert not captured_results(log), (stage, diagnostics)
-        summary = f"Export summary: Published {output}. Batch results: 3 succeeded, 0 returned errors, 3 total."
+        summary = f"Export summary: Published {output}. Batch results: {batches}"
     assert process.stderr.decode("utf-8").splitlines()[-1:] == [summary], (stage, console)
     assert log.splitlines()[-1:] == [summary], (stage, diagnostics)
+    print(f"{stage}: exit {exit_code}. {summary}", flush=True)
     return log
 
 
@@ -71,16 +72,47 @@ def exercise(java, jar, run, env, port):
     old_results = [{"version": 1, "ids": ids[:2], "deduplication": decision} for ids in IDS]
     current_results = [{"version": 2, "ids": ids, "deduplication": decision} for ids in IDS]
 
-    write_config(port, value="2").expect()
     assert post_scoped(port, FEATURES, name=EXPORT_FLAG, enabled=True, rolloutPercentage=0,
                        allowlist=list(USERS)).expect()["version"] == 1
     history_route = FEATURES + "/history?" + urlencode({**SCOPE, "name": EXPORT_FLAG})
     flags = request(port, "GET", history_route).expect()
     old_home = run / "previous-client"
     old_home.mkdir()
-    run_export([*wrapper, *client_command(java, jar, port, home=old_home), *settings], run, env, "previous", 0)
+    local_args = [*wrapper, *client_command(java, jar, port, home=old_home), *settings]
+    list_route = CONFIGS + "?" + urlencode(SCOPE)
+    assert request(port, "GET", list_route).expect() == []
+    run_export(local_args, run, env, "missing-limit", 0,
+               batches="0 succeeded, 3 returned errors, 3 total. Errors on input lines 1, 2, 3.")
+    missing = output.read_bytes()
+    assert [json.loads(row) for row in missing.splitlines()] == [{"error": "export key missing"}] * 3
+    assert request(port, "GET", list_route).expect() == [] and source.read_bytes() == input_bytes
+    (run / "missing-limit-results.jsonl").write_bytes(missing)
+    created = write_config(port, value="2")
+    assert created.expect()["version"] == 1
+    run_export(local_args, run, env, "limit-added", 0)
+    assert source.read_bytes() == input_bytes
+    assert [json.loads(row) for row in output.read_bytes().splitlines()] == old_results
+    before_bad_line = check_state(port, "Limit added", created, revision=1, versions=[(1, "2")])
+
+    valid_lines = input_bytes.splitlines(keepends=True)
+    edited_lines = valid_lines.copy()
+    edited_lines[1] = b'{"userId":\n'
+    broken = b"".join(edited_lines)
+    source.write_bytes(broken)
+    (run / "bad-line-input.jsonl").write_bytes(broken)
+    run_export(local_args, run, env, "bad-line", 0,
+               batches="2 succeeded, 1 returned errors, 3 total. Errors on input lines 2.")
+    mixed = output.read_bytes()
+    expected_error = {"error": "expected a JSON object with userId and an ids array of strings"}
+    assert [json.loads(row) for row in mixed.splitlines()] == [old_results[0], expected_error, old_results[2]]
+    (run / "bad-line-results.jsonl").write_bytes(mixed)
+    edited_lines[1] = valid_lines[1]
+    source.write_bytes(b"".join(edited_lines))
+    run_export(local_args, run, env, "line-fixed", 0)
     previous = output.read_bytes()
     assert [json.loads(row) for row in previous.splitlines()] == old_results, output
+    assert source.read_bytes() == input_bytes
+    assert check_state(port, "After editing line 2", created, revision=1, versions=[(1, "2")]) == before_bad_line
     (run / "previous-results.jsonl").write_bytes(previous)
     previous_hash = hashlib.sha256(previous).hexdigest()
     wait_until(lambda: pending_waiters(port) == 0, 8, "previous export Watch to release")
@@ -158,6 +190,8 @@ def exercise(java, jar, run, env, port):
         print(f"Midway: HTTP 503 exhausted Watch recovery; exit 1, one generated row; same SHA-256 {previous_hash}.",
               flush=True)
 
+        health = request(listen_port, "GET", "/actuator/health")
+        assert health.status == 200 and health.body["status"] == "UP", health
         start = len(proxy.reads)
         recovered = run_export(args, run, env, "retry", 0)
         reads = proxy.reads[start:]
