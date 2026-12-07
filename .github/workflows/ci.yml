@@ -332,6 +332,10 @@ jobs:
         if: ${{ !cancelled() && steps.packaged-jars.outcome == 'success' }}
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-jsonl
 
+      - name: Verify interrupted exports and retry the same file command
+        if: ${{ !cancelled() && steps.packaged-jars.outcome == 'success' }}
+        run: python3 -X utf8 -B config-center-server/src/test/fixtures/export_file_recovery.py
+
       - name: Upload export file and receipt fixture evidence
         if: failure()
         uses: actions/upload-artifact@v6
@@ -346,6 +350,9 @@ jobs:
             target/export-environment-flags-*/*.jsonl
             target/standalone-cli-*/*.log
             target/standalone-cli-*/*.jsonl
+            target/export-file-recovery-*/*.log
+            target/export-file-recovery-*/*.jsonl
+            target/export-file-recovery-*/output/*.jsonl
           if-no-files-found: ignore
 
   mysql-integration:

@@ -638,8 +638,8 @@ class FixtureReadProxy(CliProxy):
 
 
 @contextmanager
-def read_proxy(port, blocked_path=None, *, prefix="", handler=FixtureReadProxy):
-    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as proxy:
+def read_proxy(port, blocked_path=None, *, prefix="", handler=FixtureReadProxy, listen_port=0):
+    with ThreadingHTTPServer(("127.0.0.1", listen_port), handler) as proxy:
         # Finish any in-flight two-second Watch while the isolated backend is still alive.
         proxy.daemon_threads = False
         proxy.upstream = port

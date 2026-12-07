@@ -1,0 +1,187 @@
+"""Verify that the JSONL helper preserves the last complete export and can be retried."""
+
+import hashlib
+import json
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+from identity_upgrade import wait_until
+from jar_process import resolve_java
+from standalone_cli import (
+    CACHE_FILE, CLIENT_JAR, CONFIG_KEY, EXPORT_FLAG, FEATURES, SCOPE, FixtureReadProxy,
+    cached_etag, check_state, client_command, copy_client_jar, local_h2_process, pending_waiters,
+    post_scoped, print_jar_hashes, read_proxy, write_config,
+)
+from write_outcome import CONFIGS, JAR, ROOT, request
+
+
+WRAPPER = ROOT / "config-center-client/scripts/export_jsonl.py"
+EVALUATE = FEATURES + "/evaluate"
+WATCH = CONFIGS + "/watch"
+USERS = ("retry-first", "retry-second", "retry-third")
+IDS = (["中文", "b", "a"], ["é", "tail", "next"], ["最后", "end", "finish"])
+
+
+def captured_results(log):
+    prefix = "Export result "
+    return [json.loads(line.removeprefix(prefix)) for line in log.splitlines() if line.startswith(prefix)]
+
+
+def run_export(args, run, env, stage, exit_code):
+    diagnostics = run / "export.log"
+    previous_log = diagnostics.read_bytes() if diagnostics.exists() else b""
+    process = subprocess.run(args, cwd=run, env={**env, "PYTHONIOENCODING": "utf-8"},
+                             capture_output=True, timeout=55, check=False)
+    console = run / f"{stage}-console.log"
+    console.write_bytes(process.stderr)
+    assert process.returncode == exit_code and not process.stdout, (stage, process, diagnostics)
+    appended = diagnostics.read_bytes()
+    assert appended.startswith(previous_log), (stage, diagnostics)
+    log = appended[len(previous_log):].decode("utf-8")
+    if exit_code:
+        failure = f"Exporter exited with status {exit_code}."
+        assert failure in log and failure.encode() in process.stderr, (stage, diagnostics, console)
+    else:
+        assert not process.stderr and not captured_results(log), (stage, diagnostics, console)
+    return log
+
+
+def exercise(java, jar, run, env, port):
+    source, output = run / "input.jsonl", run / "output/results.jsonl"
+    output.parent.mkdir()
+    input_bytes = "".join(json.dumps({"userId": user, "ids": [ids[0], *ids]}, ensure_ascii=False) + "\n"
+                          for user, ids in zip(USERS, IDS, strict=True)).encode("utf-8")
+    source.write_bytes(input_bytes)
+    wrapper = [sys.executable, "-B", str(WRAPPER), "--input", str(source), "--output", str(output),
+               "--log", str(run / "export.log"), "--"]
+    settings = [f"--demo.export.key={CONFIG_KEY}", f"--demo.export.deduplicateFlag={EXPORT_FLAG}",
+                "--demo.watch.timeoutSeconds=2", "--demo.watch.recoveryTimeoutSeconds=3",
+                "--demo.watch.recoveryRetryIntervalMs=250", "--demo.http.readTimeoutMs=25000"]
+    decision = {"enabled": True, "bucket": -1, "decision": "allowlist 命中"}
+    old_results = [{"version": 1, "ids": ids[:2], "deduplication": decision} for ids in IDS]
+    current_results = [{"version": 2, "ids": ids, "deduplication": decision} for ids in IDS]
+
+    write_config(port, value="2").expect()
+    assert post_scoped(port, FEATURES, name=EXPORT_FLAG, enabled=True, rolloutPercentage=0,
+                       allowlist=list(USERS)).expect()["version"] == 1
+    history_route = FEATURES + "/history?" + urlencode({**SCOPE, "name": EXPORT_FLAG})
+    flags = request(port, "GET", history_route).expect()
+    old_home = run / "previous-client"
+    old_home.mkdir()
+    run_export([*wrapper, *client_command(java, jar, port, home=old_home), *settings], run, env, "previous", 0)
+    previous = output.read_bytes()
+    assert [json.loads(row) for row in previous.splitlines()] == old_results, output
+    (run / "previous-results.jsonl").write_bytes(previous)
+    previous_hash = hashlib.sha256(previous).hexdigest()
+    wait_until(lambda: pending_waiters(port) == 0, 8, "previous export Watch to release")
+
+    saved = write_config(port, value="3", expectedVersion=1)
+    saved.expect()
+    versions = [(2, "3"), (1, "2")]
+    state = check_state(port, "Before failed attempts", saved, revision=2, versions=versions)
+    cache = jar.parent / CACHE_FILE
+    # A bound, non-listening loopback port guarantees a real connection refusal for the first attempt.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as unavailable:
+        unavailable.bind(("127.0.0.1", 0))
+        listen_port = unavailable.getsockname()[1]
+        args = [*wrapper, *client_command(java, jar, listen_port), *settings]
+        startup = run_export(args, run, env, "startup", 1)
+    assert not cache.exists() and not captured_results(startup), run
+    assert "Export status: waiting for a confirmed configuration from the server." in startup, run
+    assert "ConnectException" in startup, run
+    assert ("Watch ended: reason=recovery-budget-exhausted, observedRevision=unknown, "
+            "confirmedCursor=unconfirmed, pendingSync=true, source=none") in startup, run
+    assert output.read_bytes() == previous and list(output.parent.iterdir()) == [output], output
+    print(f"Startup: connection refused; exit 1, zero generated rows, previous SHA-256 {previous_hash}.", flush=True)
+
+    second_batch = threading.Event()
+    release_second_batch = threading.Event()
+    visible_at_second_batch = []
+
+    class InterruptedExport(FixtureReadProxy):
+        def do_GET(self):
+            route = urlsplit(self.path)
+            if (self.server.block_reads.is_set() and route.path == EVALUATE
+                    and parse_qs(route.query).get("userId") == [USERS[1]]):
+                # The exporter evaluates batches in order, after printing the preceding result.
+                visible_at_second_batch.append(output.read_bytes())
+                second_batch.set()
+                if release_second_batch.wait(15):
+                    return
+            super().do_GET()
+
+        def should_block(self, path):
+            return (path == WATCH and second_batch.is_set() and self.server.block_reads.is_set()
+                    and parse_qs(urlsplit(self.path).query).get("sinceVersion") == ["2"])
+
+    with read_proxy(port, handler=InterruptedExport, listen_port=listen_port) as proxy:
+        proxy.block_reads.set()
+        try:
+            partial = run_export(args, run, env, "partial", 1)
+        finally:
+            proxy.block_reads.clear()
+            release_second_batch.set()
+        assert visible_at_second_batch == [previous], run
+        assert captured_results(partial) == current_results[:1], run
+        assert "WARN: Watch recovery pending (watch poll):" in partial and "HTTP_503" in partial, run
+        assert ("Watch ended: reason=recovery-budget-exhausted, observedRevision=2, "
+                "confirmedCursor=2, pendingSync=false" in partial), run
+        initial_list = next(read for read in proxy.reads if read[0] == CONFIGS)
+        assert initial_list[2:] == (None, 200), proxy.reads
+        assert sum(path == WATCH and status == 503 for path, _, _, status in proxy.reads) >= 3, proxy.reads
+        assert output.read_bytes() == previous and list(output.parent.iterdir()) == [output], output
+        cached_tag = cached_etag(cache, versions[0])
+        cached = cache.read_bytes()
+        wait_until(lambda: pending_waiters(port) == 0, 8, "interrupted export Watch to release")
+        assert check_state(port, "After interrupted export", saved, revision=2, versions=versions) == state
+        print(f"Midway: HTTP 503 exhausted Watch recovery; exit 1, one generated row; same SHA-256 {previous_hash}.",
+              flush=True)
+
+        start = len(proxy.reads)
+        recovered = run_export(args, run, env, "retry", 0)
+        reads = proxy.reads[start:]
+        first_list = next(read for read in reads if read[0] == CONFIGS)
+        assert first_list[2:] == (cached_tag, 304) and cache.read_bytes() == cached, reads
+        assert "Watch ended: reason=recovery-budget-exhausted" not in recovered, run
+        evaluations = [(query["userId"], status) for path, query, _, status in reads if path == EVALUATE]
+        assert evaluations == [([user], 200) for user in USERS], evaluations
+        published = output.read_bytes()
+        assert [json.loads(row) for row in published.splitlines()] == current_results, output
+        assert source.read_bytes() == input_bytes and list(output.parent.iterdir()) == [output], run
+        assert request(port, "GET", history_route).expect() == flags
+        assert check_state(port, "After retry", saved, revision=2, versions=versions) == state
+        wait_until(lambda: pending_waiters(port) == 0, 8, "retried export Watch to release")
+        print("Retry: identical command, initial HTTP 304, exit 0, all three v2 rows in input order.", flush=True)
+    return listen_port
+
+
+def main():
+    if not __debug__:
+        raise SystemExit("Run with Python assertions enabled.")
+    if not JAR.is_file() or not CLIENT_JAR.is_file():
+        raise SystemExit("Build the server and client JARs with the Maven Wrapper first.")
+    target = ROOT / "target"
+    target.mkdir(exist_ok=True)
+    run = Path(tempfile.mkdtemp(prefix="export-file-recovery-", dir=target))
+    print(f"Logs: {run}", flush=True)
+    jar = copy_client_jar(run)
+    print_jar_hashes(jar)
+    java = resolve_java()
+    server, env = local_h2_process(java, run)
+    with server.serving(80) as port:
+        proxy_port = exercise(java, jar, run, env, port)
+    assert server.process.poll() is not None
+    for closed_port in (port, proxy_port):
+        with socket.socket() as connection:
+            connection.settimeout(1)
+            assert connection.connect_ex(("127.0.0.1", closed_port)) != 0, closed_port
+    print("PASS: both failures kept the last complete JSONL; retry published all rows and released both ports.", flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -565,6 +565,12 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 
 CI 在 `export-files-and-receipts` 作业执行这条命令。失败归档中 `standalone-cli-*` 目录包含每种情况的诊断日志与已生成的 JSONL 文件。 [作业分配与实包核对](CURRENT_STATE.md#config-plan114--2026-12-06)
 
+### 导出中断与整批重跑
+
+用 [导出失败演练](DEMO.md#导出失败后重跑) 核对文件发布。从 `Logs` 找到 `target/export-file-recovery-*/`，对照 `previous-results.jsonl` 和 `output/results.jsonl`。`startup-console.log` 与 `partial-console.log` 显示退出 1 时的提示。`export.log` 追加各次运行的诊断，包含启动时的连接拒绝、中途的 HTTP 503 恢复超时和该次的部分批次。相同命令成功重跑后，完整三批进入结果文件。
+
+CI 在 `export-files-and-receipts` 用同次构建的 JAR 运行这条演练。失败时可从 `export-files-and-receipts-logs` 取回该目录的诊断、新旧结果及输入样本。 [本机前后对照](CURRENT_STATE.md#config-plan123--2026-12-07)
+
 ### 并行导出文件
 
 需要同时保留两次导出时，为每次运行指定不同的结果和日志路径。共用结果路径时，每次成功替换交付一份完整文件，最终读取到最后一次成功发布的结果。
