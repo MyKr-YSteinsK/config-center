@@ -1550,6 +1550,14 @@ def print_jar_hashes(isolated_jar):
     return hashes
 
 
+def demo_build_info(jar_hashes):
+    build = {"jarSha256": jar_hashes}
+    source_sha = os.environ.get("GITHUB_SHA", "")
+    if os.environ.get("GITHUB_ACTIONS") == "true" and re.fullmatch(r"[a-f0-9]{40}", source_sha):
+        build["sourceCommit"] = source_sha
+    return build
+
+
 def play_export_startup_confirmation(java, run):
     recovery_run, validation_run = run / "export-startup", run / "export-startup-304"
     recovery_jar, validation_jar = copy_client_jar(recovery_run), copy_client_jar(validation_run)

@@ -30,7 +30,7 @@ Check that `python --version` reports Python 3.11 or later. Use `python3` in bot
 python -X utf8 -B config-center-server/src/test/fixtures/interview_demo.py
 ```
 
-Look for `PASS` at the end and `Logs:` near the start. Open `client-export.log` in the printed directory and look for `Export result`. One batch of 15 records yields **10 → 15 → 10** as the configured limit changes and then rolls back. The lost-reply retry retrieves the original result, and the same batch shows how a staged rollout changes the export for two users. [Three-minute interview walkthrough in Chinese](docs/project/INTERVIEW.md)
+Look for `PASS` at the end and `Logs:` near the start. Open `client-export.log` in the printed directory and look for `Export result`. One batch of 15 records yields **10 → 15 → 10** as the configured limit changes and then rolls back. The lost-reply retry retrieves the original result. The same batch also shows how the rollout affects an allowlisted user and two users on either side of the 50% cutoff. [Three-minute interview walkthrough in Chinese](docs/project/INTERVIEW.md)
 
 If the script lists missing JARs, run the Maven Wrapper command it prints from the repository root. If Java is missing or the wrong version, check `java -version` in the same terminal. If the demo service stops during startup, open the server log at the printed path. [Startup troubleshooting in Chinese](docs/project/INTERVIEW.md#演示没启动时怎么查)
 
@@ -40,11 +40,10 @@ If the script lists missing JARs, run the Maven Wrapper command it prints from t
 | --- | --- |
 | Start the server yourself and check that it responds | [Local H2 startup](#quick-start-h2) |
 | Show a file export, an interrupted run, and a successful retry from an empty database | [File recovery walkthrough in Chinese](docs/project/INTERVIEW.md#从空库演示导出中断和恢复) |
-| Present the export files and configuration history without running the demo | [Download the demo evidence](docs/project/INTERVIEW.md#下载演示材料) |
+| Present file recovery, lost write replies, or a staged rollout with downloaded results | [Interview demo index in Chinese](docs/project/INTERVIEW.md#面试演示索引) |
 | Save an example configuration and compare versions in a browser | [Hands-on walkthrough in Chinese](docs/project/DEMO.md) |
 | Keep data after a restart | [MySQL with Docker Compose](#persistent-start-mysql--docker-compose) · [MySQL restart walkthrough](docs/project/DEMO.md#重启服务后继续导出) |
 | Diagnose a rejected save or a connection that closed before the reply | [Write troubleshooting walkthrough](docs/project/DEMO.md#排查写入拒绝和断线) |
-| Show that retrying a saved write returns its original result without another write | [Download the lost-reply demonstration with MySQL evidence](docs/project/INTERVIEW.md#下载保存断线与原回执演示) |
 | Check how backups, saved replies, and concurrent writes are tested | [MySQL recovery reports](docs/project/RUNBOOK.md#从空库演示备份恢复与并发核对) |
 
 For automated results, open a run of [GitHub Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) and check its commit SHA. The job list shows build, client, and MySQL checks. The Artifacts section includes the recovery reports described in the runbook. For local results by scenario, see [current verification](docs/project/CURRENT_STATE.md).

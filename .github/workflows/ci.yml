@@ -210,10 +210,23 @@ jobs:
         run: python3 -B config-center-server/src/test/fixtures/standalone_cli.py --scenario export-rollout
 
       - name: Run the interview demo against the packaged service and exporter
-        run: python3 -X utf8 -B config-center-server/src/test/fixtures/interview_demo.py
+        id: rollout-demo
+        shell: bash
+        run: |
+          python3 -X utf8 -B config-center-server/src/test/fixtures/interview_demo.py
+          evidence=(target/interview-demo-*/demo-evidence)
+          [[ ${#evidence[@]} == 1 && -d "${evidence[0]}" ]]
+          printf 'directory=%s\n' "${evidence[0]}" >> "$GITHUB_OUTPUT"
 
       - name: Verify startup diagnostics for both local demos
         run: python3 -X utf8 -B config-center-server/src/test/fixtures/test_jar_process.py DemoStartupTest
+
+      - name: Upload the successful rollout demonstration
+        uses: actions/upload-artifact@v6
+        with:
+          name: flag-rollout-demo
+          path: ${{ steps.rollout-demo.outputs.directory }}
+          if-no-files-found: error
 
       - name: Upload export fixture logs
         if: failure()

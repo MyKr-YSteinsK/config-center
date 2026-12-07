@@ -2,6 +2,16 @@
 
 这是一个给 Java 应用提供实时配置的服务。用同一个导出程序处理同一批 15 条记录，可以看到上限怎样生效、保存回信丢了怎样找回，以及怎样先给少数人开放去重。
 
+## 面试演示索引
+
+先选一个想讲的场景。登录 GitHub，在同一次成功的 CI 运行页下找到 **Artifacts**，下载表里的包。每份材料都可以解压后用文本编辑器查看。先打开包里的 `README.md`，再按表核对实际文件。`build.json` 可用来确认三份材料对应同一个源码提交。 [查看 GitHub Actions](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml)
+
+| 面试问题 | 下载名称 | 先看什么 |
+| --- | --- | --- |
+| 文件导到一半中断，之前交付的结果怎么办 | `export-recovery-demo` | 对照旧文件每批 2 条、恢复后每批 3 条。 [讲解顺序](#下载演示材料) |
+| 已经保存但没收到回信，重试会写第二次吗 | `write-reply-demo` | 对照旧回执返回第 4 版、MySQL 当前仍是第 5 版。 [讲解顺序](#下载保存断线与原回执演示) |
+| 怎样分批开放一个功能并撤回 | `flag-rollout-demo` | 对照名单用户的输出、两个相邻分桶以及撤回后的历史。 [讲解顺序](#下载灰度去重与撤回演示) |
+
 ## 开始前
 
 先按 README 检查 JDK 17、构建两个 JAR，再确认终端能运行 Python 3.11 或更新版本。现场在仓库根目录执行下面的命令。脚本启动一个本机 H2 空库和一个导出进程，自动验证各步输出，结束后关闭进程。 [从构建到首次演示](../../README.md#prerequisites-and-build)
@@ -19,7 +29,7 @@ python -X utf8 -B config-center-server/src/test/fixtures/interview_demo.py
 | 0:00–0:45 | 服务启动，`create` 导出 10 条 | “这批有 15 条记录。我先把上限设为 10。导出程序订阅配置变化，接到新上限就能接着处理。” |
 | 0:45–1:30 | `Caller` 断开，`update` 导出 15 条。`Recover the original reply` 显示 `replayed=true` | “这次把上限改成 20。服务保存成功时回信被丢弃。我用原编号和原内容重试，拿回第 2 版的结果。历史仍是两条。” |
 | 1:30–2:10 | `rollback` 导出 10 条。`Replay original v2` 同时显示返回 v2、当前 v3 | “回滚会保存一个新版本。旧编号还能取回当时的结果，导出程序继续用当前第 3 版。” |
-| 2:10–3:00 | `Flag v1` 到 `Flag v4`。名单用户和普通用户的结果依次为 `10/10 → 8/10 → 8/8 → 10/10` | “先给名单里的用户去重，再开放一半的分组，最后撤回。批次里有 8 个不同的 ID，所以去重后看到 8 条。这一段上限一直是 10。” |
+| 2:10–3:00 | `Flag v1` 到 `Flag v4`。三个用户的结果依次为 `10/10/10 → 8/10/10 → 8/8/10 → 10/10/10` | “先给名单里的用户去重，再开放一半的分组。两个普通用户刚好落在阈值两边。撤回后，三个人都恢复到 10 条。” |
 
 收尾指出 `Final histories` 一行。配置的三条历史对应创建、带编号保存、回滚。开关有四个版本，可以追溯每一步开放范围。脚本逐批比较导出的 ID 和顺序，并独立读取当前值与历史。完整记录在 `Logs` 所示目录的 `client-export.log`。
 
@@ -46,13 +56,13 @@ python -X utf8 -B config-center-server/src/test/fixtures/export_file_recovery.py
 
 ## 下载演示材料
 
-登录 GitHub，打开要展示的提交对应的成功 CI，在运行页的 **Artifacts** 下载 `export-recovery-demo`。解压后先打开 `README.md`，按其中的顺序比较原输入、两份结果和实际配置历史。现场用文本编辑器即可查看。用 `build.json` 对照此次 CI 的提交和两个 JAR 的指纹。 [GitHub Actions](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml)
+打开 `export-recovery-demo` 里的 `README.md`，按其中的顺序比较原输入、两份结果和实际配置历史。用 `build.json` 对照此次 CI 的提交和两个 JAR 的指纹。 [三份材料的下载入口](#面试演示索引)
 
 在本机运行上面的文件恢复演示时，`Demo evidence:` 会给出同一套材料的目录。
 
 ## 下载保存断线与原回执演示
 
-登录 GitHub，在目标提交的成功 CI 运行页下载 `write-reply-demo`。解压后用文本编辑器打开 `README.md`。材料来自一轮从空库开始的隔离 MySQL 实验。 [GitHub Actions](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml)
+打开 `write-reply-demo` 里的 `README.md`。材料来自一轮从空库开始的隔离 MySQL 实验。 [三份材料的下载入口](#面试演示索引)
 
 | 打开什么 | 可以怎么讲 |
 | --- | --- |
@@ -61,6 +71,19 @@ python -X utf8 -B config-center-server/src/test/fixtures/export_file_recovery.py
 | `mysql.json` 的 `before-replay` 与 `after-replay` | “重试前后，数据库的当前值都为第 5 版的 30，五条历史、订阅进度和两条成功回执都相同。” |
 
 在本机运行隔离 MySQL 演练时，`Demo evidence:` 会打印材料目录。`build.json` 记录服务端 JAR 指纹、MySQL 版本和迁移，CI 生成的材料还记录源码提交。 [本机运行方式](RUNBOOK.md#config-plan120-写入故障排查)
+
+## 下载灰度去重与撤回演示
+
+打开 `flag-rollout-demo` 里的 `README.md`。`input.jsonl` 保存三个用户都提交的同一批 15 条合成记录。打开 `rollout-results.jsonl`，每行是一位用户在某个开关版本的 HTTP 评估与真实 Java 导出。 [三份材料的下载入口](#面试演示索引)
+
+| 开关版本 | 名单里的试点用户 | 桶 49 的普通用户 | 桶 50 的普通用户 |
+| --- | ---: | ---: | ---: |
+| v1 关闭 | 10 | 10 | 10 |
+| v2 仅名单 | 8 | 10 | 10 |
+| v3 开放一半 | 8 | 8 | 10 |
+| v4 撤回 | 10 | 10 | 10 |
+
+v3 开放编号 0 到 49 的桶。从 `flag-history.json` 可以核对名单、比例和回滚原因。再看 `config-history.json`，四轮始终使用第 3 版的上限 10，配置历史和订阅进度保持一致。本机运行上方三分钟演示后，`Demo evidence:` 给出这些文件的目录。
 
 ## 演示没启动时怎么查
 

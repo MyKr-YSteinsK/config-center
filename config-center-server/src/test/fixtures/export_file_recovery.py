@@ -2,9 +2,7 @@
 
 import hashlib
 import json
-import os
 from pathlib import Path
-import re
 import shutil
 import socket
 import subprocess
@@ -17,7 +15,8 @@ from identity_upgrade import wait_until
 from standalone_cli import (
     CACHE_FILE, CLIENT_JAR, CONFIG_KEY, EXPORT_FLAG, FEATURES, SCOPE, FixtureReadProxy,
     cached_etag, check_state, client_command, copy_client_jar, export_scope_summary, local_h2_process, pending_waiters,
-    demo_server_port, missing_demo_jars, post_scoped, print_jar_hashes, read_proxy, resolve_demo_java, write_config,
+    demo_build_info, demo_server_port, missing_demo_jars, post_scoped, print_jar_hashes, read_proxy, resolve_demo_java,
+    write_config,
 )
 from write_outcome import CONFIGS, JAR, ROOT, request
 
@@ -230,10 +229,7 @@ def write_demo_evidence(run, jar_hashes):
             ("config-history.json", "config-history.json")):
         shutil.copyfile(run / source, evidence / destination)
 
-    build = {"jarSha256": jar_hashes}
-    source_sha = os.environ.get("GITHUB_SHA", "")
-    if os.environ.get("GITHUB_ACTIONS") == "true" and re.fullmatch(r"[a-f0-9]{40}", source_sha):
-        build["sourceCommit"] = source_sha
+    build = demo_build_info(jar_hashes)
     (evidence / "build.json").write_text(json.dumps(build, indent=2) + "\n", encoding="utf-8")
     (evidence / "README.md").write_text(
         "# 配置变更、导出中断与恢复\n\n"
