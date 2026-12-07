@@ -607,7 +607,7 @@ CI 在 `export-files-and-receipts` 用同次构建的 JAR 运行这条演练。�
 
 构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/export_environments.py`。隔离 H2 为同一个应用的 `dev` 和 `qa` 各保存同名配置。先用同一份输入生成两份文件，再让两个 Java 客户端持续订阅，只把开发环境的上限从 2 改到 5。测试环境继续用上限 4。最后复跑文件导出，浏览两边的历史、订阅进度和实际 ID。 [Plan85 实测](CURRENT_STATE.md#config-plan85--2026-12-04)
 
-使用辅助脚本时，为每个环境传入相应的 `--demo.env`，并给结果和诊断分配独立路径。每行结果的 `version` 属于该环境的配置项。
+演练在变更版本前补跑了一次选错环境。两个环境的同名键都是 v1，且都成功交付两批。先选 `qa` 每批得到 4 条，改用 `dev` 后在同一路径交付每批前 2 条。`scope-retry-evidence.json` 记录精确的配置和 Watch 请求，每次首次读取均为 HTTP 200。缓存中两条配置分别对应原来的应用与环境。平时给两个环境分配独立的结果和诊断路径。CI 的 `export-and-history` 随双环境检查一起运行，失败时从 `export-cli-logs` 查找这组证据。 [操作演练](DEMO.md#导出已成功但环境选错) · [本机核对](CURRENT_STATE.md#config-plan128--2026-12-07)
 
 ### 按环境启用导出去重
 

@@ -6,13 +6,13 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from identity_upgrade import wait_until
 from jar_process import LoggedProcess, resolve_java
 from standalone_cli import (
     CACHE_FILE, CLIENT_JAR, CONFIG_KEY, KEY, SCOPE, cached_etag, check_export_batch, client_command,
-    config_value, export_session, pending_waiters, post_scoped, read_export_event, serve_local_h2,
+    config_value, export_session, pending_waiters, post_scoped, read_export_event, read_proxy, serve_local_h2,
     wait_for_watch_progress, write_config,
 )
 from write_outcome import CONFIGS, ROOT, request
@@ -62,6 +62,12 @@ def read_final_state(port, scopes):
     }
 
 
+def export_command(source, output, diagnostics, command):
+    return [sys.executable, "-B", str(WRAPPER), "--input", str(source),
+            "--output", str(output), "--log", str(diagnostics), "--", *command,
+            f"--demo.export.key={CONFIG_KEY}", "--demo.watch.timeoutSeconds=2"]
+
+
 def file_exports(stage, run, source, commands, env, expected_rows):
     outputs = {}
     with ExitStack() as processes:
@@ -70,9 +76,7 @@ def file_exports(stage, run, source, commands, env, expected_rows):
             output = run / f"{name}-{stage}.jsonl"
             outputs[name] = output
             diagnostics = run / f"{name}-{stage}.log"
-            args = [sys.executable, "-B", str(WRAPPER), "--input", str(source),
-                    "--output", str(output), "--log", str(diagnostics), "--", *command,
-                    f"--demo.export.key={CONFIG_KEY}", "--demo.watch.timeoutSeconds=2"]
+            args = export_command(source, output, diagnostics, command)
             running[name] = processes.enter_context(LoggedProcess(
                 args, run / f"{name}-{stage}-wrapper.log", stage=f"{stage} export for {name}",
                 cwd=run, env=env, stop_timeout=10))
@@ -83,6 +87,49 @@ def file_exports(stage, run, source, commands, env, expected_rows):
             print(f"{stage} {name} file: version and ID count per batch "
                   f"{[(row['version'], len(row['ids'])) for row in rows]}.", flush=True)
     return {name: output.read_bytes() for name, output in outputs.items()}
+
+
+def check_scope_retry(port, run, source, env, java, jar, scopes, baseline):
+    output, diagnostics = run / "scope-retry.jsonl", run / "scope-retry.log"
+    home = run / "scope-retry-client"
+    home.mkdir()
+    cache_path = home / CACHE_FILE
+    original_input = source.read_bytes()
+    evidence, cache_entries, commands = {}, {}, {}
+    with read_proxy(port) as proxy:
+        # Both processes use the same address, cache directory, input and output.
+        for name in ("qa", "dev"):
+            command = client_command(java, jar, proxy.server_port, scope=scopes[name], home=home)
+            args = export_command(source, output, diagnostics, command)
+            commands[name] = args
+            log = run / f"scope-{name}-console.log"
+            start = len(proxy.reads)
+            with LoggedProcess(args, log, stage=f"scope retry {name}", cwd=run, env=env, stop_timeout=10) as child:
+                assert child.wait(50) == 0, child.log
+            wait_until(lambda: pending_waiters(port) == 0, 8, "scope retry Watch to release")
+            assert "2 succeeded, 0 returned errors, 2 total." in log.read_text(encoding="utf-8"), log
+            reads = proxy.reads[start:]
+            scope = {field: [value] for field, value in scopes[name].items()}
+            assert reads[0] == (CONFIGS, scope, None, 200), reads
+            assert all(all(query.get(field) == value for field, value in scope.items())
+                       for _, query, _, _ in reads), reads
+            contents = output.read_bytes()
+            assert read_rows(contents) == rows_for(BEFORE[name]), output
+            (run / f"scope-{name}-results.jsonl").write_bytes(contents)
+            evidence[name] = {"configuration": baseline[name]["current"], "reads": reads}
+            cache = json.loads(cache_path.read_text(encoding="utf-8"))
+            url, = [url for url in cache if parse_qs(urlsplit(url).query) == scope]
+            assert cache[url]["etag"] and json.loads(cache[url]["body"])["data"] == [baseline[name]["current"]]
+            cache_entries[url] = cache[url]
+            assert cache == cache_entries, cache_path
+            print(f"scope {name}: exit 0, HTTP 200, v1, {BEFORE[name][1]} IDs per batch.", flush=True)
+    assert [(a, b) for a, b in zip(commands["qa"], commands["dev"], strict=True) if a != b] == [
+        (f"--demo.env={scopes['qa']['env']}", f"--demo.env={scopes['dev']['env']}")]
+    assert source.read_bytes() == original_input
+    assert {name: read_scope(port, name, versions=[policy], since=0, scopes=scopes)
+            for name, policy in BEFORE.items()} == baseline
+    (run / "scope-retry-evidence.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+    print("PASS: correcting the environment replaced both batches while preserving both scoped cache entries.", flush=True)
 
 
 def live_update(port, run, env, java, jar, scopes, keys):
@@ -137,6 +184,7 @@ def exercise(port, run, env, java, *, scopes=SCOPES, keys=KEYS):
     baseline = {name: read_scope(port, name, versions=[policy], since=0, scopes=scopes)
                 for name, policy in BEFORE.items()}
     (run / "before-state.json").write_text(json.dumps(baseline, indent=2), encoding="utf-8")
+    check_scope_retry(port, run, source, env, java, jar, scopes, baseline)
     commands = {}
     for name, scope in scopes.items():
         home = run / f"file-{name}"
