@@ -105,7 +105,7 @@ jobs:
         if: ${{ !cancelled() && steps.packaged-jars.outcome == 'success' }}
         run: python3 -B config-center-server/src/test/fixtures/watch_rate_limit.py --check-cli
 
-      - name: Verify five Watch clients reconnect under the default rate limits
+      - name: Compare simultaneous and staggered Watch refreshes under the default rate limits
         if: ${{ !cancelled() && steps.packaged-jars.outcome == 'success' }}
         timeout-minutes: 4
         run: python3 -X utf8 -B config-center-server/src/test/fixtures/watch_group_recovery.py

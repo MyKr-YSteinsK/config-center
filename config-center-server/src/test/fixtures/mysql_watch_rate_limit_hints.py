@@ -123,7 +123,7 @@ def first_refresh(run, java, env, port, server_log, *, baseline):
         assert all(event["status"] == 200 for event in list_requests(proxy, 0, 5))
         time.sleep(REFILL_SECONDS)
         with proxy.condition:
-            proxy.held_lists.add(1)
+            proxy.held_lists[1] = set(names)
         proxy.allow(1, port)
         with proxy.condition:
             proxy.wait_for(lambda: len(proxy.list_arrivals[1]) == len(names), "first CLI refreshes to arrive")
@@ -132,7 +132,7 @@ def first_refresh(run, java, env, port, server_log, *, baseline):
         other = request(port, "GET", f"{CONFIGS}?{urlencode(SCOPE)}")
         assert config_rows(other.expect()) == expected_rows(1)
         with proxy.condition:
-            proxy.held_lists.remove(1)
+            del proxy.held_lists[1]
             proxy.condition.notify_all()
         write_json(run / "coincident-read.json", {"trace": other.trace, "status": other.status})
         stages = inspect_cohort(run, proxy, clients, server_log, 1, port, before, baseline=baseline)

@@ -32,7 +32,7 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 | 作业 | 主要验收 | 报告与失败产物 |
 | --- | --- | --- |
 | `build-test` | 服务端 H2、客户端单测，以及打包 | `surefire-reports`、`jacoco-report` |
-| `watch-recovery-and-capacity` | 真实 HTTP 500 后导出恢复、持续失败后重启、名额回收、两类 429 的客户端诊断、导出启动确认 | `watch-export-500-surefire`、`watch-export-500-logs`、`watch-capacity-and-startup-logs` |
+| `watch-recovery-and-capacity` | 真实 HTTP 500 后导出恢复、持续失败后重启、名额回收、两类 429 的客户端诊断、同时与错峰补读、导出启动确认 | `watch-export-500-surefire`、`watch-export-500-logs`、`watch-capacity-and-startup-logs` |
 | `cli-recovery` | CLI 启动、缓存、订阅和文件输出 | `standalone-cli-logs` |
 | `export-and-history` | 环境隔离、开关、回执、面试流程与 Chromium 历史页 | `flag-rollout-demo`、`export-cli-logs`、`config-history-browser` |
 | `export-recovery` | 导出配置切换、读失败后的重试与恢复 | `export-recovery-logs` |
@@ -881,11 +881,17 @@ CI 的 `watch-recovery-and-capacity` 使用这条专项命令和同次构建的�
 
 ### 多个客户端同时重连
 
-构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/watch_group_recovery.py`。两轮各启动一个空 H2 服务和五个 CLI，共用同一个 loopback 代理。保留服务端默认限流与等待位上限，演练用 3 秒 Watch。代理确认五个客户端都遇到连接中断后放行，期间保存两个键。
+构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/watch_group_recovery.py`。每组各启动一个空 H2 服务和五个 CLI，共用同一个 loopback 代理。保留服务端默认限流与等待位上限，演练用 3 秒 Watch。代理确认五个客户端都遇到连接中断后放行，期间保存两个键。
 
-第一轮只让五个客户端补读。第二轮先放两个普通列表请求，再放五个补读。额度会随时间补充，实际 429 数量取决于到达时刻。收到 429 的客户端沿用原终止行为，保留旧缓存。成功的客户端核对两个最新值并再次占用等待位，退出后两类等待位指标均清零。
+| 场景 | 普通列表读取 | 让五个客户端补读 |
+| --- | ---: | --- |
+| 仅客户端 | 0 | 同时放行 |
+| 同时补读 | 2 | 同时放行 |
+| 错峰补读 | 2 | 放前三个，收到响应后等 500 毫秒，再放后两个 |
 
-`Evidence:` 下的 `requests.json`、`disconnects.json` 和 `result.json` 可对照客户端请求、追踪号、确认进度及指标。CI 在 `watch-recovery-and-capacity` 执行，失败日志在 `watch-capacity-and-startup-logs`。 [本机验收](CURRENT_STATE.md#config-plan138--2026-12-07)
+从夹具发起本批请求开始计时。当客户端发出携带新游标的下一次 Watch 时，记为已确认最新配置。成功的客户端还要核对两个新值和退出码。收到 429 的客户端保留旧缓存，追踪号应对应普通频率限流。额度随时间补充，同时放行时的实际 429 数量取决于到达时刻。各组最终的等待请求和等待命名空间均需归零。
+
+`Evidence:` 下的 `requests.json`、`disconnects.json` 和 `result.json` 可对照请求、追踪号、逐客户端确认耗时、两批实测间隔及指标。CI 在 `watch-recovery-and-capacity` 执行，失败日志在 `watch-capacity-and-startup-logs`。 [本机验收](CURRENT_STATE.md#config-plan139--2026-12-07)
 
 ### 同时启动与保存后的 429
 

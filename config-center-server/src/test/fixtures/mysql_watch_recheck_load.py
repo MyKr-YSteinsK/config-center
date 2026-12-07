@@ -62,7 +62,8 @@ class TraceHandler(BaseHTTPRequestHandler):
                     traffic.condition.notify_all()
                 traffic.wait_for(lambda: poll in traffic.routes, f"forwarding Watch round {poll}")
                 if path == CONFIGS:
-                    traffic.wait_for(lambda: poll not in traffic.held_lists, f"forwarding list read for round {poll}")
+                    traffic.wait_for(lambda: name not in traffic.held_lists.get(poll, ()),
+                                     f"forwarding list read for round {poll}")
                 port = traffic.routes[poll]
 
             started = time.perf_counter()
@@ -103,7 +104,7 @@ class TraceHandler(BaseHTTPRequestHandler):
 
 
 class WatchTraffic(ThreadingHTTPServer):
-    # The fixture releases all clients together at each gate.
+    # Several clients can reach the same gate together.
     request_queue_size = 32
     daemon_threads = False
 
@@ -118,7 +119,7 @@ class WatchTraffic(ThreadingHTTPServer):
         self.errors = []
         self.routes = {0: port}
         self.held = set()
-        self.held_lists = set()
+        self.held_lists = {}
         self.stopping = False
         self.disconnect_since = None
         self.disconnects = []
