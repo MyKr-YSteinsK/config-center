@@ -399,7 +399,7 @@ A Watch that already has a newer revision to report returns immediately. A reque
 
 If the service reports a change while the configuration read is failing, the CLI can show the old cached value and keep the update pending. When reads work again, it fetches directly and applies the result even if the service has received no further writes.
 
-The session subscribes from 0 and reads again after its first valid Watch observation, including an empty namespace at revision 0. `observedRevision` reports what Watch saw. `confirmedCursor` advances only after a valid list 200 or a verified 304, up to the revision observed before the read. A smaller observed revision also triggers a read and can reset the cursor. Watch timeouts report the revision captured during registration.
+The session subscribes from 0 and reads again after its first valid Watch observation, including an empty namespace at revision 0. `observedRevision` reports what Watch saw. `confirmedCursor` advances only after a valid list 200 or a verified 304, up to the revision observed before the read. A smaller observed revision also triggers a read and can reset the cursor. Watch timeouts report the revision captured during registration. [Rehearse multi-key catch-up after a disconnect](docs/project/RUNBOOK.md#多键更新与断线补读)
 
 When a Watch poll succeeds after an HTTP retry or after the CLI has reported a temporary polling failure, it triggers a conditional list read even at the same revision. This lets a switch to a restored database update the cache when the values differ. [Short interruption and same-revision recovery](docs/project/CURRENT_STATE.md#config-plan54--2026-12-03)
 

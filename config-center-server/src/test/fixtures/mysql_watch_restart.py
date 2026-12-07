@@ -71,6 +71,9 @@ def check_snapshot(port, sql, histories, revision, *, scope=SCOPE):
     assert {key: [config_value(row) for row in entries] for key, entries in history.items()} == histories, history
     watch = request(port, "GET", f"{CONFIGS}/watch?{scope_query}&sinceVersion=0&timeoutSeconds=1").expect()
     assert watch == {"changed": True, "latestVersion": revision}, watch
+    snapshot = {"http": {"current": current, "history": history, "watch": watch}}
+    if sql is None:
+        return snapshot
 
     stored = sql_snapshot(sql, scope=scope)
     assert [(key, int(ver), value) for _, key, ver, value, *_ in stored["current"]] == expected, stored
@@ -80,7 +83,8 @@ def check_snapshot(port, sql, histories, revision, *, scope=SCOPE):
     assert [int(row[0]) for row in stored["revision"]] == [revision], stored
     assert [row[0] for row in stored["flyway"]][:5] == ["1", "2", "3", "4", "5"], stored
     assert all(row[2] == "1" for row in stored["flyway"]), stored
-    return {"http": {"current": current, "history": history, "watch": watch}, "sql": stored}
+    snapshot["sql"] = stored
+    return snapshot
 
 
 def seed(save):

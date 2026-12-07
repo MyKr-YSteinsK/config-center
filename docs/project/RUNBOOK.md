@@ -845,6 +845,14 @@ CI 的 `watch-recovery-and-capacity` 使用这条专项命令和同次构建的�
 - 恢复窗口用尽时，`failure=` 显示最后一次失败。它显示 `CIRCUIT_OPEN` 时，`lastRequestFailure` 补充本轮已有的实际请求失败记录。如果最后一次失败没有追踪号，且同一段恢复中最近一次 HTTP 失败有号，可用 `lastHttpTraceId` 查询对应的服务端日志。一次成功的 Watch 轮次会清除这两项记录。 [排查说明](#怎样判断最后一次请求为什么失败)
 - 连接失败、读超时、HTTP 200 正文传输中断、5xx 和半开前的断路器拒绝可在窗口内恢复。4xx（含 429）、不合规的 304 和完整送达的无效响应是终止错误。调度到期后，已进入 `getWithRetry` 的请求可完成最多三次内部尝试。有效读取可以确认，线程取消时保留中断并停止后续调用及确认。连接与读取超时沿用各自的传输设置，持续输送字节的响应可能超过本次测得的时长。
 
+### 多键更新与断线补读
+
+构建两个 JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/watch_multi_key_recovery.py`。默认使用隔离 H2。加 `--mysql` 可用 PATH 上的 `mysqld`、`mysql`、`mysqladmin` 启动一套独立空库，另外核对当前行、历史和命名空间进度的 SQL 读回。
+
+同一个 CLI 确认进度 2 后，本机代理暂时关闭其 Watch 连接，同时向服务保存三笔，涉及两个键。恢复时 Watch 先看到进度 5。夹具暂缓列表请求，在列表发送给服务前再保存一笔。随后列表返回进度 6 时的两个值，CLI 先确认 5，再从 5 订阅，以匹配新缓存的 HTTP 304 确认 6。
+
+从 `Evidence:` 进入 `target/watch-multi-key-*/`，对照 `client.log`、`requests.json`、`state.json` 和前后缓存。断开的请求没有 HTTP 状态。CI 的 `cli-recovery` 执行 H2 路径，失败材料在 `standalone-cli-logs`。 [本机验收](CURRENT_STATE.md#config-plan137--2026-12-07)
+
 ### 响应正文中断
 
 构建 CLI JAR 后，在仓库根运行 `python -X utf8 -B config-center-server/src/test/fixtures/cli_response_body.py`。夹具在本机随机端口发送分块截断、少于 `Content-Length` 的正文和完整的错误 JSON，记录实际请求顺序与缓存。两种传输中断均应重试并完成同步。列表补读连续三次被截断时，CLI 先保留旧缓存和游标，随后直接补读配置。完整的错误 JSON 在轮询或补读阶段报协议错误。被截断的 429 仍为终止错误。日志和请求记录位于 `docs/delete/Config-Plan55/` 下本次生成的目录。 [实测验收](CURRENT_STATE.md#config-plan55--2026-12-03)
