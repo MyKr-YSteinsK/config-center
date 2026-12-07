@@ -507,7 +507,7 @@ $watchCache = (New-Item -ItemType Directory -Force "docs/delete/watch-normal-$([
 
 ### 故障、重启和预算耗尽
 
-用上面构建的 JAR，在仓库根执行下列命令。演练脚本使用 Python 3 标准库，在随机 loopback 端口启动自己的 H2 JAR 和受控 HTTP 服务，从 Maven 正常入口启动 Java CLI。每次使用隔离缓存和合成数据，日志写入 `docs/delete/Config-Plan04/`。
+构建两个 JAR 后，在仓库根执行下列命令。演练脚本使用 Python 3 标准库，在随机 loopback 端口启动独立的 H2 JAR、受控 HTTP 服务和 Java CLI JAR。每次使用隔离缓存和合成数据，日志写入 `docs/delete/Config-Plan04/`。
 
 ```powershell
 python config-center-client/src/test/fixtures/watch_recovery.py recover
@@ -524,6 +524,18 @@ python config-center-client/src/test/fixtures/watch_recovery.py all
 | `recover` | 先确认旧值和 revision 1，再写入一次新值。配置 GET 连续 3 次收到 503，CLI 显示 `source=stale-cache`、`confirmedCursor=1`、`pendingSync=true`。断路器等待后，补取 200 并将新值写入缓存，确认游标 2。下一次为 `WATCH since=2`。默认 5 轮正常完成。 |
 | `restart` | 确认 revision 3 后重启 H2。下一次 Watch 返回 `changed=false, latestVersion=0`，补取空列表后确认 0。随后一条写入使 `WATCH since=0` 观察到 revision 1，新值应用成功。 |
 | `503`、`connection`、`timeout` | 一次更新通知之后持续拒绝配置读取、拒绝连接或不返回响应。缩短为 6 秒调度窗口和 250 ms 重试间隔，普通读取超时设为 900 ms。CLI 输出 `reason=recovery-budget-exhausted`、`confirmedCursor=1`、`pendingSync=true` 和失败原因，缓存仍为旧值，进程失败退出。脚本断言这些结果并打印实测恢复时长。 |
+
+### 怎样判断最后一次请求为什么失败
+
+查看 `Watch ended`。恢复窗口用尽时，`failure` 显示末次失败。如果它显示 `CIRCUIT_OPEN`，程序当时已暂停发请求。本轮有实际请求失败时，同一行的 `lastRequestFailure` 会显示最近一次的原因。末次请求本身失败时，原因直接在 `failure`。成功确认一轮后，后续恢复重新记录自己的失败原因。
+
+| 摘要里的原因 | 优先检查 |
+| --- | --- |
+| `ConnectException` | 服务是否在运行，地址和端口是否一致。 |
+| `HTTP_503` | 服务能接收请求，但暂时无法处理。有 `lastHttpTraceId` 时用它查本轮最近一次 HTTP 错误对应的服务日志。 |
+| `SocketTimeoutException` | 请求没能在超时前收到完整响应。核对服务处理时间、连接以及读取超时设置。 |
+
+运行 `python -X utf8 -B config-center-client/src/test/fixtures/watch_recovery.py all --recovery-seconds 3`。三组持续故障使用 3 秒的恢复窗口，其余两个用例照原来验证恢复和重启。CI 的 `cli-recovery` 使用短窗口核对真实读取超时，`export-files-and-receipts` 核对启动拒绝连接、持续 503 及原命令重跑。 [前后对照](CURRENT_STATE.md#config-plan124--2026-12-07)
 
 ### 带旧缓存启动导出
 
@@ -808,7 +820,7 @@ CI 的 `watch-recovery-and-capacity` 使用这条专项命令和同次构建的�
 - `HTTP_200_PROTOCOL_ERROR: CONFIG_ROW_TYPE` 表示配置列表含非对象元素。在线响应和缓存内容都用同一校验。Watch 补读遇到该错误时报告 `watch-refresh`，终止时的 `confirmedCursor` 表示上一次有效读取确认的游标。
 - 初次订阅一律从 0 开始。首个有效 Watch 观察后，再读取或验证一次列表，包括 revision 0 的空库。已同步后的较小观察值也会先读取，再采用较小的游标。轮询经 HTTP 内部重试成功，或 CLI 报告可恢复的轮询错误后收到下一次有效结果时，即使编号相同也补读一次。有变化用 200 更新，有效的 304 继续使用现有缓存。轮询首次就成功且编号相同时，CLI 继续等待后续变更。
 - `demo.watch.rounds` 默认 5。有效观察和所需读取都成功后才完成一轮。临时故障共享同一个恢复窗口，窗口自第一次可恢复失败起按单调时间计。`recoveryTimeoutSeconds` 默认为 30，`recoveryRetryIntervalMs` 默认为 1000。临近截止时，最后一次等待缩短为剩余时间。已观察待同步的更新会直接重试列表。Watch 暂不可达时会用已确认游标继续观察。
-- 恢复窗口用尽时，`failure=` 仍显示最后一次失败。如果这次失败没有追踪号，且同一段恢复中最近一次 HTTP 失败有号，可用 `lastHttpTraceId` 查询对应的服务端日志。一次成功的 Watch 轮次会清除这条记录。
+- 恢复窗口用尽时，`failure=` 显示最后一次失败。它显示 `CIRCUIT_OPEN` 时，`lastRequestFailure` 补充本轮已有的实际请求失败记录。如果最后一次失败没有追踪号，且同一段恢复中最近一次 HTTP 失败有号，可用 `lastHttpTraceId` 查询对应的服务端日志。一次成功的 Watch 轮次会清除这两项记录。 [排查说明](#怎样判断最后一次请求为什么失败)
 - 连接失败、读超时、HTTP 200 正文传输中断、5xx 和半开前的断路器拒绝可在窗口内恢复。4xx（含 429）、不合规的 304 和完整送达的无效响应是终止错误。调度到期后，已进入 `getWithRetry` 的请求可完成最多三次内部尝试。有效读取可以确认，线程取消时保留中断并停止后续调用及确认。连接与读取超时沿用各自的传输设置，持续输送字节的响应可能超过本次测得的时长。
 
 ### 响应正文中断

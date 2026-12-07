@@ -135,6 +135,7 @@ class ConfigWatchExport500Scenario {
             ended = awaitLine(log, line -> line.startsWith("Watch ended: reason=recovery-budget-exhausted"));
             assertTrue(ended.contains("observedRevision=1, confirmedCursor=1, pendingSync=false"), ended);
             assertTrue(ended.contains(", failure=CIRCUIT_OPEN: state=OPEN"), ended);
+            assertTrue(ended.contains(", lastRequestFailure=HTTP_500 after 3 attempts"), ended);
             assertTrue(client.waitFor(15, TimeUnit.SECONDS), "Exporter did not stop with input open: " + log);
             assertEquals(1, client.exitValue(), log::toString);
             assertEquals(3, fault.failedReplies().size());

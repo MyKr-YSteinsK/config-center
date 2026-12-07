@@ -96,6 +96,8 @@ def exercise(java, jar, run, env, port):
     assert "ConnectException" in startup, run
     assert ("Watch ended: reason=recovery-budget-exhausted, observedRevision=unknown, "
             "confirmedCursor=unconfirmed, pendingSync=true, source=none") in startup, run
+    (startup_end,) = (line for line in startup.splitlines() if line.startswith("Watch ended:"))
+    assert "lastRequestFailure=Network request failed after 3 attempts (ConnectException)" in startup_end, run
     assert output.read_bytes() == previous and list(output.parent.iterdir()) == [output], output
     print(f"Startup: connection refused; exit 1, zero generated rows, previous SHA-256 {previous_hash}.", flush=True)
 
@@ -131,6 +133,8 @@ def exercise(java, jar, run, env, port):
         assert "WARN: Watch recovery pending (watch poll):" in partial and "HTTP_503" in partial, run
         assert ("Watch ended: reason=recovery-budget-exhausted, observedRevision=2, "
                 "confirmedCursor=2, pendingSync=false" in partial), run
+        (partial_end,) = (line for line in partial.splitlines() if line.startswith("Watch ended:"))
+        assert "lastRequestFailure=HTTP_503 after 3 attempts" in partial_end, run
         initial_list = next(read for read in proxy.reads if read[0] == CONFIGS)
         assert initial_list[2:] == (None, 200), proxy.reads
         assert sum(path == WATCH and status == 503 for path, _, _, status in proxy.reads) >= 3, proxy.reads

@@ -5,6 +5,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.ResourceAccessException;
 
 import java.net.ConnectException;
+import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.util.regex.Pattern;
 
@@ -74,6 +75,10 @@ public class HttpRequestFailedException extends RuntimeException {
         return kind != FailureKind.TERMINAL;
     }
 
+    boolean isCircuitOpen() {
+        return kind == FailureKind.CIRCUIT_OPEN;
+    }
+
     String traceId() {
         return traceId;
     }
@@ -83,7 +88,14 @@ public class HttpRequestFailedException extends RuntimeException {
     }
 
     String displayMessage() {
-        String message = traceId == null ? getMessage() : getMessage() + ", traceId=" + traceId;
+        return withTransportHint(traceId == null ? getMessage() : getMessage() + ", traceId=" + traceId);
+    }
+
+    String displayMessageWithoutTrace() {
+        return withTransportHint(getMessage());
+    }
+
+    private String withTransportHint(String message) {
         if (getCause() instanceof ResourceAccessException transport) {
             Throwable problem = transport.getMostSpecificCause();
             if (problem instanceof ConnectException) {
@@ -91,6 +103,9 @@ public class HttpRequestFailedException extends RuntimeException {
             }
             if (problem instanceof UnknownHostException) {
                 return message + ". Check the host name in --demo.baseUrl.";
+            }
+            if (problem instanceof SocketTimeoutException) {
+                return message + ". The request timed out before the full response arrived.";
             }
         }
         return message;

@@ -6,7 +6,6 @@ import http.client
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 import threading
@@ -21,6 +20,7 @@ from jar_process import LoggedProcess, resolve_java
 
 
 JAR = ROOT / "config-center-server/target/config-center-server-1.0.0.jar"
+CLIENT_JAR = ROOT / "config-center-client/target/config-center-client-1.0.0.jar"
 QUERY = "?app=demo-app&env=dev"
 CONFIGS = "/api/configs"
 WATCH = CONFIGS + "/watch"
@@ -41,12 +41,14 @@ class LocalServer:
     def start(self):
         self.starts += 1
         log = self.directory / f"server-{self.starts}.log"
-        command = [str(self.java), "-jar", str(JAR), "--spring.profiles.active=local",
+        command = [str(self.java), "-jar", str(JAR), "--spring.config.location=classpath:/",
+                   "--spring.profiles.active=local",
                    "--server.address=127.0.0.1", "--server.port=0", "--rate-limit.enabled=false",
                    "--spring.datasource.url=jdbc:h2:mem:watch-smoke;MODE=MySQL;DB_CLOSE_DELAY=-1",
                    "--spring.datasource.driver-class-name=org.h2.Driver", "--spring.datasource.username=sa",
                    "--spring.datasource.password=", "--spring.flyway.enabled=false"]
-        child = LoggedProcess(command, log, stage=f"Watch {log.stem}", cwd=ROOT, env=self.env, stop_timeout=15)
+        child = LoggedProcess(command, log, stage=f"Watch {log.stem}", cwd=self.directory,
+                              env=self.env, stop_timeout=15)
         self.port = self.running.enter_context(child.serving(75))
 
     def stop(self):
@@ -168,34 +170,33 @@ class ProxyHandler(BaseHTTPRequestHandler):
         pass
 
 
-def run_cli(proxy, directory, env):
+def run_cli(proxy, directory, env, recovery_seconds):
     cache_dir = directory / "cache"
     cache_dir.mkdir()
-    opts = [f"--demo.baseUrl={proxy.origin}", "--demo.watch.timeoutSeconds=1", "--spring.main.banner-mode=off"]
+    opts = ["--spring.config.location=classpath:/", f"--demo.baseUrl={proxy.origin}",
+            "--demo.watch.timeoutSeconds=1", "--spring.main.banner-mode=off"]
     if proxy.scenario == "restart":
         opts += ["--demo.watch.rounds=3", "--demo.watch.readTimeoutMarginMs=75000"]
     elif proxy.scenario != "recover":
-        opts += ["--demo.watch.rounds=2", f"--demo.watch.recoveryTimeoutSeconds={RECOVERY_SECONDS}",
+        opts += ["--demo.watch.rounds=2", f"--demo.watch.recoveryTimeoutSeconds={recovery_seconds}",
                  "--demo.watch.recoveryRetryIntervalMs=250", f"--demo.http.readTimeoutMs={READ_TIMEOUT_MS}"]
-    wrapper = ROOT / ("mvnw.cmd" if os.name == "nt" else "mvnw")
+    command = [str(proxy.backend.java), f"-Duser.home={cache_dir}", "-Dfile.encoding=UTF-8",
+               "-jar", str(CLIENT_JAR), *opts]
     log = directory / "cli.log"
-    with log.open("wb") as output:
-        result = subprocess.run(
-            [str(wrapper), "-q", "-B", "-pl", "config-center-client", "spring-boot:run",
-             f'-Dspring-boot.run.jvmArguments=-Duser.home="{cache_dir.as_posix()}" -Dfile.encoding=UTF-8',
-             "-Dspring-boot.run.arguments=" + " ".join(opts)],
-            cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT, timeout=210)
+    with LoggedProcess(command, log, stage=f"Watch CLI {proxy.scenario}", cwd=directory,
+                       env=env, stop_timeout=15) as client:
+        exit_code = client.wait(210)
     text = log.read_text(encoding="utf-8", errors="replace")
     for line in text.splitlines():
         if line.startswith(("Watch round", "Watch ended", "WARN: Watch recovery", "Using stale", "cacheHit=")):
             print(line)
     cache = json.loads((cache_dir / ".config-center-client-cache-exact-v1.json").read_text(encoding="utf-8"))
     config = json.loads(cache[proxy.origin + CONFIGS + QUERY]["body"])["data"]
-    print(f"CLI exit={result.returncode}; cached values={[row['value'] for row in config]}; logs={directory}")
-    return result.returncode, text, config
+    print(f"CLI exit={exit_code}; cached values={[row['value'] for row in config]}; logs={directory}")
+    return exit_code, text, config
 
 
-def verify(proxy, exit_code, text, config):
+def verify(proxy, exit_code, text, config, *, recovery_seconds):
     assert proxy.config_status[:2] == [200, 304], proxy.config_status
     assert proxy.watches[0] == (0, True, 3 if proxy.scenario == "restart" else 1), proxy.watches
     assert proxy.watches[1][0] == proxy.watches[0][2], proxy.watches
@@ -220,22 +221,29 @@ def verify(proxy, exit_code, text, config):
     else:
         assert exit_code != 0 and [row["value"] for row in config] == ["old"]
         assert proxy.update_versions == [2] and proxy.watches[1:] == [(1, True, 2)]
+        (ended,) = (line for line in text.splitlines() if line.startswith("Watch ended:"))
         match = re.search(r"reason=recovery-budget-exhausted, observedRevision=2, confirmedCursor=1, "
-                          r"pendingSync=true, source=stale-cache, recoveryElapsedMs=(\d+)", text)
+                          r"pendingSync=true, source=stale-cache, recoveryElapsedMs=(\d+)", ended)
         assert match and "Evaluating feature..." not in text
         elapsed = int(match[1])
-        assert RECOVERY_SECONDS * 1000 <= elapsed < RECOVERY_SECONDS * 1000 + 5000, elapsed
+        assert recovery_seconds * 1000 <= elapsed < recovery_seconds * 1000 + 5000, elapsed
         marker = {"503": "HTTP_503", "timeout": "SocketTimeoutException", "connection": "ConnectException"}
-        assert marker[proxy.scenario] in text and "CIRCUIT_OPEN: state=OPEN" in text
+        failure = ended.split(", failure=", 1)[1]
+        detail = failure.partition(", lastRequestFailure=")[2] if failure.startswith("CIRCUIT_OPEN:") else failure
+        assert marker[proxy.scenario] in detail and "CIRCUIT_OPEN: state=OPEN" in text, ended
+        if proxy.scenario == "timeout":
+            assert "The request timed out before the full response arrived." in detail, ended
         print(f"{proxy.scenario}: recovery window and in-flight retries ended after {elapsed}ms")
 
 
-def exercise(scenario):
+def exercise(scenario, recovery_seconds):
     qa = ROOT / "docs/delete/Config-Plan04"
     qa.mkdir(parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix=scenario + "-", dir=qa))
-    env = {**os.environ, "CONFIG_CENTER_API_KEY": "kr-dev-key",
-           "JAVA_TOOL_OPTIONS": f'-Djava.io.tmpdir="{directory.as_posix()}"'}
+    excluded = ("SPRING_", "DEMO_", "SERVER_", "CONFIG_CENTER_", "SECURITY_", "RATE_LIMIT_", "CONFIG_WATCH_",
+                "LOGGING_", "MANAGEMENT_", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS")
+    env = {name: value for name, value in os.environ.items() if not name.upper().startswith(excluded)}
+    env.update(CONFIG_CENTER_API_KEY="kr-dev-key", JAVA_TOOL_OPTIONS=f'-Djava.io.tmpdir="{directory.as_posix()}"')
     with ExitStack() as running:
         backend = LocalServer(directory, env, running)
         backend.start()
@@ -246,7 +254,7 @@ def exercise(scenario):
             worker = threading.Thread(target=proxy.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
             worker.start()
             try:
-                verify(proxy, *run_cli(proxy, directory, env))
+                verify(proxy, *run_cli(proxy, directory, env, recovery_seconds), recovery_seconds=recovery_seconds)
             finally:
                 proxy.release.set()
                 proxy.shutdown()
@@ -256,13 +264,19 @@ def exercise(scenario):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scenario", choices=(*SCENARIOS, "all"))
+    parser.add_argument("--recovery-seconds", type=int, default=RECOVERY_SECONDS,
+                        help="recovery window in seconds for the 503, connection and timeout cases")
     args = parser.parse_args()
-    if not JAR.is_file():
-        parser.error("Build the server with the Maven wrapper's clean verify first.")
-    print(f"Server JAR SHA-256 {hashlib.sha256(JAR.read_bytes()).hexdigest()}", flush=True)
+    if args.recovery_seconds < 1:
+        parser.error("Use a positive recovery window.")
+    if not JAR.is_file() or not CLIENT_JAR.is_file():
+        parser.error("Build both JARs with the Maven wrapper's clean verify first.")
+    for label, archive in (("Server", JAR), ("Client", CLIENT_JAR)):
+        with archive.open("rb") as jar:
+            print(f"{label} JAR SHA-256 {hashlib.file_digest(jar, 'sha256').hexdigest()}", flush=True)
     for scenario in SCENARIOS if args.scenario == "all" else [args.scenario]:
         print(f"\n=== {scenario} ===", flush=True)
-        exercise(scenario)
+        exercise(scenario, args.recovery_seconds)
 
 
 if __name__ == "__main__":

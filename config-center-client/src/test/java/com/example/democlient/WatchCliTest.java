@@ -10,7 +10,9 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.client.ResourceAccessException;
 
+import java.net.SocketTimeoutException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
@@ -69,17 +71,17 @@ class WatchCliTest {
         assertThat(output).contains("WARN: Watch recovery pending (watch poll):", "reason=recovery-budget-exhausted",
                         "confirmedCursor=unconfirmed, pendingSync=true",
                         "recoveryElapsedMs=1000", "HTTP_503")
-                .doesNotContain("Evaluating feature...", "failureStage=");
+                .doesNotContain("Evaluating feature...", "failureStage=", "lastRequestFailure=");
     }
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void persistentBreakerRejectionsReportOnlyTheLatestResponseTrace(boolean traceAvailable, CapturedOutput output) {
+    void persistentBreakerRejectionsKeepTheLatestRequestFailure(boolean traceAvailable, CapturedOutput output) {
         Fixture cli = new Fixture();
         cli.initiallyConfirmOldConfig(1);
         cli.watch(true, 2);
-        cli.list(tracedUnavailable("older-server-error"));
-        cli.list(traceAvailable ? tracedUnavailable("latest-server-error") : offline());
+        cli.list(tracedFailure(500, "older-server-error"));
+        cli.list(traceAvailable ? tracedFailure(503, "latest-server-error") : offline());
         for (int attempt = 0; attempt < 2; attempt++) {
             cli.list(() -> { throw HttpRequestFailedException.circuitOpen("state=OPEN"); });
         }
@@ -90,27 +92,37 @@ class WatchCliTest {
         assertThat(output.getOut().lines().filter(line -> line.startsWith("Watch ended:"))).containsExactly(
                 "Watch ended: reason=recovery-budget-exhausted, observedRevision=2, confirmedCursor=1, pendingSync=true"
                         + ", source=stale-cache, recoveryElapsedMs=1000, failure=CIRCUIT_OPEN: state=OPEN"
+                        + ", lastRequestFailure=HTTP_503"
                         + (traceAvailable ? ", lastHttpTraceId=latest-server-error" : ""));
     }
 
-    @Test
-    void aCompletedRoundClearsTheResponseTraceBeforeAnotherRecovery(CapturedOutput output) {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aCompletedRoundClearsThePreviousFailureBeforeAnotherRecovery(boolean timesOut, CapturedOutput output) {
         Fixture cli = new Fixture();
         cli.initiallyConfirmOldConfig(1);
-        cli.watches.add(tracedUnavailable("previous-round-error"));
+        cli.watches.add(tracedFailure(503, "previous-round-error"));
         cli.watch(true, 2);
         cli.list(config("new", NEW));
-        for (int attempt = 0; attempt < 4; attempt++) {
+        if (timesOut) {
+            cli.watches.add(() -> {
+                throw new HttpRequestFailedException("Network request failed after 3 attempts (SocketTimeoutException)",
+                        true, new ResourceAccessException("request failed", new SocketTimeoutException()));
+            });
+        }
+        for (int attempt = timesOut ? 1 : 0; attempt < 4; attempt++) {
             cli.watches.add(() -> { throw HttpRequestFailedException.circuitOpen("state=OPEN"); });
         }
 
         assertThrows(RuntimeException.class, () -> cli.run(3));
 
         assertThat(output).containsSubsequence("traceId=previous-round-error",
-                        "Watch round 2/3 complete: observedRevision=2, confirmedCursor=2, pendingSync=false",
-                        "Watch ended: reason=recovery-budget-exhausted, observedRevision=2, confirmedCursor=2",
-                        "failure=CIRCUIT_OPEN: state=OPEN")
-                .doesNotContain("lastHttpTraceId=");
+                "Watch round 2/3 complete: observedRevision=2, confirmedCursor=2, pendingSync=false");
+        assertThat(output.getOut().lines().filter(line -> line.startsWith("Watch ended:"))).containsExactly(
+                "Watch ended: reason=recovery-budget-exhausted, observedRevision=2, confirmedCursor=2, pendingSync=false"
+                        + ", source=http-200, recoveryElapsedMs=1000, failure=CIRCUIT_OPEN: state=OPEN"
+                        + (timesOut ? ", lastRequestFailure=Network request failed after 3 attempts (SocketTimeoutException)"
+                            + ". The request timed out before the full response arrived." : ""));
     }
 
     @Test
@@ -521,10 +533,10 @@ class WatchCliTest {
         return () -> { throw new HttpRequestFailedException("HTTP_503", 503, true); };
     }
 
-    private static Supplier<ResponseEntity<String>> tracedUnavailable(String trace) {
+    private static Supplier<ResponseEntity<String>> tracedFailure(int status, String trace) {
         return () -> {
-            throw HttpRequestFailedException.forResponse("HTTP_503",
-                    ResponseEntity.status(503).header("X-Trace-Id", trace).build(), true);
+            throw HttpRequestFailedException.forResponse("HTTP_" + status,
+                    ResponseEntity.status(status).header("X-Trace-Id", trace).build(), true);
         };
     }
 

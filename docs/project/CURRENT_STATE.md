@@ -1,5 +1,19 @@
 # 当前状态
 
+## Config-Plan124 · 2026-12-07
+
+审查基线 `bdcc27ab92d61cdb98a5234fa44a0f7956bc7222`。本机 Windows、JDK 17.0.12、Python 3.14.6，用隔离 H2 和合成数据验证。旧版在短恢复窗口用尽时，连接拒绝、HTTP 503 和读取超时的结束摘要都只显示 `CIRCUIT_OPEN`。需要从前面的警告查实际原因。新增的三个诊断断言在旧实现上按预期失败。 [故障提示说明](RUNBOOK.md#怎样判断最后一次请求为什么失败)
+
+| 实测情况 | 新版结束摘要与结果 |
+| --- | --- |
+| 导出启动时连接被拒绝 | `lastRequestFailure` 给出 `ConnectException` 和核对端口的提示。退出 1，零批生成，旧文件保留。 |
+| 第一批导出后，订阅连续收到 HTTP 503 | `lastRequestFailure` 给出 `HTTP_503 after 3 attempts`。退出 1，旧文件逐字节保留。原命令重跑后用 304 确认缓存，退出 0 并交付三批。 |
+| 配置读取等不到完整响应 | 3 秒窗口在暂停发请求时结束，从 `lastRequestFailure` 读到 `SocketTimeoutException`。默认的 6 秒演练在已开始的请求结束后于 6.832 秒退出，`failure` 直接给出超时。两次均保留已确认进度 1、旧缓存及待同步的进度 2。 |
+
+另用同一个 Java 进程先接收三次带追踪号的 503，恢复后确认 HTTP 200 的 v2，再让 v3 读取持续超时。退出 1 时观察进度为 3，确认进度和磁盘缓存仍是 2。结束摘要只显示本轮的超时原因，前一轮的 503 和追踪号已经清除。末次尝试本身失败时继续用 `failure` 报告，末次是暂停请求时补充 `lastRequestFailure`。已有 `lastHttpTraceId` 继续对应本轮最近一次 HTTP 错误。
+
+完整 Maven 验证通过服务端 124 项、客户端 141 项。两项真实 Watch HTTP 500 专项均通过，持续失败时结束行同时给出 HTTP 500 和原追踪号，重启后同一缓存读到 v2。旧版对照和新包的本机日志位于 Git 忽略目录 `docs/delete/Config-Plan124/`。 [真实 CLI 回归入口](RUNBOOK.md#config-plan04-watch-演练)
+
 ## Config-Plan123 · 2026-12-07
 
 审查基线 `5eabb2fe10c65f914a274adb06a97c4c9bc91b76`。本机 Windows、JDK 17.0.12、Python 3.14.6。使用 Plan122 的普通服务端和客户端 JAR，在空 H2 中先按 v1 上限 2 交付三批，再保存 v2 上限 3。三次尝试共用一份 UTF-8 输入、同一结果路径、同一诊断日志与完全相同的命令参数。 [文件恢复演练](DEMO.md#导出失败后重跑)
