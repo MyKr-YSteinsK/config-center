@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 
 
+REPLY_DEMO = "write-reply-demo"
 WATCH_DEMO = "watch-restart-demo"
 WATCH_EXPORTS = {f"cli-{index}": f"exports/cli-{index}.jsonl" for index in range(1, 6)}
 WATCH_RECOVERY_LINE = re.compile(
@@ -15,7 +16,7 @@ WATCH_RECOVERY_LINE = re.compile(
 )
 DEMOS = {
     "export-recovery-demo": ("input.jsonl", "previous-results.jsonl", "recovered-results.jsonl", "config-history.json"),
-    "write-reply-demo": ("requests.json", "http.json", "mysql.json"),
+    REPLY_DEMO: ("requests.json", "http.json", "mysql.json"),
     "flag-rollout-demo": ("input.jsonl", "rollout-results.jsonl", "flag-history.json", "config-history.json"),
     WATCH_DEMO: ("input.jsonl", "requests.json", "result.json", "watch-arrivals.json", "recovery.log",
                  *WATCH_EXPORTS.values()),
@@ -61,7 +62,7 @@ def demo_jar_hashes(directory, expected_commit):
         commit = hex_value(build.get("sourceCommit"), 40, f"source commit in {name}")
         if commit != expected_commit:
             raise ValueError(f"Mixed commits in {name}. Found {commit}, expected {expected_commit}.")
-        if demo == "write-reply-demo":
+        if demo == REPLY_DEMO:
             values = {"server": build.get("serverJarSha256")}
             modules = ("server",)
         else:
@@ -83,6 +84,88 @@ def file_checksums(directory):
         with required_file(directory, name).open("rb") as contents:
             sums[name] = hashlib.file_digest(contents, "sha256").hexdigest()
     return sums
+
+
+def object_at(document, name, *fields):
+    location = name
+    for field in fields:
+        location += f"/{field}"
+        document = document.get(field)
+        if not isinstance(document, dict):
+            raise ValueError(f"Expected an object at {location}.")
+    return document
+
+
+def write_reply_data(http, name, stage, caller, replayed):
+    event = object_at(http, name, stage)
+    upstream = object_at(event, f"{name}/{stage}", "upstream")
+    body = object_at(upstream, f"{name}/{stage}/upstream", "body")
+    if (event.get("caller"), upstream.get("status"), body.get("code"), upstream.get("replayed")) != (
+            caller, 200, 0, replayed):
+        raise ValueError(f"Unexpected receipt response at {name}/{stage}.")
+    trace = event.get("trace")
+    if not isinstance(trace, str) or not trace or trace != body.get("traceId"):
+        raise ValueError(f"Trace mismatch at {name}/{stage}.")
+    return object_at(body, f"{name}/{stage}/upstream/body", "data")
+
+
+def verify_write_reply(directory):
+    http_name = f"{REPLY_DEMO}/http.json"
+    sql_name = f"{REPLY_DEMO}/mysql.json"
+    requests_name = f"{REPLY_DEMO}/requests.json"
+    http = read_object(directory, http_name)
+    requests = read_object(directory, requests_name)
+    original = write_reply_data(http, http_name, "lost-reply", "RemoteDisconnected", "false")
+    replay = write_reply_data(http, http_name, "replay", "HTTP response", "true")
+    later = write_reply_data(http, http_name, "later-update", "HTTP response", None)
+    if replay != original:
+        raise ValueError(f"Receipt body mismatch between lost-reply and replay in {http_name}.")
+    if http["lost-reply"]["trace"] == http["replay"]["trace"]:
+        raise ValueError(f"Expected distinct original and replay traces in {http_name}.")
+    request = object_at(requests, requests_name, "lost-reply")
+    number = request.get("number")
+    if not isinstance(number, str) or not number or any(http[stage].get("number") != number
+                                                         for stage in ("lost-reply", "replay")):
+        raise ValueError(f"Receipt number mismatch between {requests_name}/lost-reply and {http_name}/replay.")
+    intent = object_at(request, f"{requests_name}/lost-reply", "body")
+    scope = ("app", "env", "key")
+    if any(not isinstance(intent.get(field), str) or not intent[field]
+           or original.get(field) != intent[field] or later.get(field) != intent[field] for field in scope):
+        raise ValueError(f"Configuration identity mismatch between {requests_name} and {http_name}.")
+    if intent.get("expectedVersion") != 3 or intent.get("value") != original.get("value"):
+        raise ValueError(f"Original write intent in {requests_name}/lost-reply disagrees with {http_name}/lost-reply.")
+    if (original.get("version"), original.get("value")) != (4, "25"):
+        raise ValueError(f"Expected the original version 4 with value 25 in {http_name}/lost-reply.")
+    if (later.get("version"), later.get("value")) != (5, "30"):
+        raise ValueError(f"Expected later version 5 with value 30 in {http_name}/later-update.")
+
+    sql = read_object(directory, sql_name)
+    before = object_at(sql, sql_name, "before-replay")
+    after = object_at(sql, sql_name, "after-replay")
+    for field in ("config_item", "config_item_history", "config_namespace_revision", "write_receipt"):
+        if before.get(field) != after.get(field):
+            raise ValueError(f"Replay changed {field} between before-replay and after-replay in {sql_name}.")
+    current = object_at(after, f"{sql_name}/after-replay", "config_item")
+    if (current.get("version"), current.get("value")) != (later["version"], later["value"]):
+        raise ValueError(f"MySQL current value in {sql_name}/after-replay differs from {http_name}/later-update.")
+    if after.get("config_namespace_revision") != 5:
+        raise ValueError(f"Expected namespace revision 5 in {sql_name}/after-replay.")
+    history = after.get("config_item_history")
+    if not isinstance(history, list) or any(not isinstance(row, dict) for row in history):
+        raise ValueError(f"Expected history rows in {sql_name}/after-replay.")
+    if [row.get("version") for row in history] != [5, 4, 3, 2, 1]:
+        raise ValueError(f"Expected exactly history versions 5 through 1 in {sql_name}/after-replay.")
+    if (history[0].get("value"), history[1].get("value")) != (later["value"], original["value"]):
+        raise ValueError(f"History values for versions 5 and 4 disagree with {http_name} in {sql_name}/after-replay.")
+    receipts = object_at(after, f"{sql_name}/after-replay", "write_receipt")
+    if len(receipts) != 2:
+        raise ValueError(f"Expected two saved receipts in {sql_name}/after-replay/write_receipt.")
+    persisted = object_at(receipts, f"{sql_name}/after-replay/write_receipt", number)
+    if persisted.get("data") != original:
+        raise ValueError(f"Saved receipt {number} in {sql_name} differs from the original HTTP result.")
+    committed = object_at(sql, sql_name, "after-lost-reply", "write_receipt", number)
+    if committed != persisted:
+        raise ValueError(f"Saved receipt {number} in {sql_name} differs between after-lost-reply and after-replay.")
 
 
 def read_json_lines(directory, name):
@@ -176,6 +259,7 @@ def verify(directory, expected_commit=None):
     for name, digest in file_checksums(directory).items():
         if digest != recorded[name]:
             raise ValueError(f"Checksum mismatch for {name}.")
+    verify_write_reply(directory)
     report = read_object(directory, f"{WATCH_DEMO}/result.json")
     verify_watch_exports(directory, report)
     verify_watch_traces(directory, report)
@@ -193,6 +277,7 @@ def main():
     except (OSError, ValueError) as error:
         raise SystemExit(f"Verification failed. {error}") from None
     print(f"PASS: {len(DEMOS)} demos, {len(BUNDLE_FILES)} file checksums, one build at {commit}.")
+    print("PASS: the replay returned version 4; MySQL retained version 5, five history rows, and two receipts.")
     print("PASS: five Watch exports use version 3 and preserve 30, 30, and 7 IDs; both 429 traces match.")
 
 
