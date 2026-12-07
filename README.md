@@ -32,7 +32,7 @@ python -X utf8 -B config-center-server/src/test/fixtures/interview_demo.py
 
 Look for `PASS` at the end and `Logs:` near the start. Open `client-export.log` in the printed directory and look for `Export result`. One batch of 15 records yields **10 → 15 → 10** as the configured limit changes and then rolls back. The lost-reply retry retrieves the original result, and the same batch shows how a staged rollout changes the export for two users. [Three-minute interview walkthrough in Chinese](docs/project/INTERVIEW.md)
 
-If the script says to build both JARs first, finish the build above and run the demo again. Keep the `Logs:` directory when troubleshooting a demo that has already started.
+If the script lists missing JARs, run the Maven Wrapper command it prints from the repository root. If Java is missing or the wrong version, check `java -version` in the same terminal. If the demo service stops during startup, open the server log at the printed path. [Startup troubleshooting in Chinese](docs/project/INTERVIEW.md#演示没启动时怎么查)
 
 ## Where to go next
 

@@ -7,9 +7,9 @@ import time
 from urllib.parse import urlencode
 
 from identity_upgrade import wait_until
-from jar_process import resolve_java
 from standalone_cli import (CLIENT_JAR, EXPORT_FLAG, FEATURES, SCOPE, client_command, export_session, pending_waiters,
-                            post_scoped, read_config_state, serve_local_h2, submit_export_batch, verified_config_changes,
+                            demo_server_port, local_h2_process, missing_demo_jars, post_scoped, read_config_state,
+                            resolve_demo_java, submit_export_batch, verified_config_changes,
                             wait_for_watch_progress, write_config)
 from write_outcome import CONFIGS, JAR, ROOT, request
 
@@ -86,16 +86,17 @@ def main():
     parser.parse_args()
     if not __debug__:
         parser.error("Run with Python assertions enabled.")
-    if not JAR.is_file() or not CLIENT_JAR.is_file():
-        parser.error("Build both JARs with the Maven Wrapper first.")
+    if error := missing_demo_jars(JAR, CLIENT_JAR):
+        parser.exit(2, error + "\n")
 
     started = time.monotonic()
+    java = resolve_demo_java()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="interview-demo-", dir=target))
     print(f"Logs: {run}", flush=True)
-    java = resolve_java()
-    with serve_local_h2(java, run) as (port, env):
+    server, env = local_h2_process(java, run)
+    with demo_server_port(server) as port:
         exercise(port, run, java, env)
     with socket.socket() as connection:
         connection.settimeout(1)

@@ -1,5 +1,5 @@
 """Direct lifecycle regression using controlled children and a shutdown double."""
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import os
 from pathlib import Path
@@ -9,7 +9,9 @@ import tempfile
 import unittest
 from unittest.mock import Mock, call, patch
 
+import export_file_recovery
 from identity_upgrade import Jars, ROOT
+import interview_demo
 from jar_process import LoggedProcess
 
 
@@ -129,6 +131,67 @@ class LoggedProcessTest(unittest.TestCase):
         self.assertIn(str(child.log), note)
         self.assertNotIn("fixture-secret", note)
         print(f"Shutdown double ({os.name}): {primary}. {note}", flush=True)
+
+
+class DemoStartupTest(unittest.TestCase):
+    def setUp(self):
+        target = ROOT / "target"
+        target.mkdir(exist_ok=True)
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory(dir=target)))
+        self.enterContext(patch.object(sys, "argv", ["demo"]))
+        self.client = self.directory / "client.jar"
+        self.client.touch()
+        self.server = self.directory / "server.jar"
+
+    def run_demo(self, demo):
+        output = io.StringIO()
+        with patch.multiple(demo, ROOT=self.directory, CLIENT_JAR=self.client, JAR=self.server), \
+                redirect_stdout(output), redirect_stderr(output):
+            with self.assertRaises(SystemExit) as caught:
+                demo.main()
+        status = caught.exception.code
+        if isinstance(status, str):
+            return 1, output.getvalue() + status
+        return status, output.getvalue()
+
+    def test_missing_jar_names_the_file_and_build_command(self):
+        for demo, expected in ((interview_demo, 2), (export_file_recovery, 1)):
+            with self.subTest(demo=demo.__name__):
+                status, output = self.run_demo(demo)
+                self.assertEqual(status, expected)
+                self.assertIn(str(self.server), output)
+                self.assertNotIn(str(self.client), output)
+                self.assertIn("mvnw", output)
+                self.assertIn("verify", output)
+                self.assertNotIn("Logs:", output)
+
+    def test_wrong_java_prints_identity_and_next_step(self):
+        self.server.touch()
+        for demo in (interview_demo, export_file_recovery):
+            for missing in (False, True):
+                with self.subTest(demo=demo.__name__, missing=missing), patch("jar_process.subprocess.run") as launch:
+                    launch.return_value.stdout = "    java.home = fixture-java\n    java.version = 21.0.5\n"
+                    launch.side_effect = FileNotFoundError if missing else None
+                    status, output = self.run_demo(demo)
+                    self.assertEqual(status, 1)
+                    self.assertIn("not found on PATH" if missing else "21.0.5", output)
+                    self.assertIn("JDK 17", output)
+                    self.assertIn("java -version", output)
+                    self.assertNotIn("Logs:", output)
+                    self.assertFalse((self.directory / "target").exists())
+
+    def test_real_jvm_startup_failure_points_to_java_log(self):
+        self.server.write_bytes(b"not a jar")
+        for demo in (interview_demo, export_file_recovery):
+            with self.subTest(demo=demo.__name__), patch("standalone_cli.JAR", self.server):
+                status, output = self.run_demo(demo)
+                self.assertEqual(status, 1)
+                diagnostics = list((self.directory / "target").glob("*/server.log"))
+                log = next(path for path in diagnostics if str(path) in output)
+                self.assertIn("exit code 1", output)
+                self.assertIn("Open the server log", output)
+                self.assertIn("Invalid or corrupt jarfile", log.read_text(encoding="utf-8"))
+                self.assertNotIn("PASS:", output)
 
 
 if __name__ == "__main__":

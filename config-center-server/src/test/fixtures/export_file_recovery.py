@@ -11,11 +11,10 @@ import threading
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from identity_upgrade import wait_until
-from jar_process import resolve_java
 from standalone_cli import (
     CACHE_FILE, CLIENT_JAR, CONFIG_KEY, EXPORT_FLAG, FEATURES, SCOPE, FixtureReadProxy,
     cached_etag, check_state, client_command, copy_client_jar, export_scope_summary, local_h2_process, pending_waiters,
-    post_scoped, print_jar_hashes, read_proxy, write_config,
+    demo_server_port, missing_demo_jars, post_scoped, print_jar_hashes, read_proxy, resolve_demo_java, write_config,
 )
 from write_outcome import CONFIGS, JAR, ROOT, request
 
@@ -221,17 +220,17 @@ def exercise(java, jar, run, env, port):
 def main():
     if not __debug__:
         raise SystemExit("Run with Python assertions enabled.")
-    if not JAR.is_file() or not CLIENT_JAR.is_file():
-        raise SystemExit("Build the server and client JARs with the Maven Wrapper first.")
+    if error := missing_demo_jars(JAR, CLIENT_JAR):
+        raise SystemExit(error)
+    java = resolve_demo_java()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="export-file-recovery-", dir=target))
     print(f"Logs: {run}", flush=True)
     jar = copy_client_jar(run)
     print_jar_hashes(jar)
-    java = resolve_java()
     server, env = local_h2_process(java, run)
-    with server.serving(80) as port:
+    with demo_server_port(server) as port:
         health = request(port, "GET", "/actuator/health")
         assert health.status == 200 and health.body["status"] == "UP", health
         assert health.body["components"]["db"]["details"]["database"] == "H2", health

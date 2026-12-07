@@ -11,13 +11,28 @@ import time
 TOMCAT_PORT = re.compile(rb"Tomcat started on port (\d+)")
 
 
+class JavaProbeError(RuntimeError):
+    pass
+
+
+class ProcessStartupError(RuntimeError):
+    pass
+
+
 def resolve_java(*, report=True):
-    settings = subprocess.run(["java", "-XshowSettings:properties", "-version"], check=True, timeout=10,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace").stdout
+    try:
+        settings = subprocess.run(["java", "-XshowSettings:properties", "-version"], check=True, timeout=10,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace").stdout
+    except FileNotFoundError:
+        raise JavaProbeError("Java was not found on PATH.") from None
+    except (OSError, subprocess.SubprocessError):
+        raise JavaProbeError("Could not check the Java installation on PATH.") from None
     home = re.search(r"(?m)^\s*java\.home = (.+)$", settings)
-    version = re.search(r"(?m)^\s*java\.version = (17[^\s]*)$", settings)
+    version = re.search(r"(?m)^\s*java\.version = (\S+)$", settings)
     if not home or not version:
-        raise RuntimeError("This fixture requires JDK 17 on PATH")
+        raise JavaProbeError("Could not identify the Java installation on PATH.")
+    if not re.match(r"^17(?:[.+-]|$)", version[1]):
+        raise JavaProbeError(f"Found Java {version[1]} on PATH. This fixture requires JDK 17.")
     if report:
         print("JDK", version[1], flush=True)
     # The first java on PATH can be a Windows launcher, so own the JVM process itself.
@@ -43,7 +58,7 @@ class LoggedProcess:
                                                 stdout=subprocess.PIPE if self.separate_stdout else output,
                                                 stderr=output if self.separate_stdout else subprocess.STDOUT)
         except (OSError, ValueError) as error:
-            raise RuntimeError(self._diagnostic(f"could not launch child ({type(error).__name__})")) from None
+            raise ProcessStartupError(self._diagnostic(f"could not launch child ({type(error).__name__})")) from None
         return self
 
     def _diagnostic(self, message):
@@ -60,15 +75,15 @@ class LoggedProcess:
             try:
                 match = TOMCAT_PORT.search(self.log.read_bytes())
             except OSError as error:
-                raise RuntimeError(self._diagnostic(f"could not read log ({type(error).__name__})")) from None
+                raise ProcessStartupError(self._diagnostic(f"could not read log ({type(error).__name__})")) from None
             code = self.process.poll()
             if code is not None:
-                raise RuntimeError(self._diagnostic(f"child exited before port handoff (exit code {code})"))
+                raise ProcessStartupError(self._diagnostic(f"child exited before port handoff (exit code {code})"))
             if match:
                 return int(match[1])
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise RuntimeError(self._diagnostic(f"no port in log after {timeout:g}s"))
+                raise ProcessStartupError(self._diagnostic(f"no port in log after {timeout:g}s"))
             time.sleep(min(0.2, remaining))
 
     def wait(self, timeout):

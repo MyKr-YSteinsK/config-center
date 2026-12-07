@@ -44,6 +44,16 @@ python -X utf8 -B config-center-server/src/test/fixtures/export_file_recovery.py
 
 看终端摘要时，`Selected scope` 是本次选中的应用、环境和配置键。结果文件每行的 `version` 是实际用来处理这批记录的配置版本。若想现场手动保存、导出和查看网页历史，可接着使用本机操作演示。 [读懂导出汇总](RUNBOOK.md#读懂导出结束汇总) · [手动操作](DEMO.md)
 
+## 演示没启动时怎么查
+
+三分钟演示和文件恢复演示都在终端显示失败原因和下一步。
+
+| 看到的提示 | 下一步 |
+| --- | --- |
+| `Missing build files` | 看缺失的是哪份 JAR。回到仓库根目录，执行提示里的 Maven Wrapper 命令，构建完成后重跑。 |
+| `Found Java` 或 Java 找不到 | 在同一个终端把 JDK 17 放在 PATH 前面，再用 `java -version` 确认。 |
+| `The demo service could not start` | 打开提示中的 `server.log`，看第一条 Java 错误。例如日志显示 JAR 损坏时，重新构建后再运行。 |
+
 ## 演示回滚后的旧回执与当前导出
 
 这段可单独演示。按上方准备好两个 JAR，在仓库根目录运行。夹具会启动新的本机 H2 空库，演示完成后关闭服务和导出进程。

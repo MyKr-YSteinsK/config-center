@@ -19,7 +19,7 @@ import time
 from urllib.parse import urlencode, urlsplit
 
 from identity_upgrade import CliProxy, wait_until
-from jar_process import LoggedProcess, resolve_java
+from jar_process import JavaProbeError, LoggedProcess, ProcessStartupError, resolve_java
 from write_outcome import CONFIGS, JAR, ROOT, TRACE, drop, request
 
 
@@ -1480,6 +1480,34 @@ def play_export_dual_recovery(port, java, isolated_jar, run, env, *, flag_first,
     wait_until(lambda: pending_waiters(port) == 0, 8, "dual recovery to release its Watch waiter")
     print(f"PASS: {first_path} recovered first; evaluation HTTP {codes}; five export results; exit 0.", flush=True)
     return final_config, history
+
+
+def missing_demo_jars(*jars):
+    missing = [str(jar) for jar in jars if not jar.is_file()]
+    if missing:
+        wrapper = r".\mvnw.cmd" if os.name == "nt" else "./mvnw"
+        return ("Missing build files:\n" + "\n".join(missing)
+                + f"\nFrom the repository root, run {wrapper} -q -B verify, then retry the demo.")
+    return None
+
+
+def resolve_demo_java():
+    try:
+        return resolve_java()
+    except JavaProbeError as error:
+        raise SystemExit(f"{error} Put JDK 17 first on PATH, then check java -version and retry.") from None
+
+
+@contextmanager
+def demo_server_port(server):
+    with ExitStack() as stack:
+        try:
+            port = stack.enter_context(server.serving(80))
+        except ProcessStartupError as error:
+            message = "\n".join((str(error), *getattr(error, "__notes__", ())))
+            raise SystemExit(f"The demo service could not start. Open the server log below for the first Java error.\n"
+                             f"{message}") from None
+        yield port
 
 
 def local_h2_process(java, run, *server_options, port=0, name="server"):

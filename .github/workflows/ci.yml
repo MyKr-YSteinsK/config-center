@@ -212,6 +212,9 @@ jobs:
       - name: Run the interview demo against the packaged service and exporter
         run: python3 -X utf8 -B config-center-server/src/test/fixtures/interview_demo.py
 
+      - name: Verify startup diagnostics for both local demos
+        run: python3 -X utf8 -B config-center-server/src/test/fixtures/test_jar_process.py DemoStartupTest
+
       - name: Upload export fixture logs
         if: failure()
         uses: actions/upload-artifact@v6
