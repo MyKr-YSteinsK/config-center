@@ -81,6 +81,7 @@ public class DemoRunner implements CommandLineRunner {
                             user -> buildEvaluationUrl(baseUrl, app, env, flag, user));
             var exporter = new RecordExporter(options.key(), mapper, System.out, deduplication);
             try {
+                exporter.printScope(app, env);
                 exporter.run(watchSession(configUrl, exporter), System.in);
             } catch (RecordExporter.OutputFailure failure) {
                 System.err.println("ERROR: " + failure.getCause().getMessage());

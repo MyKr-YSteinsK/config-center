@@ -168,7 +168,7 @@ python -X utf8 -B config-center-server/src/test/fixtures/export_file_recovery.py
 
 ## 导出已成功但环境选错
 
-`Published` 说明文件已交付。碰到条数不符合预期时，先找原导出命令中的 `--demo.app`、`--demo.env` 和 `--demo.export.key`。在正在运行的本机服务上，按这三个值读取 `/api/configs/<key>?app=<app>&env=<env>`，再用日志里的 `Export policy` 和输出中的记录核对本次用到的上限。如果选错环境，先确认目标路径允许替换，再用正确环境和原输入执行一遍。平时分别指定两个环境的输出路径和诊断日志。 [按环境交付文件](RUNBOOK.md#按环境交付导出文件)
+`Published` 说明文件已交付。碰到条数不符合预期时，先看摘要里的 `Selected scope`，核对应用 `app`、环境 `env` 和配置键 `key`。在正在运行的本机服务上，按这三个值读取 `/api/configs/<key>?app=<app>&env=<env>`，再用日志里的 `Export policy` 和输出中的记录核对本次用到的上限。如果选错环境，先确认目标路径允许替换，再用正确环境和原输入执行一遍。平时分别指定两个环境的输出路径和诊断日志。 [按环境交付文件](RUNBOOK.md#按环境交付导出文件)
 
 构建两个 JAR 后，在仓库根运行现有双环境演练。它在隔离 H2 中故意先选 `qa`，再改用 `dev`，两次使用同一份输入、缓存目录和结果路径。
 
@@ -178,8 +178,8 @@ python -X utf8 -B config-center-server/src/test/fixtures/export_environments.py
 
 | 选择的环境 | 汇总与文件内容 |
 | --- | --- |
-| `qa` | 退出 0，两批都成功。配置为 v1，每批前 4 条。 |
-| `dev` | 退出 0，两批都成功。配置也为 v1，原结果路径换成每批前 2 条。 |
+| `qa` | 摘要显示 `"env": "qa"`。退出 0，两批都成功。配置为 v1，每批前 4 条。 |
+| `dev` | 摘要显示 `"env": "dev"`。退出 0，两批都成功。配置也为 v1，原结果路径换成每批前 2 条。 |
 
 在脚本打印的 `Logs` 目录中，`scope-retry-evidence.json` 记录两次实际读取的请求与配置，`scope-qa-results.jsonl` 和 `scope-dev-results.jsonl` 保存两次结果。 [验收记录](CURRENT_STATE.md#config-plan128--2026-12-07)
 

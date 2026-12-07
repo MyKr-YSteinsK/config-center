@@ -13,7 +13,26 @@ import tempfile
 
 
 RESULT_PREFIX = b"Export result "
+SCOPE_PREFIX = b"Export scope "
+SCOPE_FIELDS = ("app", "env", "key")
 ERROR_LINES_TO_REPORT = 10
+
+
+def read_scope(source):
+    # The Java exporter announces its scope before reading configuration or processing batches.
+    for line in source:
+        if line.startswith(SCOPE_PREFIX):
+            try:
+                scope = json.loads(line[len(SCOPE_PREFIX):].decode("utf-8"))
+            except (ValueError, RecursionError):
+                return None
+            if (isinstance(scope, dict) and scope.keys() == set(SCOPE_FIELDS)
+                    and all(isinstance(value, str) for value in scope.values())):
+                return {field: scope[field] for field in SCOPE_FIELDS}
+            return None
+        if line.startswith((RESULT_PREFIX, b"Export policy ")):
+            break
+    return None
 
 
 def write_results(source, destination, diagnostics):
@@ -72,11 +91,14 @@ def main():
             parser.error("Input, output and diagnostics must use distinct files.")
 
     staged = None
+    scope = None
     summary = f"Export summary: File delivery failed for {args.output}."
     try:
         with args.input.open("rb") as batches, args.log.open("ab") as diagnostics, \
                 tempfile.TemporaryFile(dir=args.output.parent) as captured:
             result = subprocess.run(command, stdin=batches, stdout=captured, stderr=diagnostics, check=False)
+            captured.seek(0)
+            scope = read_scope(captured)
             captured.seek(0)
             if result.returncode:
                 shutil.copyfileobj(captured, diagnostics)
@@ -124,6 +146,8 @@ def main():
             if staged is not None:
                 staged.unlink(missing_ok=True)
         finally:
+            if scope is not None:
+                summary += " Selected scope: " + json.dumps(scope, ensure_ascii=False)
             report_summary(summary, args.log)
     return 0
 

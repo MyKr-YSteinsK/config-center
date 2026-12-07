@@ -12,7 +12,7 @@ from identity_upgrade import wait_until
 from jar_process import LoggedProcess, resolve_java
 from standalone_cli import (
     CACHE_FILE, CLIENT_JAR, CONFIG_KEY, KEY, SCOPE, cached_etag, check_export_batch, client_command,
-    config_value, export_session, pending_waiters, post_scoped, read_export_event, read_proxy, serve_local_h2,
+    config_value, export_scope_summary, export_session, pending_waiters, post_scoped, read_export_event, read_proxy, serve_local_h2,
     wait_for_watch_progress, write_config,
 )
 from write_outcome import CONFIGS, ROOT, request
@@ -107,7 +107,10 @@ def check_scope_retry(port, run, source, env, java, jar, scopes, baseline):
             with LoggedProcess(args, log, stage=f"scope retry {name}", cwd=run, env=env, stop_timeout=10) as child:
                 assert child.wait(50) == 0, child.log
             wait_until(lambda: pending_waiters(port) == 0, 8, "scope retry Watch to release")
-            assert "2 succeeded, 0 returned errors, 2 total." in log.read_text(encoding="utf-8"), log
+            expected = (f"Export summary: Published {output}. Batch results: "
+                        "2 succeeded, 0 returned errors, 2 total." + export_scope_summary(scopes[name]))
+            assert log.read_text(encoding="utf-8").splitlines()[-1:] == [expected], log
+            assert diagnostics.read_text(encoding="utf-8").splitlines()[-1:] == [expected], diagnostics
             reads = proxy.reads[start:]
             scope = {field: [value] for field, value in scopes[name].items()}
             assert reads[0] == (CONFIGS, scope, None, 200), reads

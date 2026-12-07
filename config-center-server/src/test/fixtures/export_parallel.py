@@ -13,7 +13,7 @@ import tempfile
 from identity_upgrade import wait_until
 from jar_process import LoggedProcess, resolve_java
 from standalone_cli import (
-    CLIENT_JAR, CONFIG_KEY, check_state, client_command, pending_waiters, serve_local_h2, write_config,
+    CLIENT_JAR, CONFIG_KEY, check_state, client_command, export_scope_summary, pending_waiters, serve_local_h2, write_config,
 )
 from write_outcome import JAR, ROOT
 
@@ -97,7 +97,8 @@ def play_pair(run, env, port, java, jar, order, *, shared):
             observed[published] = contents[name]
             assert {target: target.read_bytes() for target in observed} == observed, published
             count = len(BATCHES[name])
-            summary = f"Export summary: Published {published}. Batch results: {count} succeeded, 0 returned errors, {count} total."
+            summary = (f"Export summary: Published {published}. Batch results: "
+                       f"{count} succeeded, 0 returned errors, {count} total." + export_scope_summary())
             assert child.log.read_text(encoding="utf-8").splitlines()[-1:] == [summary], child.log
             assert diagnostics[name].read_text(encoding="utf-8").splitlines()[-1:] == [summary], diagnostics[name]
             (run / f"published-after-{name}.jsonl").write_bytes(contents[name])

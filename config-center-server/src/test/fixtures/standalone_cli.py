@@ -501,11 +501,16 @@ def run_export_mixed(port, java, jar, run, env):
     return state
 
 
+def export_scope_summary(scope=SCOPE, key=CONFIG_KEY):
+    return " Selected scope: " + json.dumps({**scope, "key": key}, ensure_ascii=False)
+
+
 def play_export_jsonl(port, command, run, env):
     created = seed(port, "3")
     assert config_value(created.expect()) == (1, "3"), created
     ordinary = [*command, "--demo.watch.enabled=false"]
-    missing_limit = [*command, f"--demo.export.key={CONFIG_KEY}-missing", "--demo.watch.timeoutSeconds=2"]
+    missing_key = CONFIG_KEY + "-缺失"
+    missing_limit = [*command, f"--demo.export.key={missing_key}", "--demo.watch.timeoutSeconds=2"]
     command = [*command, f"--demo.export.key={CONFIG_KEY}", "--demo.watch.timeoutSeconds=2"]
     source = run / "input.jsonl"
     output = run / "results.jsonl"
@@ -515,18 +520,24 @@ def play_export_jsonl(port, command, run, env):
     first = {"version": 1, "ids": ["中文", "é", "中文"]}
     last = {"version": 1, "ids": ["末尾"]}
 
-    def export(stage, child_command, code, *, batch_summary=None, error_text=None):
+    def export(stage, child_command, code, *, batch_summary=None, error_text=None, scope_key=None, properties=None):
         diagnostics = run / f"export-jsonl-{stage}.log"
+        child_env = {**env, "PYTHONIOENCODING": "utf-8"}
+        if properties is not None:
+            child_env["SPRING_APPLICATION_JSON"] = json.dumps(properties)
         process = subprocess.run(
             [*wrapper_args, str(diagnostics), "--", *child_command],
-            cwd=run, env={**env, "PYTHONIOENCODING": "utf-8"}, capture_output=True, timeout=55, check=False)
+            cwd=run, env=child_env, capture_output=True, timeout=55, check=False)
         assert process.returncode == code and not process.stdout, (stage, process, diagnostics)
         console = process.stderr.decode("utf-8")
         (summary,) = [line for line in console.splitlines() if line.startswith("Export summary: ")]
         if code:
-            assert summary == f"Export summary: File delivery failed for {output}.", (stage, summary)
+            expected = f"Export summary: File delivery failed for {output}."
         else:
-            assert summary == f"Export summary: Published {output}. Batch results: {batch_summary}", (stage, summary)
+            expected = f"Export summary: Published {output}. Batch results: {batch_summary}"
+        if scope_key is not None:
+            expected += export_scope_summary(key=scope_key)
+        assert summary == expected, (stage, summary)
         if error_text is not None:
             assert error_text in console, (stage, process, diagnostics)
         log = diagnostics.read_text(encoding="utf-8")
@@ -537,11 +548,13 @@ def play_export_jsonl(port, command, run, env):
 
     source.write_bytes('["中文","é","中文","截断"]\n["末尾"]'.encode("utf-8-sig"))
     two_successes = "2 succeeded, 0 returned errors, 2 total."
-    log = export("healthy", command, 0, batch_summary=two_successes)
+    from_properties = [arg for arg in command if not arg.startswith(("--demo.app=", "--demo.env="))]
+    log = export("healthy", from_properties, 0, batch_summary=two_successes, scope_key=CONFIG_KEY,
+                 properties={"demo": SCOPE})
     assert "Export policy " in log and "Export result " not in log, log
     assert [json.loads(line) for line in output.read_bytes().splitlines()] == [first, last]
 
-    log = export("missing-limit", missing_limit, 0,
+    log = export("missing-limit", missing_limit, 0, scope_key=missing_key,
                  batch_summary="0 succeeded, 2 returned errors, 2 total. Errors on input lines 1, 2.")
     assert ("Export status: the returned configuration is unusable (export key missing). "
             "No usable limit. Batches return an error.") in log, log
@@ -552,7 +565,8 @@ def play_export_jsonl(port, command, run, env):
 
     fallback = {"version": 1, "ids": [], "deduplication": {"enabled": False, "error": "evaluation unavailable"}}
     rows = [fallback, *([error] * 12)]
-    payload = "".join(f"Export result {json.dumps(row)}\n" for row in rows)
+    payload = 'Export scope {"app":"untrusted","env":5,"key":"wrong"}\n'
+    payload += "".join(f"Export result {json.dumps(row)}\n" for row in rows)
     source.write_bytes(b"[]\n" * len(rows))
     export("many-errors", [sys.executable, "-c", f"print({payload!r}, end='')"], 0,
            batch_summary="1 succeeded, 12 returned errors, 13 total. "
@@ -560,7 +574,7 @@ def play_export_jsonl(port, command, run, env):
     assert [json.loads(line) for line in output.read_bytes().splitlines()] == rows
 
     source.write_bytes('["中文","é","中文","截断"]\r\n["missing end"\r\r\n["末尾"]'.encode("utf-8"))
-    export("mixed", command, 0,
+    export("mixed", command, 0, scope_key=CONFIG_KEY,
            batch_summary="2 succeeded, 2 returned errors, 4 total. Errors on input lines 2, 3.")
     saved = output.read_bytes()
     assert [json.loads(line) for line in saved.splitlines()] == [first, error, error, last]
@@ -610,7 +624,7 @@ def play_export_jsonl(port, command, run, env):
             release.callback(prior.rename, output)
             output.mkdir()
             release.callback(output.rmdir)
-        log = export("replace", command, 1, error_text=replacement_error)
+        log = export("replace", command, 1, error_text=replacement_error, scope_key=CONFIG_KEY)
         assert replacement_error in log and "Export policy " in log, log
         assert prior.read_bytes() == saved and not list(run.glob(".export-*"))
         if os.name == "nt":
@@ -618,7 +632,7 @@ def play_export_jsonl(port, command, run, env):
             holder.process.stdin.close()
             assert holder.wait(5) == 0
     assert output.read_bytes() == saved
-    log = export("replace", command, 0, batch_summary=two_successes)
+    log = export("replace", command, 0, batch_summary=two_successes, scope_key=CONFIG_KEY)
     assert log.count(replacement_error) == 1, log
     assert [json.loads(line) for line in output.read_bytes().splitlines()] == [first, last]
 
@@ -645,10 +659,10 @@ def play_export_jsonl(port, command, run, env):
 
     for stage, content in (("empty", b""), ("bom-only", bytes.fromhex("efbbbf"))):
         source.write_bytes(content)
-        export(stage, command, 0, batch_summary="0 succeeded, 0 returned errors, 0 total.")
+        export(stage, command, 0, batch_summary="0 succeeded, 0 returned errors, 0 total.", scope_key=CONFIG_KEY)
         assert output.read_bytes() == b"", stage
     source.write_bytes(bytes.fromhex("efbb"))
-    export("incomplete-bom", command, 0,
+    export("incomplete-bom", command, 0, scope_key=CONFIG_KEY,
            batch_summary="0 succeeded, 1 returned errors, 1 total. Errors on input lines 1.")
     assert [json.loads(line) for line in output.read_bytes().splitlines()] == [error]
     assert not list(run.glob(".export-*")), run

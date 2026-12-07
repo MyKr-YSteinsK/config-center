@@ -453,7 +453,7 @@ python -B config-center-client/scripts/export_jsonl.py --input batches.jsonl --o
 
 Read `results.jsonl` after exit code 0. The helper checks for one result per input batch. A top-level `error` counts as that batch's result, and later batches can still succeed. Empty input can produce an empty file. If the exporter exits with an error or the counts differ, the helper returns a nonzero status, preserves any previous results file and appends diagnostics to `export.log`. Use distinct paths for input, output and diagnostics. [Verification and file behavior](docs/project/RUNBOOK.md#导出为下游结果文件)
 
-The helper reports `Export summary` on standard error and appends it to the diagnostic log. `Published` confirms that the complete results file is ready and lists the totals for successful batches and batches that returned errors. The summary lists the first ten input line numbers with errors and the number of any further errors. Match result rows to input lines to find every error. `File delivery failed` means this attempt produced no new results file. [Read the summary](docs/project/RUNBOOK.md#读懂导出结束汇总)
+The helper reports `Export summary` on standard error and appends it to the diagnostic log. `Published` confirms that the complete results file is ready and lists the totals for successful batches and batches that returned errors. The summary lists the first ten input line numbers with errors and the number of any further errors. Match result rows to input lines to find every error. `File delivery failed` means this attempt produced no new results file. Once the Java exporter has announced its selection, `Selected scope` shows the application, environment and key on both success and failure. Check `Export policy` in the log for the configuration actually read. [Read the summary](docs/project/RUNBOOK.md#读懂导出结束汇总)
 
 Fix a malformed batch at its input line. For `export key missing`, read back the exact application, environment and key, then create the limit if it is absent. [One walkthrough for all three cases](docs/project/DEMO.md#导出失败后重跑)
 
@@ -465,7 +465,7 @@ Give parallel exports separate result and log files when you need to keep both r
 
 To see two exports from the same input, start with an empty H2 database, save a limit of 3, then raise it to 5. The walkthrough compares the two result files and their configuration history. [File export walkthrough in Chinese](docs/project/DEMO.md#从空库导出两份结果文件)
 
-Two environments can use the same export key at the same version with different limits. If an export succeeds with unexpected results, check the application, environment and key in the command and read back that exact configuration before retrying. [Wrong-environment walkthrough](docs/project/DEMO.md#导出已成功但环境选错)
+Two environments can use the same export key at the same version with different limits. If an export succeeds with unexpected results, check `Selected scope` and read back that exact configuration before retrying. [Wrong-environment walkthrough](docs/project/DEMO.md#导出已成功但环境选错)
 
 ### Export during a configuration read outage
 

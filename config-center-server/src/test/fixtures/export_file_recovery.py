@@ -14,7 +14,7 @@ from identity_upgrade import wait_until
 from jar_process import resolve_java
 from standalone_cli import (
     CACHE_FILE, CLIENT_JAR, CONFIG_KEY, EXPORT_FLAG, FEATURES, SCOPE, FixtureReadProxy,
-    cached_etag, check_state, client_command, copy_client_jar, local_h2_process, pending_waiters,
+    cached_etag, check_state, client_command, copy_client_jar, export_scope_summary, local_h2_process, pending_waiters,
     post_scoped, print_jar_hashes, read_proxy, write_config,
 )
 from write_outcome import CONFIGS, JAR, ROOT, request
@@ -51,6 +51,7 @@ def run_export(args, run, env, stage, exit_code, *, batches="3 succeeded, 0 retu
     else:
         assert not captured_results(log), (stage, diagnostics)
         summary = f"Export summary: Published {output}. Batch results: {batches}"
+    summary += export_scope_summary()
     assert process.stderr.decode("utf-8").splitlines()[-1:] == [summary], (stage, console)
     assert log.splitlines()[-1:] == [summary], (stage, diagnostics)
     print(f"{stage}: exit {exit_code}. {summary}", flush=True)

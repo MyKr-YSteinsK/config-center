@@ -43,6 +43,10 @@ final class RecordExporter implements WatchSession.ConfigOutput {
         this.output = output;
     }
 
+    void printScope(String app, String env) throws JsonProcessingException {
+        print("Export scope ", Map.of("app", app, "env", env, "key", key));
+    }
+
     void run(WatchSession watch, InputStream input) throws Exception {
         // The console and an in-flight HTTP read may block in native I/O until the CLI exits.
         var workers = Executors.newFixedThreadPool(2, task -> {
