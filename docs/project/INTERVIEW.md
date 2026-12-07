@@ -14,6 +14,32 @@
 
 想离线确认材料是否完整，可在解压目录运行 `python -B verify.py`，需要 Python 3.11 或更新版本。它会指出缺失或改动的文件，并检查三个场景的提交和 JAR 指纹。完整提交可从 `manifest.json` 对照 GitHub 上的 CI。
 
+## 简历亮点与面试追问
+
+### 写入回执与事务
+
+**简历表述**　实现配置写入的请求编号与持久化回执，将配置变更和成功回执放在同一个 MySQL 事务内。隔离 MySQL 实测重试取回第 4 版原结果，当前第 5 版、五条历史和两条回执均保持。
+
+**同一编号为什么能安全重试？** 服务先检查调用方是否有该应用和环境的写权限。MySQL 对应用、环境和请求编号设置联合唯一键。首次处理时在同一事务里占用编号、执行业务写入并存下回执。再次收到原编号时校验请求摘要，匹配才取回保存的业务结果。两次请求各有自己的追踪号。 [鉴权与编号](../../config-center-server/src/main/java/com/example/configcenter/web/WriteHttpAdapter.java) · [事务与重放](../../config-center-server/src/main/java/com/example/configcenter/receipt/IdempotentWrites.java) · [唯一键](../../config-center-server/src/main/resources/db/migration/V5__add_write_receipt.sql)
+
+**怎样证明重试没有再保存？** 打开 `write-reply-demo/http.json`，对比代理收到的第 4 版原结果和重试返回的数据。再比较 `mysql.json` 的两份 SQL 快照，当前值均为第 5 版的 30，历史版本和订阅进度也相同。这个证据来自保有原回执的隔离 MySQL。 [证据位置](#下载保存断线与原回执演示)
+
+### 配置订阅与文件交付
+
+**简历表述**　实现 Java 配置订阅的断线恢复，并用 Python 辅助脚本在核对结果数后替换 JSONL 文件。实测导出中断保留旧文件，恢复后用原命令完整交付三批。
+
+**收到变更通知后，什么时候确认已同步？** Watch 回包先记下观察到的进度。客户端补读成功后才推进已确认游标，下一轮订阅从该游标继续。若这次读取只能用旧缓存，仍等待后续确认。 [补读和游标](../../config-center-client/src/main/java/com/example/democlient/WatchSession.java)
+
+**生成首批后断线，为什么旧文件还能用？** 辅助脚本先收集 Java 输出，检查退出状态和输入输出行数，再用同目录临时文件替换目标。演练对照了启动拒绝连接、首批后持续收到 503，以及恢复后重跑。重跑前后的文件分别使用第 1、2 版上限，每批 2、3 条。每行是否含业务错误可以从结果文件单独核对。 [文件替换代码](../../config-center-client/scripts/export_jsonl.py) · [证据位置](#从空库演示导出中断和恢复)
+
+### 灰度开关与版本化撤回
+
+**简历表述**　实现名单优先、稳定分桶和保留历史的灰度撤回。实包核对同一输入的 12 批导出，覆盖仅试点、50% 分桶边界和撤回，四轮使用同一导出上限。
+
+**开放 50% 时，为什么两个普通用户行为不同？** 评估先看总开关，开启后名单用户直接通过。其余用户按用户 ID 和开关名的 SHA-256 哈希结果分入 100 个桶。50% 覆盖编号 0 到 49。演练里桶 49 的用户去重成 8 条，桶 50 的用户保留重复项并按上限导出 10 条。 [开关评估器](../../config-center-server/src/main/java/com/example/configcenter/service/FeatureEvaluator.java) · [客户端去重与上限](../../config-center-client/src/main/java/com/example/democlient/RecordExporter.java)
+
+**撤回后怎样追查原因？** 回滚用第 1 版快照创建第 4 版，历史保留操作和回滚原因。`flag-history.json` 可以看到四版开关。三名用户都重新导出 10 条，`config-history.json` 仍显示导出上限来自配置第 3 版。 [开关回滚](../../config-center-server/src/main/java/com/example/configcenter/service/FeatureFlagService.java) · [证据位置](#下载灰度去重与撤回演示)
+
 ## 开始前
 
 先按 README 检查 JDK 17、构建两个 JAR，再确认终端能运行 Python 3.11 或更新版本。现场在仓库根目录执行下面的命令。脚本启动一个本机 H2 空库和一个导出进程，自动验证各步输出，结束后关闭进程。 [从构建到首次演示](../../README.md#prerequisites-and-build)

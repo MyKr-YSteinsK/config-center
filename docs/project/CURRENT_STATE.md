@@ -1,5 +1,9 @@
 # 当前状态
 
+## Config-Plan136 · 2026-12-07
+
+审查基线 `4079c12635a70fc5042436675bcf14980cb25fa3`。面试页补充写入回执、配置订阅与文件交付、灰度撤回三条简历表述和六道追问。逐项审查实际实现入口，复核 Plan135 CI 合集中的原回执与前后 SQL 快照、三批导出对照、12 批灰度结果与回滚原因。离线清单核对及页面和源码链接检查通过。 [简历亮点与源码入口](INTERVIEW.md#简历亮点与面试追问) · [取证所用 CI](https://github.com/MyKr-YSteinsK/config-center/actions/runs/47806875270)
+
 ## Config-Plan135 · 2026-12-07
 
 审查基线 `b09a845bec789992d9d7c9a97604b62f7e3744ec`。CI 的 `interview-evidence` 在三条演示路径通过后，从同一次运行读取各自产物，核对源码提交和共用 JAR 的 SHA-256，再上传 `config-center-interview-demos`。合集包含三个场景、根 README、离线核对脚本和 `manifest.json`，清单列出其余 19 个文件的指纹。 [合集入口](INTERVIEW.md#面试演示索引)
