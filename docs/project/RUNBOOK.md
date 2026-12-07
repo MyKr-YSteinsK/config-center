@@ -23,7 +23,7 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 | 只验证服务端 | `.\mvnw.cmd -q -B -pl config-center-server test` |
 | 只验证客户端 | `.\mvnw.cmd -q -B -pl config-center-client test` |
 | 验证持久层 | 启动独立 `config_center_it` 后运行 `.\mvnw.cmd -q -B -Pmysql-it verify`，结果在服务端 `target/failsafe-reports/` |
-| 验证候选提交的远端环境 | [Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) 以 SHA 核对同一次运行的十七项作业 |
+| 验证候选提交的远端环境 | [Actions CI](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) 以 SHA 核对同一次运行的十八项作业 |
 
 ### 查看 GitHub CI
 
@@ -37,6 +37,7 @@ java -jar config-center-server/target/config-center-server-1.0.0.jar --spring.pr
 | `export-and-history` | 环境隔离、开关、回执、面试流程与 Chromium 历史页 | `flag-rollout-demo`、`export-cli-logs`、`config-history-browser` |
 | `export-recovery` | 导出配置切换、读失败后的重试与恢复 | `export-recovery-logs` |
 | `export-files-and-receipts` | 开关断线、跨环境回执与回滚、JSONL 文件成功与失败路径 | `export-files-and-receipts-logs` |
+| `interview-evidence` | 三项演示都通过后，从同一次 CI 下载并核对提交和文件指纹 | `config-center-interview-demos` |
 | `mysql-integration` | 六组 MySQL 迁移、持久化、一致性和回执用例 | `mysql-failsafe-reports`、`mysql-integration-reports` |
 | `mysql-write-reply` | 配置保存丢回复、原编号重放，以及前后 SQL 对照 | `write-reply-demo` |
 | `mysql-restart` | 同库重启后 CLI 续订，以及原编号回执与导出 | `mysql-restart-reports` |

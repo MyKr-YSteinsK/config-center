@@ -4,13 +4,15 @@
 
 ## 面试演示索引
 
-先选一个想讲的场景。登录 GitHub，在同一次成功的 CI 运行页下找到 **Artifacts**，下载表里的包。每份材料都可以解压后用文本编辑器查看。先打开包里的 `README.md`，再按表核对实际文件。`build.json` 可用来确认三份材料对应同一个源码提交。 [查看 GitHub Actions](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml)
+登录 GitHub，在成功的 CI 运行页下找到 **Artifacts**，下载 `config-center-interview-demos`。解压后打开根目录的 `README.md`，按表选择想讲的场景。每个目录也可以在同一运行页单独下载。用文本编辑器即可查看材料。 [查看 GitHub Actions](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml)
 
-| 面试问题 | 下载名称 | 先看什么 |
+| 面试问题 | 包内目录 | 先看什么 |
 | --- | --- | --- |
 | 文件导到一半中断，之前交付的结果怎么办 | `export-recovery-demo` | 对照旧文件每批 2 条、恢复后每批 3 条。 [讲解顺序](#下载演示材料) |
 | 已经保存但没收到回信，重试会写第二次吗 | `write-reply-demo` | 对照旧回执返回第 4 版、MySQL 当前仍是第 5 版。 [讲解顺序](#下载保存断线与原回执演示) |
 | 怎样分批开放一个功能并撤回 | `flag-rollout-demo` | 对照名单用户的输出、两个相邻分桶以及撤回后的历史。 [讲解顺序](#下载灰度去重与撤回演示) |
+
+想离线确认材料是否完整，可在解压目录运行 `python -B verify.py`，需要 Python 3.11 或更新版本。它会指出缺失或改动的文件，并检查三个场景的提交和 JAR 指纹。完整提交可从 `manifest.json` 对照 GitHub 上的 CI。
 
 ## 开始前
 

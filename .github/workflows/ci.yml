@@ -393,6 +393,47 @@ jobs:
             target/export-file-recovery-*/output/*.jsonl
           if-no-files-found: ignore
 
+  interview-evidence:
+    needs: [export-and-history, export-files-and-receipts, mysql-write-reply]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Download export recovery evidence
+        uses: actions/download-artifact@v8
+        with:
+          name: export-recovery-demo
+          path: target/interview-inputs/export-recovery-demo
+
+      - name: Download lost write reply evidence
+        uses: actions/download-artifact@v8
+        with:
+          name: write-reply-demo
+          path: target/interview-inputs/write-reply-demo
+
+      - name: Download flag rollout evidence
+        uses: actions/download-artifact@v8
+        with:
+          name: flag-rollout-demo
+          path: target/interview-inputs/flag-rollout-demo
+
+      - name: Verify the bundle checks, then assemble this run's interview evidence
+        shell: bash
+        run: |
+          python3 -B config-center-server/src/test/fixtures/test_interview_evidence.py
+          python3 -B config-center-server/src/test/fixtures/bundle_interview_evidence.py \
+            --source target/interview-inputs --output target/config-center-interview-demos --commit "$GITHUB_SHA"
+          python3 -B target/config-center-interview-demos/verify.py --commit "$GITHUB_SHA"
+
+      - name: Upload the combined interview bundle
+        uses: actions/upload-artifact@v6
+        with:
+          name: config-center-interview-demos
+          path: target/config-center-interview-demos/
+          if-no-files-found: error
+
   mysql-integration:
     runs-on: ubuntu-latest
     env: &mysql-it-env
