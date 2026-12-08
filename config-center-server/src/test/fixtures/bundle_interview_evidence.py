@@ -28,7 +28,7 @@ BUNDLE_README = """# config-center 面试演示合集
 python -B verify.py
 ```
 
-如果系统用 `python3` 启动 Python，就用它替换 `python`。工具会为文件核对和四个场景打印 `PASS`。核对指定 CI 运行时，可在命令末尾加 `--commit` 和该次运行的完整提交 SHA。
+如果系统用 `python3` 启动 Python，就用它替换 `python`。文件核对通过后，工具会列出四个场景各自的 `PASS` 或 `FAIL`，并汇总结果。每个失败场景会点名首个错配。核对指定 CI 运行时，可在命令末尾加 `--commit` 和该次运行的完整提交 SHA。
 
 | 工具提示 | 下一步 |
 | --- | --- |

@@ -15,7 +15,7 @@
 | 分批开放与撤回 | `flag-rollout-demo/rollout-results.jsonl` | 查看名单用户、桶 49 和桶 50 的输出，再用 `flag-history.json` 找到撤回记录。 [讲解顺序](#下载灰度去重与撤回演示) |
 | 部分进程被限流 | `watch-restart-demo/recovery.log` | 找到两次 429，用 `result.json` 看哪两个进程重启，再打开 `exports/` 下的五份结果。 [讲解顺序](#演示限流恢复后的五份导出) |
 
-工具会打印文件指纹检查和四个场景的 `PASS`。核对指定运行时，可给命令加 `--commit` 和 GitHub 运行页上的完整提交 SHA，包内提交见 `manifest.json`。
+文件指纹和构建来源通过后，工具会逐项显示四个场景的 `PASS` 或 `FAIL`，并汇总通过和失败的数量。每个失败场景会点名首个错配。出现任何失败时，命令返回退出码 1。核对指定运行时，可给命令加 `--commit` 和 GitHub 运行页上的完整提交 SHA，包内提交见 `manifest.json`。
 
 | 遇到的情况 | 去哪里查 |
 | --- | --- |

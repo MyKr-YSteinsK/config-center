@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import sys
 
 
 RECOVERY_DEMO = "export-recovery-demo"
@@ -402,7 +403,7 @@ def verify_watch_traces(directory, report):
             raise ValueError(f"Unexpected extra 429 records in {name}.")
 
 
-def verify(directory, expected_commit=None):
+def verify_integrity(directory, expected_commit=None):
     manifest = read_object(directory, "manifest.json")
     commit = hex_value(manifest.get("sourceCommit"), 40, "source commit in manifest.json")
     if expected_commit is not None and commit != hex_value(expected_commit, 40, "expected source commit"):
@@ -420,12 +421,34 @@ def verify(directory, expected_commit=None):
     for name, digest in checksums.items():
         if digest != recorded[name]:
             raise ValueError(f"Checksum mismatch for {name}.")
-    verify_export_recovery(directory, checksums)
-    verify_write_reply(directory)
-    verify_flag_rollout(directory)
+    return commit, checksums
+
+
+def verify_watch_restart(directory):
     report = read_object(directory, f"{WATCH_DEMO}/result.json")
     verify_watch_exports(directory, report)
     verify_watch_traces(directory, report)
+
+
+def demo_results(directory, checksums):
+    for name, check, args in (
+            (RECOVERY_DEMO, verify_export_recovery, (directory, checksums)),
+            (REPLY_DEMO, verify_write_reply, (directory,)),
+            (FLAG_DEMO, verify_flag_rollout, (directory,)),
+            (WATCH_DEMO, verify_watch_restart, (directory,))):
+        try:
+            check(*args)
+        except (OSError, ValueError) as error:
+            yield name, error
+        else:
+            yield name, None
+
+
+def verify(directory, expected_commit=None):
+    commit, checksums = verify_integrity(directory, expected_commit)
+    for _, error in demo_results(directory, checksums):
+        if error is not None:
+            raise error
     return commit
 
 
@@ -436,19 +459,30 @@ def main():
     parser.add_argument("--commit", help="optional full commit SHA from the CI run")
     args = parser.parse_args()
     try:
-        commit = verify(args.directory, args.commit)
+        commit, checksums = verify_integrity(args.directory, args.commit)
     except (OSError, ValueError) as error:
         raise SystemExit(f"Verification failed. {error}") from None
-    has_delivery = (args.directory / DELIVERY_FILE).is_file()
-    names = BUNDLE_FILES if has_delivery else LEGACY_BUNDLE_FILES
-    print(f"PASS: {len(DEMOS)} demos, {len(names)} file checksums, one build at {commit}.")
-    print("PASS: the previous version 1 export has 2 IDs per batch; the recovered version 2 export has 3.")
-    if has_delivery:
-        print("PASS: both interruptions kept the previous file; the retry published the recovered file.")
-    print("PASS: the replay returned version 4; MySQL retained version 5, five history rows, and two receipts.")
-    print("PASS: all 12 rollout results match the allowlist, the 49/50 boundary, and the rollback.")
-    print("PASS: five Watch exports use version 3 and preserve 30, 30, and 7 IDs; both 429 traces match.")
+    results = list(demo_results(args.directory, checksums))
+    failed = sum(error is not None for _, error in results)
+    integrity = f"{len(checksums)} file checksums, one build at {commit}."
+    summary = integrity if failed else f"{len(results)} demos, {integrity}"
+    print(f"PASS: {summary}", flush=True)
+    details = {
+        RECOVERY_DEMO: "The previous version 1 export has 2 IDs per batch and the recovered version 2 export has 3.",
+        REPLY_DEMO: "The replay returned version 4. MySQL retained version 5, five history rows, and two receipts.",
+        FLAG_DEMO: "All 12 rollout results match the allowlist, the 49/50 boundary, and the rollback.",
+        WATCH_DEMO: "Five exports use version 3 and preserve 30, 30, and 7 IDs. Both 429 traces match.",
+    }
+    if DELIVERY_FILE in checksums:
+        details[RECOVERY_DEMO] += " The delivery records show that both interruptions kept the previous file."
+    for name, error in results:
+        if error is None:
+            print(f"PASS: {name}. {details[name]}", flush=True)
+        else:
+            print(f"FAIL: {name}. {error}", file=sys.stderr, flush=True)
+    print(f"Demos checked: {len(results)}. Passed: {len(results) - failed}. Failed: {failed}.", flush=True)
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

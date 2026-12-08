@@ -166,6 +166,41 @@ class InterviewEvidenceTest(unittest.TestCase):
                                 cwd=self.parent, capture_output=True, text=True, timeout=15, check=True)
         self.assertIn(f"one build at {COMMIT}", result.stdout)
         self.assertIn("both interruptions kept the previous file", result.stdout)
+        self.assertIn("Demos checked: 4. Passed: 4. Failed: 0.", result.stdout)
+
+    def test_cli_reports_two_content_failures_and_two_passes(self):
+        assemble(self.source, self.bundle, COMMIT)
+        recovered = self.bundle / RECOVERY_DEMO / "recovered-results.jsonl"
+        rows = [json.loads(line) for line in recovered.read_text(encoding="utf-8").splitlines()]
+        rows[0]["version"] = 1
+        self.write_lines(recovered, rows)
+        flag = self.bundle / FLAG_DEMO / "flag-history.json"
+        history = json.loads(flag.read_text(encoding="utf-8"))
+        history["history"][0]["reason"] = "rollback-to=2, wrong target"
+        flag.write_text(json.dumps(history), encoding="utf-8")
+        self.refresh_manifest()
+
+        run = subprocess.run([sys.executable, "-B", "verify.py"], cwd=self.bundle, encoding="utf-8",
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        entries = [line for line in run.stdout.splitlines() if line.startswith(("PASS:", "FAIL:"))]
+        self.assertEqual(len(entries), 5, run.stdout)
+        for line, expected in zip(entries, (
+                "PASS: 32 file checksums", f"FAIL: {RECOVERY_DEMO}. Version mismatch",
+                f"PASS: {REPLY_DEMO}.", f"FAIL: {FLAG_DEMO}. Expected version 4 to roll back", f"PASS: {WATCH_DEMO}.")):
+            self.assertTrue(line.startswith(expected), line)
+        self.assertIn("Demos checked: 4. Passed: 2. Failed: 2.", run.stdout)
+
+    def test_cli_reports_only_integrity_error_when_a_file_changed(self):
+        assemble(self.source, self.bundle, COMMIT)
+        file = f"{WATCH_DEMO}/recovery.log"
+        with (self.bundle / file).open("ab") as output:
+            output.write(b"\n")
+        run = subprocess.run([sys.executable, "-B", "verify.py"], cwd=self.bundle, encoding="utf-8",
+                             capture_output=True, timeout=15)
+        self.assertEqual(run.returncode, 1, run)
+        self.assertEqual(run.stdout, "")
+        self.assertEqual(run.stderr.strip(), f"Verification failed. Checksum mismatch for {file}.")
 
     def test_missing_file_names_the_demo(self):
         assemble(self.source, self.bundle, COMMIT)

@@ -12,7 +12,7 @@
 python -B verify.py
 ```
 
-The tool prints `PASS` for the file checks and each demo. If it reports a failure, use the file, line, or stage it names. [Demo guide and troubleshooting in Chinese](docs/project/INTERVIEW.md#面试演示索引)
+After the file checks pass, the tool lists `PASS` or `FAIL` for each demo and totals the results. Use the file, line, or stage named in a failure to find the first mismatch in that demo. [Demo guide and troubleshooting in Chinese](docs/project/INTERVIEW.md#面试演示索引)
 
 ## Prerequisites and build
 
