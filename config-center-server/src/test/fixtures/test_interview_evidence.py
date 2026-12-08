@@ -1,5 +1,6 @@
 """Regression checks for the portable interview bundle."""
 
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -9,7 +10,8 @@ import unittest
 
 from bundle_interview_evidence import assemble
 from verify_interview_evidence import (
-    DEMO_FILES, DEMOS, FLAG_DEMO, REPLY_DEMO, WATCH_DEMO, WATCH_EXPORTS, file_checksums, verify,
+    DELIVERY_FILE, DEMO_FILES, DEMOS, FLAG_DEMO, RECOVERY_DEMO, REPLY_DEMO, WATCH_DEMO, WATCH_EXPORTS,
+    file_checksums, verify,
 )
 
 
@@ -31,6 +33,7 @@ class InterviewEvidenceTest(unittest.TestCase):
             file.write_text("fixture data\n", encoding="utf-8")
         for demo in DEMOS:
             self.write_build(self.source, demo, COMMIT)
+        self.write_export_recovery_demo()
         self.write_reply_demo()
         self.write_flag_demo()
         watch = self.source / WATCH_DEMO
@@ -55,6 +58,30 @@ class InterviewEvidenceTest(unittest.TestCase):
 
     def write_lines(self, path, rows):
         path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    def write_export_recovery_demo(self):
+        demo = self.source / RECOVERY_DEMO
+        users = ("retry-first", "retry-second", "retry-third")
+        batches = (["中文", "b", "a"], ["é", "tail", "next"], ["最后", "end", "finish"])
+        self.write_lines(demo / "input.jsonl", [{"userId": user, "ids": [ids[0], *ids]}
+                                                for user, ids in zip(users, batches)])
+        decision = {"enabled": True, "bucket": -1, "decision": "allowlist 命中"}
+        previous, recovered = demo / "previous-results.jsonl", demo / "recovered-results.jsonl"
+        self.write_lines(previous, [{"version": 1, "ids": ids[:2], "deduplication": decision} for ids in batches])
+        self.write_lines(recovered, [{"version": 2, "ids": ids, "deduplication": decision} for ids in batches])
+        old_sha, new_sha = (hashlib.sha256(path.read_bytes()).hexdigest() for path in (previous, recovered))
+        delivery = {"startup-refused": {"exitCode": 1, "generatedBatches": 0, "destinationSha256": old_sha},
+                    "partial-503": {"exitCode": 1, "generatedBatches": 1, "secondBatchSha256": old_sha,
+                                    "destinationSha256": old_sha},
+                    "retry": {"exitCode": 0, "publishedBatches": 3, "initialConfigStatus": 304,
+                              "destinationSha256": new_sha}}
+        (self.source / DELIVERY_FILE).write_text(json.dumps(delivery), encoding="utf-8")
+        scope = {"app": "fixture", "env": "dev", "key": "smoke.config"}
+        history = {"current": {**scope, "version": 2, "value": "3"},
+                   "history": [{**scope, "version": v, "value": value, "action": "UPSERT"}
+                               for v, value in ((2, "3"), (1, "2"))],
+                   "watch": {"changed": True, "latestVersion": 2}}
+        (demo / "config-history.json").write_text(json.dumps(history), encoding="utf-8")
 
     def write_reply_demo(self):
         demo = self.source / REPLY_DEMO
@@ -138,6 +165,7 @@ class InterviewEvidenceTest(unittest.TestCase):
         result = subprocess.run([sys.executable, "-B", str(self.bundle / "verify.py"), "--commit", COMMIT],
                                 cwd=self.parent, capture_output=True, text=True, timeout=15, check=True)
         self.assertIn(f"one build at {COMMIT}", result.stdout)
+        self.assertIn("both interruptions kept the previous file", result.stdout)
 
     def test_missing_file_names_the_demo(self):
         assemble(self.source, self.bundle, COMMIT)
@@ -281,6 +309,59 @@ class InterviewEvidenceTest(unittest.TestCase):
         path.write_text(json.dumps(report), encoding="utf-8")
         self.refresh_manifest()
         with self.assertRaisesRegex(ValueError, rf"Expected version 4 to roll back to version 1 in {name}"):
+            verify(self.bundle)
+
+
+    def test_rehashed_recovery_output_mismatches(self):
+        assemble(self.source, self.bundle, COMMIT)
+        for filename, field, value, message in (
+                ("previous-results.jsonl", "version", 2, "Version mismatch"),
+                ("recovered-results.jsonl", "ids", ["tail", "é", "next"], "ID mismatch"),
+                ("recovered-results.jsonl", "ids", ["é", "tail"], "ID count mismatch")):
+            with self.subTest(filename=filename, field=field, value=value):
+                name = f"{RECOVERY_DEMO}/{filename}"
+                path = self.bundle / name
+                original = path.read_bytes()
+                rows = [json.loads(line) for line in original.splitlines()]
+                rows[1][field] = value
+                self.write_lines(path, rows)
+                self.refresh_manifest()
+                with self.assertRaisesRegex(ValueError, rf"{message} in {name}, line 2"):
+                    verify(self.bundle)
+                path.write_bytes(original)
+
+    def test_rehashed_delivery_mismatch_names_the_interruption_or_retry(self):
+        assemble(self.source, self.bundle, COMMIT)
+        path = self.bundle / DELIVERY_FILE
+        original = path.read_bytes()
+        for stage, field, value in (("startup-refused", "destinationSha256", "0" * 64),
+                                    ("partial-503", "secondBatchSha256", "0" * 64),
+                                    ("partial-503", "destinationSha256", "0" * 64),
+                                    ("retry", "publishedBatches", 1),
+                                    ("retry", "destinationSha256", "0" * 64)):
+            with self.subTest(stage=stage, field=field):
+                report = json.loads(original)
+                report[stage][field] = value
+                path.write_text(json.dumps(report), encoding="utf-8")
+                self.refresh_manifest()
+                with self.assertRaisesRegex(ValueError, rf"Delivery evidence mismatch for {stage}/{field}"):
+                    verify(self.bundle)
+
+    def test_rehashed_recovery_history_must_match_the_two_saves(self):
+        assemble(self.source, self.bundle, COMMIT)
+        name = f"{RECOVERY_DEMO}/config-history.json"
+        path = self.bundle / name
+        state = json.loads(path.read_text(encoding="utf-8"))
+        state["history"].insert(0, state["history"][0])
+        path.write_text(json.dumps(state), encoding="utf-8")
+        self.refresh_manifest()
+        with self.assertRaisesRegex(ValueError, rf"Expected two saves.*{name}/history"):
+            verify(self.bundle)
+
+    def test_missing_current_delivery_evidence_is_rejected(self):
+        assemble(self.source, self.bundle, COMMIT)
+        (self.bundle / DELIVERY_FILE).unlink()
+        with self.assertRaisesRegex(ValueError, rf"Missing file {DELIVERY_FILE}"):
             verify(self.bundle)
 
 

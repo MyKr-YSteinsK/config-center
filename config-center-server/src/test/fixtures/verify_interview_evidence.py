@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 
 
+RECOVERY_DEMO = "export-recovery-demo"
+DELIVERY_FILE = f"{RECOVERY_DEMO}/delivery.json"
 REPLY_DEMO = "write-reply-demo"
 FLAG_DEMO = "flag-rollout-demo"
 FLAG_NAME = "export.deduplicate"
@@ -19,7 +21,8 @@ WATCH_RECOVERY_LINE = re.compile(
     r"failure=HTTP_429_TOO_MANY_REQUESTS, traceId=([a-f0-9]{32}), failureStage=watch-refresh"
 )
 DEMOS = {
-    "export-recovery-demo": ("input.jsonl", "previous-results.jsonl", "recovered-results.jsonl", "config-history.json"),
+    RECOVERY_DEMO: ("input.jsonl", "previous-results.jsonl", "recovered-results.jsonl", "config-history.json",
+                    "delivery.json"),
     REPLY_DEMO: ("requests.json", "http.json", "mysql.json"),
     FLAG_DEMO: ("input.jsonl", "rollout-results.jsonl", "flag-history.json", "config-history.json"),
     WATCH_DEMO: ("input.jsonl", "requests.json", "result.json", "watch-arrivals.json", "recovery.log",
@@ -27,6 +30,7 @@ DEMOS = {
 }
 DEMO_FILES = tuple(f"{demo}/{name}" for demo, names in DEMOS.items() for name in ("README.md", "build.json", *names))
 BUNDLE_FILES = ("README.md", "verify.py", *DEMO_FILES)
+LEGACY_BUNDLE_FILES = tuple(name for name in BUNDLE_FILES if name != DELIVERY_FILE)
 
 
 def required_file(directory, name):
@@ -82,9 +86,9 @@ def demo_jar_hashes(directory, expected_commit):
     return hashes
 
 
-def file_checksums(directory):
+def file_checksums(directory, names=BUNDLE_FILES):
     sums = {}
-    for name in BUNDLE_FILES:
+    for name in names:
         with required_file(directory, name).open("rb") as contents:
             sums[name] = hashlib.file_digest(contents, "sha256").hexdigest()
     return sums
@@ -179,6 +183,86 @@ def read_json_lines(directory, name):
                 yield json.loads(line.decode("utf-8"))
             except (ValueError, RecursionError) as error:
                 raise ValueError(f"Invalid JSONL in {name}, line {number}.") from error
+
+
+def verify_export_rows(directory, name, version, expected):
+    rows = list(read_json_lines(directory, name))
+    if len(rows) != len(expected):
+        raise ValueError(f"Batch count mismatch in {name}. Expected {len(expected)}, found {len(rows)}.")
+    for number, (row, ids) in enumerate(zip(rows, expected), start=1):
+        location = f"{name}, line {number}"
+        if not isinstance(row, dict):
+            raise ValueError(f"Expected an export result object in {location}.")
+        actual_version = row.get("version")
+        if type(actual_version) is not int or actual_version != version:
+            raise ValueError(f"Version mismatch in {location}. Expected {version}, found {actual_version!r}.")
+        actual = row.get("ids")
+        if not isinstance(actual, list):
+            raise ValueError(f"Expected an IDs array in {location}.")
+        if len(actual) != len(ids):
+            raise ValueError(f"ID count mismatch in {location}. Expected {len(ids)}, found {len(actual)}.")
+        for index, (received, wanted) in enumerate(zip(actual, ids), start=1):
+            if received != wanted:
+                raise ValueError(f"ID mismatch in {location}, position {index}.")
+    return rows
+
+
+def verify_export_recovery(directory, checksums):
+    input_name = f"{RECOVERY_DEMO}/input.jsonl"
+    batches = list(read_json_lines(directory, input_name))
+    users = ("retry-first", "retry-second", "retry-third")
+    if len(batches) != len(users):
+        raise ValueError(f"Expected three batches in {input_name}.")
+    deduplicated = []
+    for number, (row, user) in enumerate(zip(batches, users), start=1):
+        ids = row.get("ids") if isinstance(row, dict) else None
+        if (not isinstance(ids, list) or len(ids) != 4 or any(not isinstance(item, str) for item in ids)
+                or ids[0] != ids[1] or len(set(ids)) != 3 or row.get("userId") != user):
+            raise ValueError(f"Unexpected input batch for {user} in {input_name}, line {number}.")
+        deduplicated.append(list(dict.fromkeys(ids)))
+
+    history_name = f"{RECOVERY_DEMO}/config-history.json"
+    report = read_object(directory, history_name)
+    current = object_at(report, history_name, "current")
+    if (current.get("key"), current.get("version"), current.get("value")) != ("smoke.config", 2, "3"):
+        raise ValueError(f"Expected the current export limit 3 at version 2 in {history_name}.")
+    history = report.get("history")
+    if (not isinstance(history, list) or any(not isinstance(row, dict) for row in history)
+            or [(row.get("version"), row.get("value"), row.get("action")) for row in history] !=
+            [(2, "3", "UPSERT"), (1, "2", "UPSERT")]):
+        raise ValueError(f"Expected two saves with limits 3 and 2 in {history_name}/history.")
+    for field in ("app", "env", "key"):
+        if not isinstance(current.get(field), str) or not current[field] or any(
+                row.get(field) != current[field] for row in history):
+            raise ValueError(f"Configuration {field} differs between current and history in {history_name}.")
+    if report.get("watch") != {"changed": True, "latestVersion": 2}:
+        raise ValueError(f"Expected Watch revision 2 in {history_name}.")
+
+    previous = f"{RECOVERY_DEMO}/previous-results.jsonl"
+    recovered = f"{RECOVERY_DEMO}/recovered-results.jsonl"
+    decision = {"enabled": True, "bucket": -1, "decision": "allowlist 命中"}
+    for name, config in ((previous, history[1]), (recovered, current)):
+        expected = [ids[:int(config["value"])] for ids in deduplicated]
+        rows = verify_export_rows(directory, name, config["version"], expected)
+        for number, row in enumerate(rows, start=1):
+            if row.get("deduplication") != decision:
+                raise ValueError(f"Deduplication decision mismatch in {name}, line {number}.")
+
+    if DELIVERY_FILE not in checksums:
+        return
+    delivery = read_object(directory, DELIVERY_FILE)
+    old_sha = checksums[previous]
+    for stage, expected in (
+            ("startup-refused", {"exitCode": 1, "generatedBatches": 0, "destinationSha256": old_sha}),
+            ("partial-503", {"exitCode": 1, "generatedBatches": 1, "secondBatchSha256": old_sha,
+                             "destinationSha256": old_sha}),
+            ("retry", {"exitCode": 0, "publishedBatches": len(batches), "initialConfigStatus": 304,
+                       "destinationSha256": checksums[recovered]})):
+        observed = object_at(delivery, DELIVERY_FILE, stage)
+        for field, value in expected.items():
+            actual = observed.get(field)
+            if type(actual) is not type(value) or actual != value:
+                raise ValueError(f"Delivery evidence mismatch for {stage}/{field} in {DELIVERY_FILE}.")
 
 
 def verify_flag_history(directory):
@@ -278,25 +362,7 @@ def verify_watch_exports(directory, report):
             raise ValueError(f"Expected {size} string IDs in {source}, line {number}.")
     expected = [batch[:30] for batch in batches]
     for output in WATCH_EXPORTS.values():
-        name = f"{WATCH_DEMO}/{output}"
-        rows = list(read_json_lines(directory, name))
-        if len(rows) != len(expected):
-            raise ValueError(f"Batch count mismatch in {name}. Expected {len(expected)}, found {len(rows)}.")
-        for number, (row, ids) in enumerate(zip(rows, expected), start=1):
-            location = f"{name}, line {number}"
-            if not isinstance(row, dict):
-                raise ValueError(f"Expected an export result object in {location}.")
-            version = row.get("version")
-            if type(version) is not int or version != 3:
-                raise ValueError(f"Version mismatch in {location}. Expected 3, found {version!r}.")
-            actual = row.get("ids")
-            if not isinstance(actual, list):
-                raise ValueError(f"Expected an IDs array in {location}.")
-            if len(actual) != len(ids):
-                raise ValueError(f"ID count mismatch in {location}. Expected {len(ids)}, found {len(actual)}.")
-            for index, (received, wanted) in enumerate(zip(actual, ids), start=1):
-                if received != wanted:
-                    raise ValueError(f"ID mismatch in {location}, position {index}.")
+        verify_export_rows(directory, f"{WATCH_DEMO}/{output}", 3, expected)
     summary = report.get("export")
     if not isinstance(summary, dict) or summary.get("files") != WATCH_EXPORTS or summary.get("input") != "input.jsonl":
         raise ValueError(f"Export paths mismatch in {WATCH_DEMO}/result.json.")
@@ -345,11 +411,16 @@ def verify(directory, expected_commit=None):
         raise ValueError("JAR fingerprints do not match manifest.json.")
 
     recorded = manifest.get("files")
-    if not isinstance(recorded, dict) or set(recorded) != set(BUNDLE_FILES):
+    names = BUNDLE_FILES
+    if isinstance(recorded, dict) and set(recorded) == set(LEGACY_BUNDLE_FILES) and not (directory / DELIVERY_FILE).exists():
+        names = LEGACY_BUNDLE_FILES
+    if not isinstance(recorded, dict) or set(recorded) != set(names):
         raise ValueError("The file list in manifest.json does not match the expected bundle.")
-    for name, digest in file_checksums(directory).items():
+    checksums = file_checksums(directory, names)
+    for name, digest in checksums.items():
         if digest != recorded[name]:
             raise ValueError(f"Checksum mismatch for {name}.")
+    verify_export_recovery(directory, checksums)
     verify_write_reply(directory)
     verify_flag_rollout(directory)
     report = read_object(directory, f"{WATCH_DEMO}/result.json")
@@ -368,7 +439,12 @@ def main():
         commit = verify(args.directory, args.commit)
     except (OSError, ValueError) as error:
         raise SystemExit(f"Verification failed. {error}") from None
-    print(f"PASS: {len(DEMOS)} demos, {len(BUNDLE_FILES)} file checksums, one build at {commit}.")
+    has_delivery = (args.directory / DELIVERY_FILE).is_file()
+    names = BUNDLE_FILES if has_delivery else LEGACY_BUNDLE_FILES
+    print(f"PASS: {len(DEMOS)} demos, {len(names)} file checksums, one build at {commit}.")
+    print("PASS: the previous version 1 export has 2 IDs per batch; the recovered version 2 export has 3.")
+    if has_delivery:
+        print("PASS: both interruptions kept the previous file; the retry published the recovered file.")
     print("PASS: the replay returned version 4; MySQL retained version 5, five history rows, and two receipts.")
     print("PASS: all 12 rollout results match the allowlist, the 49/50 boundary, and the rollback.")
     print("PASS: five Watch exports use version 3 and preserve 30, 30, and 7 IDs; both 429 traces match.")

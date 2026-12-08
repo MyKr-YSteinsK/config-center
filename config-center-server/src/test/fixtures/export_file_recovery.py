@@ -19,6 +19,7 @@ from standalone_cli import (
     write_config,
 )
 from write_outcome import CONFIGS, JAR, ROOT, request
+from write_receipt_restore import write_json
 
 
 WRAPPER = ROOT / "config-center-client/scripts/export_jsonl.py"
@@ -56,7 +57,7 @@ def run_export(args, run, env, stage, exit_code, *, batches="3 succeeded, 0 retu
     assert process.stderr.decode("utf-8").splitlines()[-1:] == [summary], (stage, console)
     assert log.splitlines()[-1:] == [summary], (stage, diagnostics)
     print(f"{stage}: exit {exit_code}. {summary}", flush=True)
-    return log
+    return log, process.returncode
 
 
 def exercise(java, jar, run, env, port):
@@ -131,8 +132,9 @@ def exercise(java, jar, run, env, port):
         unavailable.bind(("127.0.0.1", 0))
         listen_port = unavailable.getsockname()[1]
         args = [*wrapper, *client_command(java, jar, listen_port), *settings]
-        startup = run_export(args, run, env, "startup", 1)
-    assert not cache.exists() and not captured_results(startup), run
+        startup, startup_exit = run_export(args, run, env, "startup", 1)
+    startup_rows = captured_results(startup)
+    assert not cache.exists() and not startup_rows, run
     assert "Export status: waiting for a confirmed configuration from the server." in startup, run
     assert "ConnectException" in startup, run
     assert ("Watch ended: reason=recovery-budget-exhausted, observedRevision=unknown, "
@@ -141,7 +143,8 @@ def exercise(java, jar, run, env, port):
     assert "lastRequestFailure=Network request failed after 3 attempts (ConnectException)" in startup_end, run
     assert "WARN: Watch recovery pending (initial fetch):" in startup, run
     assert "WARN: Watch recovery pending (watch poll):" in startup, run
-    assert output.read_bytes() == previous and list(output.parent.iterdir()) == [output], output
+    after_startup = output.read_bytes()
+    assert after_startup == previous and list(output.parent.iterdir()) == [output], output
     print(f"Startup: connection refused; exit 1, zero generated rows, previous SHA-256 {previous_hash}.", flush=True)
 
     second_batch = threading.Event()
@@ -167,12 +170,13 @@ def exercise(java, jar, run, env, port):
     with read_proxy(port, handler=InterruptedExport, listen_port=listen_port) as proxy:
         proxy.block_reads.set()
         try:
-            partial = run_export(args, run, env, "partial", 1)
+            partial, partial_exit = run_export(args, run, env, "partial", 1)
         finally:
             proxy.block_reads.clear()
             release_second_batch.set()
         assert visible_at_second_batch == [previous], run
-        assert captured_results(partial) == current_results[:1], run
+        partial_rows = captured_results(partial)
+        assert partial_rows == current_results[:1], run
         warnings = [line for line in partial.splitlines() if line.startswith("WARN: Watch recovery pending (watch poll):")]
         assert len(warnings) == 2, (warnings, run)
         request_failure, breaker_pause = warnings
@@ -186,7 +190,8 @@ def exercise(java, jar, run, env, port):
         initial_list = next(read for read in proxy.reads if read[0] == CONFIGS)
         assert initial_list[2:] == (None, 200), proxy.reads
         assert sum(path == WATCH and status == 503 for path, _, _, status in proxy.reads) == 3, proxy.reads
-        assert output.read_bytes() == previous and list(output.parent.iterdir()) == [output], output
+        after_partial = output.read_bytes()
+        assert after_partial == previous and list(output.parent.iterdir()) == [output], output
         cached_tag = cached_etag(cache, versions[0])
         cached = cache.read_bytes()
         wait_until(lambda: pending_waiters(port) == 0, 8, "interrupted export Watch to release")
@@ -197,7 +202,7 @@ def exercise(java, jar, run, env, port):
         health = request(listen_port, "GET", "/actuator/health")
         assert health.status == 200 and health.body["status"] == "UP", health
         start = len(proxy.reads)
-        recovered = run_export(args, run, env, "retry", 0)
+        recovered, retry_exit = run_export(args, run, env, "retry", 0)
         reads = proxy.reads[start:]
         first_list = next(read for read in reads if read[0] == CONFIGS)
         assert first_list[2:] == (cached_tag, 304) and cache.read_bytes() == cached, reads
@@ -205,7 +210,8 @@ def exercise(java, jar, run, env, port):
         evaluations = [(query["userId"], status) for path, query, _, status in reads if path == EVALUATE]
         assert evaluations == [([user], 200) for user in USERS], evaluations
         published = output.read_bytes()
-        assert [json.loads(row) for row in published.splitlines()] == current_results, output
+        published_rows = [json.loads(row) for row in published.splitlines()]
+        assert published_rows == current_results, output
         assert source.read_bytes() == input_bytes and list(output.parent.iterdir()) == [output], run
         assert request(port, "GET", history_route).expect() == flags
         current, history, watch = check_state(port, "After retry", saved, revision=2, versions=versions)
@@ -213,9 +219,16 @@ def exercise(java, jar, run, env, port):
         assert [row["reason"] for row in history] == [update_reason, initial_reason], history
         wait_until(lambda: pending_waiters(port) == 0, 8, "retried export Watch to release")
         print("Retry: identical command, initial HTTP 304, exit 0, all three v2 rows in input order.", flush=True)
-    (run / "config-history.json").write_text(
-        json.dumps({"current": current, "history": history, "watch": watch}, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8")
+    write_json(run / "config-history.json", {"current": current, "history": history, "watch": watch})
+    write_json(run / "delivery.json", {
+        "startup-refused": {"exitCode": startup_exit, "generatedBatches": len(startup_rows),
+                            "destinationSha256": hashlib.sha256(after_startup).hexdigest()},
+        "partial-503": {"exitCode": partial_exit, "generatedBatches": len(partial_rows),
+                        "secondBatchSha256": hashlib.sha256(visible_at_second_batch[0]).hexdigest(),
+                        "destinationSha256": hashlib.sha256(after_partial).hexdigest()},
+        "retry": {"exitCode": retry_exit, "publishedBatches": len(published_rows), "initialConfigStatus": first_list[-1],
+                  "destinationSha256": hashlib.sha256(published).hexdigest()},
+    })
     return listen_port
 
 
@@ -226,6 +239,7 @@ def write_demo_evidence(run, jar_hashes):
             ("input.jsonl", "input.jsonl"),
             ("previous-results.jsonl", "previous-results.jsonl"),
             ("output/results.jsonl", "recovered-results.jsonl"),
+            ("delivery.json", "delivery.json"),
             ("config-history.json", "config-history.json")):
         shutil.copyfile(run / source, evidence / destination)
 
@@ -238,7 +252,8 @@ def write_demo_evidence(run, jar_hashes):
         "2. `previous-results.jsonl` 每批 2 条，采用第 1 版配置。演练验证了连接被拒绝和中途收到 503 时，已交付的文件都原样保留。\n"
         "3. `recovered-results.jsonl` 每批 3 条，原命令在恢复后一次交付了全部三批。\n"
         "4. `config-history.json` 来自演练结束前的 HTTP 读回。历史只有第 2 版和第 1 版，各有保存原因。\n"
-        "5. `build.json` 记录本次使用的两个 JAR 的 SHA-256。由 GitHub Actions 运行时也记录检出的提交。\n",
+        "5. `delivery.json` 记录中断时目标文件的指纹、已生成的批次数，以及重跑发布的文件指纹。\n"
+        "6. `build.json` 记录本次使用的两个 JAR 的 SHA-256。由 GitHub Actions 运行时也记录检出的提交。\n",
         encoding="utf-8")
     return evidence
 
