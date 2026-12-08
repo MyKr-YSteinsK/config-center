@@ -8,6 +8,10 @@ import re
 
 
 REPLY_DEMO = "write-reply-demo"
+FLAG_DEMO = "flag-rollout-demo"
+FLAG_NAME = "export.deduplicate"
+FLAG_USERS = ("qa+rollout", "user-20", "user-16")
+FLAG_PHASES = {1: (False, 50), 2: (True, 0), 3: (True, 50), 4: (False, 50)}
 WATCH_DEMO = "watch-restart-demo"
 WATCH_EXPORTS = {f"cli-{index}": f"exports/cli-{index}.jsonl" for index in range(1, 6)}
 WATCH_RECOVERY_LINE = re.compile(
@@ -17,7 +21,7 @@ WATCH_RECOVERY_LINE = re.compile(
 DEMOS = {
     "export-recovery-demo": ("input.jsonl", "previous-results.jsonl", "recovered-results.jsonl", "config-history.json"),
     REPLY_DEMO: ("requests.json", "http.json", "mysql.json"),
-    "flag-rollout-demo": ("input.jsonl", "rollout-results.jsonl", "flag-history.json", "config-history.json"),
+    FLAG_DEMO: ("input.jsonl", "rollout-results.jsonl", "flag-history.json", "config-history.json"),
     WATCH_DEMO: ("input.jsonl", "requests.json", "result.json", "watch-arrivals.json", "recovery.log",
                  *WATCH_EXPORTS.values()),
 }
@@ -177,6 +181,93 @@ def read_json_lines(directory, name):
                 raise ValueError(f"Invalid JSONL in {name}, line {number}.") from error
 
 
+def verify_flag_history(directory):
+    name = f"{FLAG_DEMO}/flag-history.json"
+    report = read_object(directory, name)
+    history = report.get("history")
+    if not isinstance(history, list) or len(history) != 4 or any(not isinstance(row, dict) for row in history):
+        raise ValueError(f"Expected four flag history rows in {name}.")
+    for version, row in zip(reversed(FLAG_PHASES), history):
+        enabled, percentage = FLAG_PHASES[version]
+        action = "ROLLBACK" if version == 4 else "UPSERT"
+        if (row.get("version"), row.get("name"), row.get("enabled"), row.get("rolloutPercentage"),
+                row.get("allowlist"), row.get("action")) != (version, FLAG_NAME, enabled, percentage, [FLAG_USERS[0]], action):
+            raise ValueError(f"Flag settings mismatch for version {version} in {name}.")
+    reason = history[0].get("reason")
+    if not isinstance(reason, str) or reason.split(",", 1)[0] != "rollback-to=1":
+        raise ValueError(f"Expected version 4 to roll back to version 1 in {name}.")
+    current = object_at(report, name, "current")
+    for field in ("app", "env", "name", "version", "enabled", "rolloutPercentage", "allowlist"):
+        if field not in current or current[field] != history[0].get(field):
+            raise ValueError(f"Current flag {field} differs from the rollback row in {name}.")
+
+    name = f"{FLAG_DEMO}/config-history.json"
+    report = read_object(directory, name)
+    current = object_at(report, name, "current")
+    history = report.get("history")
+    if (current.get("key"), current.get("version"), current.get("value")) != ("smoke.config", 3, "10"):
+        raise ValueError(f"Expected export limit 10 at config version 3 in {name}.")
+    if (not isinstance(history, list) or any(not isinstance(row, dict) for row in history)
+            or [(row.get("version"), row.get("value")) for row in history] != [(3, "10"), (2, "20"), (1, "10")]):
+        raise ValueError(f"Export config history mismatch in {name}.")
+    if report.get("watch") != {"changed": True, "latestVersion": 3}:
+        raise ValueError(f"Expected config Watch revision 3 in {name}.")
+
+
+def flag_bucket(user):
+    digest = hashlib.sha256(f"{user}:{FLAG_NAME}".encode("utf-8")).digest()
+    return (int.from_bytes(digest[:4], "big") & 0x7fffffff) % 100
+
+
+def flag_decision(version, user):
+    enabled, percentage = FLAG_PHASES[version]
+    if not enabled:
+        return {"enabled": False, "bucket": -1, "decision": "enabled=false（总开关已关闭）"}
+    if user == FLAG_USERS[0]:
+        return {"enabled": True, "bucket": -1, "decision": "allowlist 命中"}
+    bucket = flag_bucket(user)
+    return {"enabled": bucket < percentage, "bucket": bucket,
+            "decision": f"灰度分桶：bucket={bucket}, rollout={percentage}%"}
+
+
+def verify_flag_rollout(directory):
+    verify_flag_history(directory)
+    input_name = f"{FLAG_DEMO}/input.jsonl"
+    batches = list(read_json_lines(directory, input_name))
+    if len(batches) != len(FLAG_USERS):
+        raise ValueError(f"Expected one input batch per demo user in {input_name}.")
+    inputs = {}
+    for number, (row, user) in enumerate(zip(batches, FLAG_USERS), start=1):
+        ids = row.get("ids") if isinstance(row, dict) else None
+        if (not isinstance(ids, list) or len(ids) != 15 or any(not isinstance(item, str) for item in ids)
+                or len(set(ids)) != 8 or row.get("userId") != user):
+            raise ValueError(f"Expected 15 IDs with 8 distinct values for {user} in {input_name}, line {number}.")
+        inputs[user] = ids
+    if any(ids != inputs[FLAG_USERS[0]] for ids in inputs.values()):
+        raise ValueError(f"Input batches differ between demo users in {input_name}.")
+    if tuple(map(flag_bucket, FLAG_USERS[1:])) != (49, 50):
+        raise ValueError(f"Expected demo users on both sides of the 50% boundary in {input_name}.")
+
+    results_name = f"{FLAG_DEMO}/rollout-results.jsonl"
+    cases = [(version, user) for version in FLAG_PHASES for user in FLAG_USERS]
+    rows = list(read_json_lines(directory, results_name))
+    if len(rows) != len(cases):
+        raise ValueError(f"Expected {len(cases)} results in {results_name}, found {len(rows)}.")
+    for number, (row, (version, user)) in enumerate(zip(rows, cases), start=1):
+        location = f"{results_name}, line {number} (flag v{version}, {user})"
+        if not isinstance(row, dict) or (row.get("flagVersion"), row.get("userId")) != (version, user):
+            raise ValueError(f"Rollout case mismatch in {location}.")
+        decision = flag_decision(version, user)
+        if row.get("evaluation") != {"name": FLAG_NAME, "userId": user, **decision}:
+            raise ValueError(f"HTTP evaluation mismatch in {location}.")
+        export = object_at(row, location, "export")
+        if export.get("version") != 3 or export.get("deduplication") != decision:
+            raise ValueError(f"Export version or deduplication decision mismatch in {location}.")
+        expected = list(dict.fromkeys(inputs[user]))[:10] if decision["enabled"] else inputs[user][:10]
+        if export.get("ids") != expected:
+            raise ValueError(f"Export IDs mismatch in {location}. Expected {len(expected)} IDs in input order.")
+
+
 def verify_watch_exports(directory, report):
     source = f"{WATCH_DEMO}/input.jsonl"
     batches = list(read_json_lines(directory, source))
@@ -260,6 +351,7 @@ def verify(directory, expected_commit=None):
         if digest != recorded[name]:
             raise ValueError(f"Checksum mismatch for {name}.")
     verify_write_reply(directory)
+    verify_flag_rollout(directory)
     report = read_object(directory, f"{WATCH_DEMO}/result.json")
     verify_watch_exports(directory, report)
     verify_watch_traces(directory, report)
@@ -278,6 +370,7 @@ def main():
         raise SystemExit(f"Verification failed. {error}") from None
     print(f"PASS: {len(DEMOS)} demos, {len(BUNDLE_FILES)} file checksums, one build at {commit}.")
     print("PASS: the replay returned version 4; MySQL retained version 5, five history rows, and two receipts.")
+    print("PASS: all 12 rollout results match the allowlist, the 49/50 boundary, and the rollback.")
     print("PASS: five Watch exports use version 3 and preserve 30, 30, and 7 IDs; both 429 traces match.")
 
 

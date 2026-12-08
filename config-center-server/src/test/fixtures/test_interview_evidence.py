@@ -8,7 +8,9 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from bundle_interview_evidence import assemble
-from verify_interview_evidence import DEMO_FILES, DEMOS, REPLY_DEMO, WATCH_DEMO, WATCH_EXPORTS, file_checksums, verify
+from verify_interview_evidence import (
+    DEMO_FILES, DEMOS, FLAG_DEMO, REPLY_DEMO, WATCH_DEMO, WATCH_EXPORTS, file_checksums, verify,
+)
 
 
 COMMIT = "1" * 40
@@ -30,6 +32,7 @@ class InterviewEvidenceTest(unittest.TestCase):
         for demo in DEMOS:
             self.write_build(self.source, demo, COMMIT)
         self.write_reply_demo()
+        self.write_flag_demo()
         watch = self.source / WATCH_DEMO
         batches = [[f"id-{index}" for index in range(size)] for size in (36, 34, 7)]
         self.write_lines(watch / "input.jsonl", batches)
@@ -79,6 +82,42 @@ class InterviewEvidenceTest(unittest.TestCase):
                "before-replay": snapshot, "after-replay": snapshot}
         for name, report in (("http.json", http), ("requests.json", requests), ("mysql.json", sql)):
             (demo / name).write_text(json.dumps(report), encoding="utf-8")
+
+    def write_flag_demo(self):
+        demo = self.source / FLAG_DEMO
+        users = ("qa+rollout", "user-20", "user-16")
+        ids = ["record-0", "record-0", *(f"record-{number}" for number in range(1, 8)), *(["record-0"] * 6)]
+        self.write_lines(demo / "input.jsonl", [{"userId": user, "ids": ids} for user in users])
+        flag = {"app": "fixture", "env": "dev", "name": "export.deduplicate", "allowlist": [users[0]]}
+        settings = ((False, 50), (True, 0), (True, 50), (False, 50))
+        history = [{**flag, "version": version, "enabled": enabled, "rolloutPercentage": percentage,
+                    "action": "ROLLBACK" if version == 4 else "UPSERT",
+                    "reason": "rollback-to=1, fixture withdrawal" if version == 4 else None}
+                   for version, (enabled, percentage) in enumerate(settings, start=1)]
+        (demo / "flag-history.json").write_text(json.dumps({"current": history[-1], "history": history[::-1]}),
+                                                encoding="utf-8")
+        config = {"current": {"key": "smoke.config", "version": 3, "value": "10"},
+                  "history": [{"version": v, "value": value} for v, value in ((3, "10"), (2, "20"), (1, "10"))],
+                  "watch": {"changed": True, "latestVersion": 3}}
+        (demo / "config-history.json").write_text(json.dumps(config), encoding="utf-8")
+        closed = {"enabled": False, "bucket": -1, "decision": "enabled=false（总开关已关闭）"}
+        pilot = {"enabled": True, "bucket": -1, "decision": "allowlist 命中"}
+        decisions = (
+            [closed] * 3,
+            [pilot, {"enabled": False, "bucket": 49, "decision": "灰度分桶：bucket=49, rollout=0%"},
+             {"enabled": False, "bucket": 50, "decision": "灰度分桶：bucket=50, rollout=0%"}],
+            [pilot, {"enabled": True, "bucket": 49, "decision": "灰度分桶：bucket=49, rollout=50%"},
+             {"enabled": False, "bucket": 50, "decision": "灰度分桶：bucket=50, rollout=50%"}],
+            [closed] * 3,
+        )
+        results = []
+        for version, phase in enumerate(decisions, start=1):
+            for user, decision in zip(users, phase):
+                results.append({"flagVersion": version, "userId": user,
+                                "evaluation": {"name": flag["name"], "userId": user, **decision},
+                                "export": {"version": 3, "deduplication": decision,
+                                           "ids": list(dict.fromkeys(ids)) if decision["enabled"] else ids[:10]}})
+        self.write_lines(demo / "rollout-results.jsonl", results)
 
     def refresh_manifest(self):
         path = self.bundle / "manifest.json"
@@ -205,6 +244,44 @@ class InterviewEvidenceTest(unittest.TestCase):
                 finally:
                     candidate.write_bytes(original)
                     self.refresh_manifest()
+
+    def test_rehashed_flag_evaluation_and_export_mismatches(self):
+        assemble(self.source, self.bundle, COMMIT)
+        name = f"{FLAG_DEMO}/rollout-results.jsonl"
+        path = self.bundle / name
+        good = path.read_text(encoding="utf-8").splitlines()
+        for index, field, value, message in (
+                (3, "enabled", False, "HTTP evaluation mismatch.*flag v2, qa\\+rollout"),
+                (8, "enabled", True, "HTTP evaluation mismatch.*flag v3, user-16"),
+                (7, "bucket", 50, "HTTP evaluation mismatch.*flag v3, user-20"),
+                (9, "ids", None, "Export IDs mismatch.*flag v4, qa\\+rollout"),
+                (10, "version", 2, "Export version or deduplication decision mismatch.*flag v4, user-20")):
+            with self.subTest(index=index, field=field):
+                rows = [json.loads(line) for line in good]
+                row = rows[index]
+                if field in ("enabled", "bucket"):
+                    row["evaluation"][field] = value
+                    row["export"]["deduplication"][field] = value
+                elif field == "ids":
+                    row["export"][field] = rows[6]["export"]["ids"]
+                else:
+                    row["export"][field] = value
+                self.write_lines(path, rows)
+                self.refresh_manifest()
+                with self.assertRaisesRegex(ValueError, message) as failure:
+                    verify(self.bundle)
+                self.assertIn(name, str(failure.exception))
+
+    def test_rehashed_flag_rollback_target_is_rejected(self):
+        assemble(self.source, self.bundle, COMMIT)
+        name = f"{FLAG_DEMO}/flag-history.json"
+        path = self.bundle / name
+        report = json.loads(path.read_text(encoding="utf-8"))
+        report["history"][0]["reason"] = "rollback-to=2, wrong target"
+        path.write_text(json.dumps(report), encoding="utf-8")
+        self.refresh_manifest()
+        with self.assertRaisesRegex(ValueError, rf"Expected version 4 to roll back to version 1 in {name}"):
+            verify(self.bundle)
 
 
 if __name__ == "__main__":
