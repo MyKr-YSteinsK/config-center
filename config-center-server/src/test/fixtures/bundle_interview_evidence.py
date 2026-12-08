@@ -11,30 +11,30 @@ import verify_interview_evidence as checks
 
 BUNDLE_README = """# config-center 面试演示合集
 
-| 想讲的问题 | 打开哪个目录 | 可以核对什么 |
-| --- | --- | --- |
-| 导出中断后，旧文件会怎样 | `export-recovery-demo/` | 对照恢复前后每批 2 条和 3 条的结果。 |
-| 保存成功却丢了回信，重试会再写一次吗 | `write-reply-demo/` | 原编号取回第 4 版回执，MySQL 仍是第 5 版。 |
-| 一个功能怎样分批开启并撤回 | `flag-rollout-demo/` | 对照三个用户的导出结果以及开关历史。 |
-| 部分进程被限流后怎样恢复 | `watch-restart-demo/` | 对照两个重启进程及按新版生成的五份文件。 |
+用文本编辑器打开下表中的文件。每个场景目录下的 `README.md` 有完整讲解顺序。
 
-每个目录内的 `README.md` 给出讲解顺序。用文本编辑器就能查看文件。
+| 场景 | 先打开 | 接着核对 |
+| --- | --- | --- |
+| 导出中断与重跑 | [delivery.json](export-recovery-demo/delivery.json) | 用 `previous-results.jsonl` 对照两次中断时的文件指纹，再看 `recovered-results.jsonl` 中每批 3 条的结果。 |
+| 保存回信丢失 | [http.json](write-reply-demo/http.json) | 在 `mysql.json` 对照第 5 版当前值、五条历史和两条回执。重试取回的是第 4 版。 |
+| 分批开放与撤回 | [rollout-results.jsonl](flag-rollout-demo/rollout-results.jsonl) | 对照名单用户、桶 49 和桶 50 的输出，再用 `flag-history.json` 找到撤回记录。 |
+| 部分进程被限流 | [recovery.log](watch-restart-demo/recovery.log) | 在 `result.json` 核对两次 429 对应的重启进程，再查看 `exports/` 下的五份新版结果。 |
 
 ## 离线核对
 
-打开根目录的 `manifest.json`，其中列出了提交、两个 JAR 的指纹和各文件的 SHA-256。
-可用 Python 3.11 或更新版本在解压目录核对文件完整性和构建是否一致。
+在解压后同时含有 `verify.py` 和 `manifest.json` 的目录打开终端，使用 Python 3.11 或更新版本运行。
 
 ```powershell
 python -B verify.py
 ```
 
-看到 `PASS` 表示四个场景的提交和构建指纹一致，文件与清单相符。
-导出中断场景会对照三批输入、两份结果、配置历史和 `delivery.json`。两次中断时目标文件的指纹应与旧文件相同，重跑后的指纹应与恢复文件相同。
-离线工具还逐行核对限流恢复场景的导出版本、三批条数、ID 顺序，以及 `result.json`、`requests.json` 与 `recovery.log` 中的两条 429 追踪号。
-写入回执场景会对照原结果、重放响应和 MySQL 快照，确认重放拿到第 4 版，当前值是第 5 版，前后的历史、进度与回执相同。
-灰度场景会重算用户分桶，对照开关历史、HTTP 评估和十二批导出。名单仅在开关启用时生效，50% 开放覆盖桶 49，撤回后各批恢复到十条。
-要对照 GitHub 上的某次验收，可再加 `--commit` 和该次运行页显示的完整提交 SHA。
+如果系统用 `python3` 启动 Python，就用它替换 `python`。工具会为文件核对和四个场景打印 `PASS`。核对指定 CI 运行时，可在命令末尾加 `--commit` 和该次运行的完整提交 SHA。
+
+| 工具提示 | 下一步 |
+| --- | --- |
+| `Missing file` 或 `Checksum mismatch` | 查看点名的文件，从同一份 ZIP 解压到新目录后重试。 |
+| `Wrong source commit` | 对照 CI 运行页的完整提交 SHA 和 `manifest.json` 的 `sourceCommit`。 |
+| 结果内容核对失败 | 打开点名的文件，按提示找到对应行、用户、版本或交付阶段。 |
 """
 
 

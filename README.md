@@ -2,6 +2,18 @@
 
 `config-center` lets Java applications read configuration, receive changes while they run, and turn features on for selected users. It keeps version history so you can see what changed or restore an older setting. It runs on Java 17 and Spring Boot, with H2 for local demos and MySQL with Flyway for persistent storage.
 
+## Download and verify the interview demos
+
+1. Sign in to GitHub, open a recent successful CI run for `master`, and select `config-center-interview-demos` under **Artifacts** at the bottom of the run summary. [Open CI runs](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml)
+2. Extract the ZIP and open its `README.md`. It points to the first file to read for each of the four demos.
+3. Open a terminal in the extracted folder that contains `verify.py` and `manifest.json`. With Python 3.11 or later, run the command below. On installations that use `python3`, use that command name.
+
+```powershell
+python -B verify.py
+```
+
+The tool prints `PASS` for the file checks and each demo. If it reports a failure, use the file, line, or stage it names. [Demo guide and troubleshooting in Chinese](docs/project/INTERVIEW.md#面试演示索引)
+
 ## Prerequisites and build
 
 Open a terminal in the repository root, where `pom.xml` and `mvnw.cmd` are located. Run `java -version` and `javac -version` to confirm both report version 17. If either command is missing or reports another version, check your JDK installation, `PATH`, and `JAVA_HOME` before building.
@@ -40,7 +52,6 @@ If the script lists missing JARs, run the Maven Wrapper command it prints from t
 | --- | --- |
 | Start the server yourself and check that it responds | [Local H2 startup](#quick-start-h2) |
 | Show a file export, an interrupted run, and a successful retry from an empty database | [File recovery walkthrough in Chinese](docs/project/INTERVIEW.md#从空库演示导出中断和恢复) |
-| Download one archive for file recovery, lost write replies, and staged rollout | [Interview demos and offline checks in Chinese](docs/project/INTERVIEW.md#面试演示索引) |
 | Prepare a résumé or explain the implementation in an interview | [Résumé bullets, follow-up questions, and source code in Chinese](docs/project/INTERVIEW.md#简历亮点与面试追问) |
 | Save an example configuration and compare versions in a browser | [Hands-on walkthrough in Chinese](docs/project/DEMO.md) |
 | Keep data after a restart | [MySQL with Docker Compose](#persistent-start-mysql--docker-compose) · [MySQL restart walkthrough](docs/project/DEMO.md#重启服务后继续导出) |

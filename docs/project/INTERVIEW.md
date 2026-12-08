@@ -4,24 +4,26 @@
 
 ## 面试演示索引
 
-登录 GitHub，在成功的 CI 运行页下找到 **Artifacts**，下载 `config-center-interview-demos`。解压后打开根目录的 `README.md`，按表选择想讲的场景。每个目录也可以在同一运行页单独下载。用文本编辑器即可查看材料。 [查看 GitHub Actions](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml)
+1. 登录有仓库读取权限的 GitHub 账号，打开 `master` 最近的成功 CI 运行。滚到运行摘要底部，在 **Artifacts** 点击 `config-center-interview-demos`。 [查看 CI 运行](https://github.com/MyKr-YSteinsK/config-center/actions/workflows/ci.yml) · [GitHub 下载说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
+2. 解压整个 ZIP，用文本编辑器打开解压出的 `README.md`。从下表选一个场景，从列出的第一份文件读起。
+3. 在和 `verify.py`、`manifest.json` 同一层的目录打开终端。安装 Python 3.11 或更新版本后运行 `python -B verify.py`。如果你的 Python 命令是 `python3`，用它替换 `python`。
 
-| 面试问题 | 包内目录 | 先看什么 |
+| 场景 | 包内先打开 | 接着核对 |
 | --- | --- | --- |
-| 文件导到一半中断，之前交付的结果怎么办 | `export-recovery-demo` | 对照旧文件每批 2 条、恢复后每批 3 条。 [讲解顺序](#下载演示材料) |
-| 已经保存但没收到回信，重试会写第二次吗 | `write-reply-demo` | 对照旧回执返回第 4 版、MySQL 当前仍是第 5 版。 [讲解顺序](#下载保存断线与原回执演示) |
-| 怎样分批开放一个功能并撤回 | `flag-rollout-demo` | 对照名单用户的输出、两个相邻分桶以及撤回后的历史。 [讲解顺序](#下载灰度去重与撤回演示) |
-| 只重启被限流的进程后，导出会用哪一版 | `watch-restart-demo` | 对照两次 429 的恢复日志、进程编号和五份新版导出。 [讲解顺序](#演示限流恢复后的五份导出) |
+| 导出中断与重跑 | `export-recovery-demo/delivery.json` | 两次中断指向同一份旧文件。比较同目录下的 `previous-results.jsonl` 和 `recovered-results.jsonl`，每批从 2 条变为 3 条。 [讲解顺序](#下载演示材料) |
+| 保存回信丢失 | `write-reply-demo/http.json` | 重试取回第 4 版。在同目录的 `mysql.json` 查看第 5 版当前值和重放前后的历史。 [讲解顺序](#下载保存断线与原回执演示) |
+| 分批开放与撤回 | `flag-rollout-demo/rollout-results.jsonl` | 查看名单用户、桶 49 和桶 50 的输出，再用 `flag-history.json` 找到撤回记录。 [讲解顺序](#下载灰度去重与撤回演示) |
+| 部分进程被限流 | `watch-restart-demo/recovery.log` | 找到两次 429，用 `result.json` 看哪两个进程重启，再打开 `exports/` 下的五份结果。 [讲解顺序](#演示限流恢复后的五份导出) |
 
-想离线确认材料是否完整，可在解压目录运行 `python -B verify.py`，需要 Python 3.11 或更新版本。它会指出缺失或改动的文件，并检查四个场景的提交和 JAR 指纹。完整提交可从 `manifest.json` 对照 GitHub 上的 CI。
+工具会打印文件指纹检查和四个场景的 `PASS`。核对指定运行时，可给命令加 `--commit` 和 GitHub 运行页上的完整提交 SHA，包内提交见 `manifest.json`。
 
-文件指纹通过后，工具会逐批核对限流恢复演示的版本、条数和 ID 顺序。发现错配时会指出文件、行号和相关记录的位置。两次 429 也会在请求、恢复日志和结果摘要之间逐条核对，报错会显示客户端和追踪号。
-
-写入回执演示也会交叉核对请求、原响应、重放响应和数据库快照。重放应返回第 4 版，数据库仍应是第 5 版、五条历史与两条回执。错配提示会指出对应的 HTTP 或 MySQL 记录。
-
-灰度演示会重算分桶，逐行对照名单优先、桶 49 与 50 的边界、撤回后的状态，以及 HTTP 和导出结果。报错会显示开关版本、用户和结果行，开关及配置历史的错误会显示对应文件。
-
-导出中断演示逐行核对旧版和恢复版的结果与配置历史。新版合集的 `delivery.json` 还记录两次中断及重跑时看到的目标文件指纹。工具会把它们与包内实际文件逐项对照，报出出错的阶段或结果行。
+| 遇到的情况 | 去哪里查 |
+| --- | --- |
+| 下载入口找不到或产物已过期 | 检查登录和仓库权限，在某次 CI 的运行摘要底部找 **Artifacts**。可选另一次含该合集的成功运行，并记录它的提交。 |
+| 终端提示找不到 `verify.py` | 打开刚解压、同时含有 `README.md` 和 `manifest.json` 的目录，再在该目录运行。 |
+| `Missing file` 或 `Checksum mismatch` | 看提示中的文件路径，从同一份 ZIP 解压到新目录后重试。 |
+| `Wrong source commit` | 比较指定运行的完整 SHA 与 `manifest.json` 的 `sourceCommit`。 |
+| 结果内容核对失败 | 打开报错点名的文件，按提示看对应的行、用户、版本或交付阶段。 |
 
 ## 简历亮点与面试追问
 
