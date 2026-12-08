@@ -4,7 +4,7 @@
 
 ## V4 的精确名称与并发
 
-Config-Plan06 统一了数据库与 Java 的精确名称。不同 app/env 拼写各有当前行、历史和 revision。并发首次写入仍可能遇到 InnoDB 锁冲突。V4 受控交错检查两笔成功或被回滚的一笔返回 409/4091，随后用原精确权限补写，最终各有一条 v1、revision 1，且等待者只接到自身 scope 的通知。原同版本、同键首写、多键、upsert/rollback 和 flush 之后的通知回归继续执行。下面保留 V3 的实测对照。[V4 迁移合同](IDENTITY_MIGRATION.md) · [本轮验证](CURRENT_STATE.md)
+Config-Plan06 统一了数据库与 Java 的精确名称。不同 app/env 拼写各有当前行、历史和 revision。并发首次写入仍可能遇到 InnoDB 锁冲突。V4 受控交错检查两笔成功或被回滚的一笔返回 409/4091，随后用原精确权限补写，最终各有一条 v1、revision 1，且等待者只接到自身 scope 的通知。原同版本、同键首写、多键、upsert/rollback 和 flush 之后的通知回归继续执行。下面保留 V3 的实测对照。[V4 迁移合同](IDENTITY_MIGRATION.md) · [当前验收](CURRENT_STATE.md)
 
 ## V3 真实 MySQL 交错
 
@@ -67,6 +67,6 @@ Reader: current=(2, 'target'), history v2/v1, revision 1 -> 2
 Independent SQL: one current row, versions 2/1 in history, one namespace row at revision 2
 ```
 
-遇到连接丢失，先记录原 scope、业务键、期望旧版本、目标内容及自己持有的 trace，再另起连接读当前和历史。目标值已被后写覆盖时，用版本游标查看更早的历史。根据读回区分效果存在、当前未观察到和归因不明。当前接口没有持久请求回执，trace 可辅助日志关联，operator/reason 是客户端自报字段。
+遇到连接丢失，先记录原 scope、业务键、期望旧版本、目标内容及自己持有的 trace，再另起连接读当前和历史。目标值已被后写覆盖时，用版本游标查看更早的历史。根据读回区分效果存在、当前未观察到和归因不明。此处实测 V3 的无编号请求。trace 可辅助日志关联，operator/reason 是客户端自报字段。
 
-后续如要唯一归因和安全重放，可评估在写入事务内持久化幂等键和结果，约定范围、请求摘要、不同内容复用时的冲突、重放返回与保留期。缺行时是否只允许创建、回滚是否带当前版本前置条件，也需单独定义与兼容。实包命令与预期输出见 [运行手册](RUNBOOK.md#config-plan05-并发与结果读回)。
+当前 V5 的四个写入接口可以携带请求编号，在同一事务持久化原结果。编号、范围、冲突和授权行为见[回执合同](WRITE_RECEIPTS.md)。实包命令与预期输出见 [运行手册](https://github.com/MyKr-YSteinsK/config-center/blob/f5c76377f483780fabe26338e4cdaee91024668d/docs/project/RUNBOOK.md#config-plan05-并发与结果读回)。

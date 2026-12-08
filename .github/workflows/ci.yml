@@ -24,13 +24,26 @@ jobs:
       - name: Build & Test
         run: ./mvnw -q -B clean verify
 
-      - name: Upload the packaged server and client JARs
+      - name: Verify a plain Java consumer against the packaged service
+        run: |
+          ./mvnw -q -B -pl config-center-consumer dependency:copy-dependencies -DincludeScope=runtime
+          python3 -X utf8 -B config-center-server/src/test/fixtures/consumer_smoke.py --output target/consumer-smoke
+
+      - name: Upload Java consumer smoke logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: consumer-smoke-reports
+          path: target/consumer-smoke/*.log
+
+      - name: Upload the packaged JARs
         uses: actions/upload-artifact@v6
         with:
           name: packaged-jars
           path: |
             config-center-server/target/config-center-server-1.0.0.jar
             config-center-client/target/config-center-client-1.0.0.jar
+            config-center-consumer/target/config-center-consumer-1.0.0.jar
           compression-level: 0
           if-no-files-found: error
           overwrite: true

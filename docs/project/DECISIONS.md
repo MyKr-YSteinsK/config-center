@@ -50,30 +50,36 @@ V5 只添回执表，延续现有权限、CLI 和无编号写入。回执持续�
 
 ## Config-Plan53 · 2026-12-03
 
-CLI 报告可恢复的轮询失败后，下一次有效 Watch 观察用原有条件 GET 复核配置列表，即使整组 revision 相同。恢复后的当前值由实际列表响应确认。一次成功的 200 或已验证的 304 结束该轮恢复。补读仍在原轮次的恢复窗口内，临时失败沿用补读重试。正常轮询超时且无变化时继续等待。该判断依赖 CLI 会话观察到故障，适用范围见 [实测验收](CURRENT_STATE.md#config-plan53--2026-12-03)。
+CLI 报告可恢复的轮询失败后，下一次有效 Watch 观察用原有条件 GET 复核配置列表，即使整组 revision 相同。恢复后的当前值由实际列表响应确认。一次成功的 200 或已验证的 304 结束该轮恢复。补读仍在原轮次的恢复窗口内，临时失败沿用补读重试。正常轮询超时且无变化时继续等待。该判断依赖 CLI 会话观察到故障，适用范围见 [实测验收](https://github.com/MyKr-YSteinsK/config-center/blob/f5c76377f483780fabe26338e4cdaee91024668d/docs/project/CURRENT_STATE.md#config-plan53--2026-12-03)。
 
 ## Config-Plan54 · 2026-12-03
 
-Watch 的 HTTP 请求成功后，把本次是否经历应用层重试一并交给订阅会话。这项状态在客户端内部传递。发生过重试时，即便有效 Watch 结果仍为相同 revision，也用条件 GET 复核一次列表。配置读取失败时沿用原有恢复流程。首次尝试成功且 revision 相同的空等继续只轮询。对应用表现为首次成功的透明切换仍按现有 Watch 结果处理。 [实测验收](CURRENT_STATE.md#config-plan54--2026-12-03)
+Watch 的 HTTP 请求成功后，把本次是否经历应用层重试一并交给订阅会话。这项状态在客户端内部传递。发生过重试时，即便有效 Watch 结果仍为相同 revision，也用条件 GET 复核一次列表。配置读取失败时沿用原有恢复流程。首次尝试成功且 revision 相同的空等继续只轮询。对应用表现为首次成功的透明切换仍按现有 Watch 结果处理。 [实测验收](https://github.com/MyKr-YSteinsK/config-center/blob/f5c76377f483780fabe26338e4cdaee91024668d/docs/project/CURRENT_STATE.md#config-plan54--2026-12-03)
 
 ## Config-Plan55 · 2026-12-03
 
-HTTP 200 的文本正文读到传输 I/O 错误时，交给已有的有限网络重试。正的 `Content-Length` 按读取到的字节数核对。分块传输使用 HTTP 客户端的读取判断。完整收到的正文继续按配置和 Watch 各自的 JSON 合同验证，4xx 保留终止语义。 [Spring 正文提取](https://github.com/spring-projects/spring-framework/blob/v6.2.15/spring-web/src/main/java/org/springframework/web/client/HttpMessageConverterExtractor.java#L118-L123) · [实测验收](CURRENT_STATE.md#config-plan55--2026-12-03)
+HTTP 200 的文本正文读到传输 I/O 错误时，交给已有的有限网络重试。正的 `Content-Length` 按读取到的字节数核对。分块传输使用 HTTP 客户端的读取判断。完整收到的正文继续按配置和 Watch 各自的 JSON 合同验证，4xx 保留终止语义。 [Spring 正文提取](https://github.com/spring-projects/spring-framework/blob/v6.2.15/spring-web/src/main/java/org/springframework/web/client/HttpMessageConverterExtractor.java#L118-L123) · [实测验收](https://github.com/MyKr-YSteinsK/config-center/blob/f5c76377f483780fabe26338e4cdaee91024668d/docs/project/CURRENT_STATE.md#config-plan55--2026-12-03)
 
 ## Config-Plan57 · 2026-12-03
 
-定期核对采用 CLI 可选项 `demo.watch.recheckOnIdle`，默认关闭。启用后，连续两次正常无变更轮询触发一次条件读取。正常变更和恢复所需的读取也会在确认后清零计数。定期核对沿用现有补读的缓存、错误和有界恢复规则，确认仍只覆盖先前看到的 revision。该选项从常规订阅和导出入口共用。日后是否默认启用，按实际读压力和恢复时间评审。 [实测验收](CURRENT_STATE.md#config-plan57--2026-12-03)
+定期核对采用 CLI 可选项 `demo.watch.recheckOnIdle`，默认关闭。启用后，连续两次正常无变更轮询触发一次条件读取。正常变更和恢复所需的读取也会在确认后清零计数。定期核对沿用现有补读的缓存、错误和有界恢复规则，确认仍只覆盖先前看到的 revision。该选项从常规订阅和导出入口共用。日后是否默认启用，按实际读压力和恢复时间评审。 [实测验收](https://github.com/MyKr-YSteinsK/config-center/blob/f5c76377f483780fabe26338e4cdaee91024668d/docs/project/CURRENT_STATE.md#config-plan57--2026-12-03)
 
 ## 交接与恢复
 
-Config-Plan10 采用工程孵化器 `f50e2b1682af21842a730f20c8533cbc3372a72f` 的交接规则。J、L 和 D-011 沿用。根入口恢复仓库目标和当前状态，GPT Project Main 审查路线及其保留事项，Codex Native 可直接接收用户任务。多个来源需要统筹时，按需使用一个 Codex 对话协调。 [Issue #9](https://github.com/MyKr-YSteinsK/config-center/issues/9) · [同步入口](../项目源文件/00-START_HERE.md)
+Config-Plan10 采用工程孵化器 `f50e2b1682af21842a730f20c8533cbc3372a72f` 的交接规则。J、L 和 D-011 沿用。项目孵化器提供最初的恢复结构。现行评审、开发和交付由当前 Codex 对话与实际本地仓库衔接。 [Issue #9](https://github.com/MyKr-YSteinsK/config-center/issues/9) · [接手入口](../项目源文件/00-START_HERE.md)
 
 - 正式交接正文留在获授权的目标 Issue 或私有渠道。公共 Issue 只放可公开的内容。Issue 不可读时，以用户提供的完整正文或获授权的可读私有文件核对适用版本、边界与验收。仍缺必要依据时，仅暂停依赖它的动作。仓库外副本按既有约定或用户指定保存。
 - 共享核验执行一次。回执把相同提交、构建与环境上的结果分别关联到各任务的验收，记录各自仍缺的证据。依赖、写入或资源有冲突时处理受影响的部分，独立且已获授权的工作可继续。
 - 方向未定、证据冲突或选择代价高时，先核对目标与硬约束，比较不同候选，并选能区分它们的最小验证。提前说明继续、换路或停止的条件。重大范围、数据或发布决定由所有者作出，明确边界内的工作直接推进。提交、推送、合并、部署与发布各自按实际授权判断。
 
+## Config-Plan149 阶段收口
+
+将每轮记录和完成的孤立实验归到固定提交。当前文档集中维护运行、证据、兼容和实际路线。维护优先完成一个真实需求或有证据的问题。 [阶段报告](STAGE_REVIEW.md)
+
+加入普通 Java 只读依赖，复用配置列表和旗标评估 API。调用方负责刷新频率、保留快照和故障策略。真实跨仓库接入和网络边界单独审查。 [对接约定](INTEGRATION.md)
+
 ## 待决定
 
 - 根据真实调用量评估回执保留期。create-only、回滚前置版本与更细粒度授权按兼容验收单独决定。
 - POM 和镜像构建路径仍使用 `1.0.0`，历史 `v1.0.0` 指向早于当前基线的提交。版本和发布身份等待用户决定。
-- 接管时采用 `AI-Workflow-Assets` 的项目孵化器，Codex 可直接维护，GPT Project Main 可供用户手动接入。产品升级的候选与验收详见 [待审提案](../项目源文件/UPGRADE_ROADMAP.md)。
+- 第一个真实消费者与接入条件由所有者选择。 [升级路线](../项目源文件/UPGRADE_ROADMAP.md)

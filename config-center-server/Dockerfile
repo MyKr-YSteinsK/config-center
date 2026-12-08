@@ -9,6 +9,7 @@ COPY .mvn/ .mvn/
 COPY mvnw pom.xml ./
 COPY config-center-server/pom.xml config-center-server/pom.xml
 COPY config-center-client/pom.xml config-center-client/pom.xml
+COPY config-center-consumer/pom.xml config-center-consumer/pom.xml
 
 RUN chmod +x mvnw \
     && ./mvnw -q -B -s .mvn/docker-settings.xml \

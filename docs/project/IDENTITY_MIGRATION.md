@@ -47,4 +47,4 @@ V4 让数据库、权限和 Watch 对名字使用同一套规则。大小写、�
 
 MySQL 每条 ALTER 会隐式提交，多条 DDL 之间可以留下部分结构。预检失败时业务表完全未变，Flyway 在实际启动 V4 时仍可能记录 `success=0`。进入 DDL 后同样必须先确认实际列和索引及 Flyway 状态，停止该实例。从升级前备份恢复到独立实例，核对数据、索引、版本及校验和，用旧 JAR 检查 V3，再重新执行本节的检查和升级。正常路径由 Flyway 校验拦住失败的版本。本项目的恢复步骤使用完整 V3 备份，V3 和 V4 构建分别连接匹配的 schema；不同精确身份在新库可共存，切回旧比较规则可能冲突。
 
-只读检查、备份/恢复演练、普通启动和客户端切换命令见 [运行手册](RUNBOOK.md#config-plan06-精确名称与迁移)。V3 的实际对照见 [Plan05 写入证据](WRITE_CONSISTENCY.md)。
+只读检查、备份/恢复演练、普通启动和客户端切换命令见 [运行手册](https://github.com/MyKr-YSteinsK/config-center/blob/f5c76377f483780fabe26338e4cdaee91024668d/docs/project/RUNBOOK.md#config-plan06-精确名称与迁移)。V3 的实际对照见 [Plan05 写入证据](WRITE_CONSISTENCY.md)。

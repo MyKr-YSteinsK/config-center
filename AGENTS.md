@@ -1,31 +1,27 @@
 # config-center｜开发入口
 
-本仓库以可运行的 Java 17 / Spring Boot 3 配置中心和 Feature Flag 服务展示后端工程能力。现行基线为单实例服务端、Java CLI、H2 本地与测试路径、MySQL + Flyway 持久化路径。
+项目以可运行的 Java 17 / Spring Boot 配置中心与 Feature Flag 服务展示后端工程能力。现行基线包含单实例服务端、独立 CLI、普通 Java 只读客户端、H2 本地快测与 MySQL + Flyway 持久化。
 
-## 恢复工作
+## 接手
 
-- 核对工作区、分支、上游与已有改动。先读 [目标与兼容约束](docs/project/PROJECT_BRIEF.md) 和 [当前状态](docs/project/CURRENT_STATE.md)。按任务读取 [决定](docs/project/DECISIONS.md)、[运行手册](docs/project/RUNBOOK.md) 或 [架构地图](docs/project-map.md)。
-- 普通任务可直接执行。正式交接优先读取获授权的目标仓库 Issue 完整正文，核对来源、适用基线、写入与操作权限、必要验收。Issue 读不到时，使用用户提供的可读完整正文或获授权的私有文件。仍缺必要依据时，只暂停依赖该依据的动作。[交接约定](docs/project/DECISIONS.md#交接与恢复) · [GPT Project 同步](docs/项目源文件/00-START_HERE.md)
-- 多任务汇合时，按有效来源、编号及适用修订核对依赖、重叠写入和共享资源。可共用的核验做一次，证据分别对应各任务的验收。实质冲突只暂停受影响的动作。
-- 在授权内自主实施和验证，实质状态与长期决定写回各自文件。后续升级以 [待审提案](docs/项目源文件/UPGRADE_ROADMAP.md) 为入口，由用户选择后单独实施。`docs/delete/` 是本机待清理区。
+- 核对工作区、分支、已配置上游与已有改动。当前交付身份为 `MyKr-YSteinsK/config-center` 的 `master` 和 `origin/master`。日志或引用出现其他仓库时先指出错位。由用户明确切换任务。
+- 先读 [项目目标和兼容约束](docs/project/PROJECT_BRIEF.md) 和 [当前状态](docs/project/CURRENT_STATE.md)。按需读 [运行手册](docs/project/RUNBOOK.md)、[架构](docs/project-map.md)、[验收证据](docs/project/EVIDENCE.md) 与 [长期决定](docs/project/DECISIONS.md)。
+- 日常维护在当前 Codex 对话完成。普通任务可直接执行。正式交接从获授权的目标仓库 Issue 正文核对编号、基线、范围和必要验收。Issue 不可读时使用用户给出的完整正文或获授权的私有文件。只有依赖缺失依据的动作需要暂停。 [接手资料](docs/项目源文件/00-START_HERE.md)
+- 高价值任务按 [路线图](docs/项目源文件/UPGRADE_ROADMAP.md) 选择。完成后把关键证据、状态、适用限制和长期决定写回现有文档。待清理文件放在本机 Git 忽略的 `docs/delete/`，保留清单，由用户手动清除。
 
 ## 兼容与数据边界
 
-- 维护已有 Java / Maven 入口、API 路径、JSON 字段与错误语义。配置当前行、历史和命名空间 revision 在同一事务内写入，Watch 在提交后唤醒。两类业务历史均追加写入，回滚创建新版本。
-- 名称和写授权按精确字符串匹配。两类历史通过当前对象主键归属，历史里的原拼写用于追溯。升级存量 MySQL 时先做 [V4 预检与归属审查](docs/project/IDENTITY_MIGRATION.md)。演练备份、失败和恢复只用隔离的合成数据。
-- 四个写入入口支持可选请求编号。保存、历史、配置 revision 和成功回执同事务提交，重放前重新授权。备份与恢复保持业务和回执一致。[写入回执合同](docs/project/WRITE_RECEIPTS.md)
-- 修改 Watch、客户端重试 / 缓存、JPA / Flyway 或 Compose 时，沿完整调用链核对兼容回归。MySQL V1 至 V5 是已交付迁移。后续 schema 变更从 V6 开始追加。
-- 运行时保持主机 loopback 边界。真实凭证只存在于私有配置或环境，本地 API key 和诊断接口遵循现有使用范围。保留主 Compose 数据卷，MySQL 测试使用隔离的 `config_center_it`。数据库账户使用专用非 root 用户。
-- 涉及新公开接口或网络暴露、破坏性数据操作、变更既有兼容契约、跨项目写入、发布身份或标签，由用户决定后执行。
-
-## 沟通与回执
-
-- 在规划、预览路线、下发 Plan 和开始执行时，先用一段通俗话说清遇到的问题、准备改什么，以及使用上会有什么变化。
-- 结束时先说明实际改善、遇到的限制和能证明结果的场景，再给验收、技术细节、提交和复现命令。通俗说明以实际验证结果为准。
-- 方向已明确且即将开始下一轮规划、实施或关键审查时，读取上游规则或已确认的同源快照，按需在对话末尾建议一次，用户选择档位。暂时读不到时按已核实的合同继续。建议留在对话里。[模型建议规则](https://github.com/MyKr-YSteinsK/ai-workflow-assets/blob/f50e2b1682af21842a730f20c8533cbc3372a72f/skills/frugal-dev-runner/references/model-recommendation.md)
+- 保留 Java / Maven 入口、现行 API、JSON 与错误语义。配置当前行、历史和命名空间 revision 同事务写入。Watch 在提交后唤醒。两类历史追加写入，回滚创建新版本。
+- 名称及写授权按精确字符串匹配。历史通过当前对象主键归属，并保留原拼写。旧 MySQL 先做 [V4 预检](docs/project/IDENTITY_MIGRATION.md)。四类写入的成功回执与业务变化同事务，重放前重新授权。备份与恢复保持回执和业务一致。 [写入回执](docs/project/WRITE_RECEIPTS.md)
+- 修改 Watch、客户端重试或缓存、JPA / Flyway、Compose 时沿调用链回归。保持 V1 至 V5，后续 schema 迁移从 V6 追加。迁移、失败和恢复只在隔离的 `config_center_it` 或 H2 合成数据上演练。保护真实凭证、数据库和主 Compose 卷，测试数据库使用专用非 root 账户。
+- 运行时保持主机 loopback。只读客户端复用现有读取契约。真实跨项目接入、扩大网络暴露、新接口或权限、改变兼容契约、破坏性数据操作、版本标签和发布由所有者单独决定。 [对接入口](docs/project/INTEGRATION.md)
 
 ## 验证与同步
 
-- 使用 JDK 17 与 Maven Wrapper。`./mvnw -q -B clean verify` 运行两个模块的 H2/客户端测试。涉及 MySQL 的改动用独立数据库执行 `./mvnw -q -B -Pmysql-it verify` 或核对对应的远端 CI。Windows 用 `.\mvnw.cmd`。细节见 [运行手册](docs/project/RUNBOOK.md)。
-- 正常开发任务按 D-011，在必要验收及 diff、凭证、迁移、版本检查后提交，并快进推送到当前分支已配置上游。核对实际远端 SHA。没有上游、非快进或认证/网络受阻时，报告该交付缺口。创建其他远端分支、改 remote、强推、改写历史、合并、变更版本或标签及部署或发布须单独授权。
-- 回执给出关键变更、实际验收、提交 SHA、推送目标与本地/远端同步状态。
+- 用 JDK 17 和 Maven Wrapper 运行 `./mvnw -q -B clean verify`，Windows 使用 `.\mvnw.cmd`。按影响补真实 HTTP、独立程序、隔离 MySQL `-Pmysql-it verify` 或相应远端 CI。 [验收入口](docs/project/EVIDENCE.md)
+- 日常任务按 D-011 核对 diff、凭证、迁移、版本和远端身份。验收通过后提交并快进推送已配置上游，实查远端 SHA 和同提交 CI。无上游、非快进、认证或网络阻塞时报告具体缺口。分支或远端变更、强推、改写历史、合并、部署与发布各自需要授权。
+
+## 沟通与回执
+
+- 规划和开始时先用通俗话解释遇到的问题、准备改什么和实际影响。交付先说明实际改善和验证场景，再给关键验收、提交与同步状态。复现步骤优先存入现有文档。
+- 下一轮方向明确时，按上游规则或同源快照在对话末尾推荐一次模型档位，由用户选择。 [模型建议规则](https://github.com/MyKr-YSteinsK/ai-workflow-assets/blob/f50e2b1682af21842a730f20c8533cbc3372a72f/skills/frugal-dev-runner/references/model-recommendation.md)
